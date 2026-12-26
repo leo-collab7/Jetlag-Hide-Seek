@@ -1,0 +1,106 @@
+:root{color-scheme:light;--bg:#f3f2ed;--ink:#1d2024;--mut:#62666c;--line:#1d202433;--red:#c8102e;--teal:#007a78;--amber:#ffb000}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#202327;--ink:#ecebe5;--mut:#a3a7ad;--line:#ecebe533;--red:#ff5a6e;--teal:#36bdb8}}
+*{box-sizing:border-box}
+body{margin:0;height:100dvh;display:flex;flex-direction:column;font:14px/1.4 Overpass,system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:8px 14px;border-bottom:3px solid var(--red)}
+h1{font-size:18px;margin:0 auto 0 0;font-weight:800}
+.mono,time,#clock{font-family:"Overpass Mono",monospace}
+#clock{font-size:20px;font-weight:700}
+button,select,input{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:2px;padding:6px 10px}
+button{cursor:pointer}button:disabled{opacity:.4;cursor:default}
+:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+option{background:var(--bg)}
+.pill{display:flex;border:1px solid var(--ink);border-radius:20px;overflow:hidden}
+.pill button{border:0;border-radius:0}.pill .on{background:var(--ink);color:var(--bg)}
+main{flex:1;display:flex;min-height:0}
+#map{flex:1;min-width:0}
+aside{width:390px;overflow-y:auto;border-left:1px solid var(--line);padding:0 14px 20px}
+body.closed aside{display:none}
+h2{font-size:15px;margin:18px 0 8px;border-bottom:1px solid var(--ink);padding-bottom:4px}
+.big{font-size:24px;font-weight:800;margin:4px 0}
+.mut{color:var(--mut);font-size:12px}
+.q{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}.q p{width:100%;margin:0}
+.board{background:#0c0d0e;color:var(--amber);font-family:"Overpass Mono",monospace;font-size:12px}
+.board button{display:grid;grid-template-columns:64px 1fr auto;gap:2px 8px;width:100%;text-align:left;border:0;border-bottom:1px solid #ffb00033;color:var(--amber)}
+.board button:hover:enabled{background:#ffb0001f}
+.board small{grid-column:2/4;color:#c9b98e}
+.tag{float:right;font:700 11px "Overpass Mono",monospace;border:1px solid;padding:0 5px;color:var(--teal)}
+.alert{border:1px solid var(--red);border-left-width:6px;padding:10px;margin-top:12px}
+#log{padding-left:18px}#log li{margin-bottom:4px}
+dialog{background:var(--bg);color:var(--ink);border:1px solid var(--ink);width:min(420px,92vw);padding:20px}
+dialog::backdrop{background:#000a}
+dialog label{display:block;margin:10px 0}dialog input,dialog select{display:block;width:100%;margin-top:4px}
+.lbl{font:700 11px "Overpass Mono",monospace}
+@media(max-width:760px){main{flex-direction:column}#map{min-height:42vh;flex:none}aside{width:100%;flex:1;border:0}}
+.warn{background:var(--bg);color:var(--ink);max-width:260px;padding:10px}
+#panel a{color:var(--teal)}
+.q button.on{background:var(--ink);color:var(--bg)}
+.board em{font-style:normal;font-weight:700;color:#fff;margin-right:4px}
+.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--bg);color:var(--ink);box-shadow:none}
+.leaflet-popup-content-wrapper{border:1px solid var(--ink);border-radius:2px}
+.leaflet-popup-tip{border:1px solid var(--ink)}
+.leaflet-popup-content{margin:10px 12px;min-width:260px!important;width:auto!important;max-width:380px;font:13px/1.35 Overpass,system-ui,sans-serif}
+.leaflet-container a.leaflet-popup-close-button{color:var(--mut);top:4px;right:4px}
+.pop b{display:block;margin-bottom:6px;padding-right:16px}
+.pop-wide{min-width:290px}
+.pop-list{display:flex;flex-direction:column;gap:4px;max-height:220px;overflow-y:auto}
+.pop button{display:flex;justify-content:space-between;align-items:baseline;gap:14px;width:100%;text-align:left;padding:5px 8px;color:var(--ink)}
+.pop button span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pop button .mono{flex:none;font-size:12px;color:var(--mut);white-space:nowrap}
+.pop button:hover:enabled{background:var(--line)}
+.tip{border:1px solid var(--line);border-left:3px solid var(--amber);padding:6px 8px;margin:8px 0 0;font-size:12px;color:var(--ink)}
+figure{margin:12px 0}figure img{max-width:100%}
+.dice-row{display:flex;gap:12px;justify-content:center;margin:16px 0}
+.die{width:58px;height:58px;border:1px solid var(--ink);border-radius:2px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:"Overpass Mono",monospace;background:var(--bg)}
+.die .pip{font-size:30px;line-height:1}
+.die .num{font-size:11px;color:var(--mut)}
+.die.spin{border-color:var(--amber);color:var(--amber)}
+.dice-res{font-weight:700;margin:10px 0}
+.dice-res.ok{color:var(--teal)}
+.dice-res.bad{color:var(--red)}
+.dice-act{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.hang-word{font:700 20px "Overpass Mono",monospace;letter-spacing:6px;margin:8px 0}
+.hang-keys{display:flex;flex-wrap:wrap;gap:3px;margin:8px 0}
+.hang-keys button{padding:3px 6px;font:700 11px "Overpass Mono",monospace;min-width:26px;text-align:center}
+.hang-keys button.hit{border-color:var(--teal);color:var(--teal)}
+.hang-keys button.miss{opacity:.35;text-decoration:line-through}
+.shade-status{background:var(--bg);color:var(--ink);border:1px solid var(--ink);border-left:4px solid var(--amber);padding:6px 10px;font:12px/1.3 "Overpass Mono",monospace;display:flex;align-items:center;gap:8px}
+.shade-status button{padding:2px 6px;font-size:11px}
+.chk{display:inline-flex;align-items:center;gap:5px;font-size:12px;margin-top:6px;cursor:pointer}
+.chk input{width:auto;margin:0;padding:0}
+.leaflet-control-layers{background:var(--bg);color:var(--ink);border:1px solid var(--ink);border-radius:2px;box-shadow:none}
+.leaflet-touch .leaflet-control-layers{border:1px solid var(--ink)}
+.leaflet-control-layers-toggle{background-image:none!important;width:auto!important;height:auto!important;padding:5px 10px;font:700 12px/1.2 "Overpass Mono",monospace;color:var(--ink)!important;text-decoration:none}
+.leaflet-control-layers-toggle:hover{background:var(--line)}
+.leaflet-control-layers-expanded{padding:8px 12px;font:13px/1.4 Overpass,system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+.leaflet-control-layers-separator{border-top-color:var(--line)}
+.leaflet-control-layers label{margin:2px 0;cursor:pointer}
+.leaflet-control-layers label>span{display:flex;align-items:center;gap:6px}
+.leaflet-control-layers-selector{margin:0;width:auto;padding:0;accent-color:var(--teal)}
+.brand{color:inherit;text-decoration:none}
+.role-s header{border-bottom-color:var(--teal)}
+.badge{font:700 11px/1 "Overpass Mono",monospace;letter-spacing:.06em;padding:4px 7px;border:1px solid;border-radius:2px;display:inline-block}
+.badge-h{color:var(--red);border-color:var(--red)}
+.badge-s{color:var(--teal);border-color:var(--teal)}
+.room-pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;border:1px solid var(--line);border-radius:2px;padding:3px 6px 3px 8px}
+.room-pill button{padding:2px 7px;font-size:11px}
+.conn{font:700 11px/1 "Overpass Mono",monospace;color:var(--mut);padding:4px 7px;border:1px solid var(--line);border-radius:2px}
+.conn-ok{color:var(--teal);border-color:var(--teal)}
+.conn-wait{color:var(--amber);border-color:var(--amber)}
+.lobby-page{height:auto;min-height:100dvh}
+.lobby-wrap{max-width:860px;margin:0 auto;padding:28px 18px 40px;width:100%}
+.lobby-intro{margin-bottom:20px;max-width:66ch}
+.lobby-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.lobby-card{border:1px solid var(--ink);border-top-width:4px;padding:18px;background:var(--bg)}
+.lobby-h{border-top-color:var(--red)}
+.lobby-s{border-top-color:var(--teal)}
+.lobby-card h2{margin-top:10px;border-bottom:1px solid var(--line)}
+.lobby-field{display:block;margin:14px 0 10px;font-size:12px;color:var(--mut)}
+.lobby-field input{display:block;width:100%;margin-top:4px;font-size:16px;font-weight:700;letter-spacing:.08em;color:var(--ink)}
+.lobby-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.btn-h{border-color:var(--red);color:var(--red);font-weight:700}
+.btn-h:hover{background:var(--red);color:#fff}
+.btn-s{border-color:var(--teal);color:var(--teal);font-weight:700}
+.btn-s:hover{background:var(--teal);color:#fff}
+.lobby-foot{margin-top:20px;line-height:1.5}
+@media(max-width:720px){.lobby-grid{grid-template-columns:1fr}}

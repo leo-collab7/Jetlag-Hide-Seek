@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Seeker — Hide + Seek: Great Britain</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&family=Overpass+Mono:wght@400;700&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<link rel="stylesheet" href="css/style.css?v=6">
+</head>
+<body class="role-s">
+<header>
+  <h1><a href="index.html" class="brand">Hide + Seek: Great Britain</a></h1>
+  <span class="badge badge-s">SEEKER</span>
+  <span id="clock">00:00:00</span>
+  <span class="room-pill">Room <b id="roomCode" class="mono">—</b></span>
+  <span id="conn" class="conn">Connecting…</span>
+  <button id="diceBtn" aria-label="Roll in-game dice">Dice</button>
+  <button id="col" aria-label="Show or hide side panel">Panel</button>
+</header>
+<main>
+  <div id="map"></div>
+  <aside><div id="panel"></div><h2>Game log</h2><ol id="log" reversed></ol></aside>
+</main>
+<dialog id="dlg"></dialog>
+<dialog id="diceDlg"></dialog>
+<script>window.ROLE='S';</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js"></script>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="js/core.js?v=6"></script>
+<script src="js/stations.js?v=6"></script>
+<script src="js/questions.js?v=6"></script>
+<script src="js/cards.js?v=6"></script>
+<script src="js/map.js?v=6"></script>
+<script src="js/shade.js?v=6"></script>
+<script src="js/net.js?v=6"></script>
+<script src="js/game.js?v=6"></script>
+</body>
+</html>

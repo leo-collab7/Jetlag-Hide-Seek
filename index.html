@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hide + Seek: Great Britain</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&family=Overpass+Mono:wght@400;700&display=swap">
+<link rel="stylesheet" href="css/style.css?v=6">
+</head>
+<body class="lobby-page">
+<header>
+  <h1>Hide + Seek: Great Britain</h1>
+  <span class="tag">2-SCREEN ONLINE</span>
+</header>
+<div class="lobby-wrap">
+  <div class="lobby-intro">
+    <p>Two separate screens: the <b>Hider</b> hosts the room and holds the private hiding spot, hand and deck; the <b>Seeker</b> joins with the room code and sees only public clues, shading and curses.</p>
+  </div>
+  <div class="lobby-grid">
+    <section class="lobby-card lobby-h">
+      <div class="badge badge-h">HIDER SCREEN</div>
+      <h2>Host a game</h2>
+      <p class="mut">Creates a room code you can share with the Seeker. Your hiding spot, zone and cards stay private to this screen.</p>
+      <label class="lobby-field">Room code <input id="hostCode" class="mono" maxlength="10" autocomplete="off" spellcheck="false"></label>
+      <div class="lobby-actions">
+        <button id="goHider" class="btn-h">Open Hider screen</button>
+        <button id="goBoth" title="Opens Hider here and Seeker in a second tab on this PC">Test both on this PC</button>
+      </div>
+      <div id="resumeBox" hidden></div>
+    </section>
+    <section class="lobby-card lobby-s">
+      <div class="badge badge-s">SEEKER SCREEN</div>
+      <h2>Join a game</h2>
+      <p class="mut">Enter the room code from the Hider to open the Seeker map, timetable, questions and active curses.</p>
+      <label class="lobby-field">Room code <input id="joinCode" class="mono" maxlength="10" placeholder="e.g. K7M2P9" autocomplete="off" spellcheck="false"></label>
+      <div class="lobby-actions">
+        <button id="goSeeker" class="btn-s">Open Seeker screen</button>
+      </div>
+    </section>
+  </div>
+  <p class="mut lobby-foot">Same-PC testing links tabs instantly over local browser channels. Online play across two devices connects peer-to-peer via WebRTC (PeerJS) using the same room code. Serve with <code>python -m http.server</code> or any static host.</p>
+</div>
+<script>
+const chars='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const genCode=()=>Array.from({length:6},()=>chars[Math.random()*chars.length|0]).join('');
+const clean=s=>(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,10);
+const hostInput=document.getElementById('hostCode'), joinInput=document.getElementById('joinCode');
+hostInput.value=genCode();
+const last=localStorage.getItem('hideseek6_last_room');
+if(last&&localStorage.getItem('hideseek6_H_'+last)){
+  const box=document.getElementById('resumeBox');
+  box.hidden=false;
+  box.innerHTML=`<p class="mut" style="margin:12px 0 6px">Saved game found in room <b class="mono">${last}</b>:</p><div class="lobby-actions"><button id="resH">Resume Hider (${last})</button><button id="resS">Open Seeker tab</button></div>`;
+  document.getElementById('resH').onclick=()=>location.href='hider.html?room='+encodeURIComponent(last);
+  document.getElementById('resS').onclick=()=>window.open('seeker.html?room='+encodeURIComponent(last),'_blank');
+}
+document.getElementById('goHider').onclick=()=>{
+  const code=clean(hostInput.value)||genCode();
+  location.href='hider.html?room='+encodeURIComponent(code);
+};
+document.getElementById('goBoth').onclick=()=>{
+  const code=clean(hostInput.value)||genCode();
+  window.open('seeker.html?room='+encodeURIComponent(code),'_blank');
+  location.href='hider.html?room='+encodeURIComponent(code);
+};
+const join=()=>{
+  const code=clean(joinInput.value);
+  if(!code){joinInput.focus();return}
+  location.href='seeker.html?room='+encodeURIComponent(code);
+};
+document.getElementById('goSeeker').onclick=join;
+joinInput.onkeydown=e=>{if(e.key==='Enter')join()};
+</script>
+</body>
+</html>
