@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Hide + Seek: Great Britain</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&family=Overpass+Mono:wght@400;700&display=swap">
-<link rel="stylesheet" href="css/style.css?v=9">
+<link rel="stylesheet" href="css/style.css?v=11">
 </head>
 <body class="lobby-page">
 <header>
@@ -55,12 +55,13 @@
       <div class="lobby-actions">
         <button id="goSeeker" class="btn-s">Open Seeker screen</button>
       </div>
+      <div id="rejoinSeekerBox" hidden></div>
     </section>
   </div>
   <p class="mut lobby-foot">Public rooms sync live via open MQTT-over-WSS relays (plus instant same-PC tab discovery). Gameplay itself runs peer-to-peer via WebRTC (PeerJS), with real UK timetables from Transitous.</p>
 </div>
 <script src="https://unpkg.com/mqtt@5.10.2/dist/mqtt.min.js"></script>
-<script src="js/lobby.js?v=9"></script>
+<script src="js/lobby.js?v=11"></script>
 <script>
 const chars='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const genCode=()=>Array.from({length:6},()=>chars[Math.random()*chars.length|0]).join('');
@@ -139,11 +140,22 @@ qmBtn.onclick=()=>{
 
 const last=localStorage.getItem('hideseek6_last_room');
 if(last&&localStorage.getItem('hideseek6_H_'+last)){
+  let saved=null;
+  try{saved=JSON.parse(localStorage.getItem('hideseek6_H_'+last))}catch{}
+  const tag=saved?.paused?' · <b class="pause-tag">PAUSED</b>':saved?.pausing?' · <b class="pause-tag">PAUSING AT NEXT STOP</b>':saved?.phase==='seek'?' · Seeking':saved?.phase==='hide'?' · Hiding':'';
   const box=document.getElementById('resumeBox');
   box.hidden=false;
-  box.innerHTML=`<p class="mut" style="margin:12px 0 6px">Saved game found in room <b class="mono">${esc(last)}</b>:</p><div class="lobby-actions"><button id="resH">Resume Hider (${esc(last)})</button><button id="resS">Open Seeker tab</button></div>`;
+  box.innerHTML=`<p class="mut" style="margin:12px 0 6px">Saved game in room <b class="mono">${esc(last)}</b>${tag}:</p><div class="lobby-actions"><button id="resH">Resume Hider (${esc(last)})</button><button id="resS">Open Seeker tab</button></div>`;
   document.getElementById('resH').onclick=()=>location.href='hider.html?room='+encodeURIComponent(last);
   document.getElementById('resS').onclick=()=>window.open('seeker.html?room='+encodeURIComponent(last),'_blank');
+}
+const lastS=localStorage.getItem('hideseek6_last_seeker_room');
+if(lastS){
+  const sbox=document.getElementById('rejoinSeekerBox');
+  sbox.hidden=false;
+  sbox.innerHTML=`<p class="mut" style="margin:12px 0 6px">Recent Seeker room <b class="mono">${esc(lastS)}</b>:</p><div class="lobby-actions"><button id="rejoinS" class="btn-s">Rejoin Seeker (${esc(lastS)})</button><button id="forgetS">Forget</button></div>`;
+  document.getElementById('rejoinS').onclick=()=>location.href='seeker.html?room='+encodeURIComponent(lastS);
+  document.getElementById('forgetS').onclick=()=>{try{localStorage.removeItem('hideseek6_last_seeker_room')}catch{};sbox.hidden=true};
 }
 document.getElementById('goHider').onclick=()=>{
   const code=clean(hostInput.value)||genCode();

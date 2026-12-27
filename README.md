@@ -12,6 +12,9 @@ Plain HTML, CSS and JavaScript with no build step.
 ## Early train booking
 While travelling (or viewing any station on the map), click **Book onward from …** or shift the departure board time (`+30m`, `+1h`, `Arrival`) and reserve up to 5 connecting services. When you reach each boarding station, the game automatically boards your reserved train.
 
+## Multi-day mutual pause
+Either player can click **Pause** in the header; once the other player clicks **Agree & Pause**, active walks, clocks, curses, time traps, and pending answer deadlines freeze cleanly. If either player is aboard a moving train, tube, or bus, their ride is cut to the **very next stop** and the timer keeps running until they reach that stop, pausing automatically on arrival. Both players can close their browsers and reopen the room on another day (using the saved **Resume Hider** / **Rejoin Seeker** buttons in the lobby) and mutually agree to **Resume**.
+
 ## Files
 - `index.html`: Public Lobby (live open games, Quick Match, Host public/private, Join by code)
 - `hider.html`: Authoritative Hider screen (hiding spot, zone, hand, deck, answering, Public/Private toggle)

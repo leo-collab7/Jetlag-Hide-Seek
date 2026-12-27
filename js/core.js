@@ -26,3 +26,14 @@ const near=ll=>Object.values(S).reduce((a,b)=>miles(ll,b.ll)<miles(ll,a.ll)?b:a)
 const uk=ms=>new Date(ms).toLocaleString('en-GB',{timeZone:'Europe/London',weekday:'short',hour:'2-digit',minute:'2-digit'});
 const hms=ms=>{const s=Math.max(0,Math.floor(ms/1000));return[s/3600,s/60%60,s%60].map(v=>String(Math.floor(v)).padStart(2,'0')).join(':')};
 const HIDE=4*3600000, FOUND=.5, API='https://api.transitous.org/api/v6', SAVE='hideseek6';
+const nowMs=()=>typeof G!=='undefined'&&G?.paused?G.paused:Date.now();
+const durText=ms=>{
+  const s=Math.max(0,Math.floor(ms/1000));
+  if(s<60)return s+'s';
+  const m=Math.floor(s/60);
+  if(m<60)return m+'m';
+  const h=Math.floor(m/60), rm=m%60;
+  if(h<24)return rm?`${h}h ${rm}m`:`${h}h`;
+  const d=Math.floor(h/24), rh=h%24;
+  return rh?`${d}d ${rh}h ${rm}m`:`${d}d ${rm}m`;
+};

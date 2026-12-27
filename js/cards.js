@@ -43,8 +43,8 @@ function take(n){
   while(n--){if(!G.deck.length)G.deck=shuffle(G.discard.splice(0));if(G.deck.length)out.push(G.deck.pop())}
   return out;
 }
-const curses=()=>G.curses.filter(c=>!c.until||c.until>Date.now());
-const blocked=kind=>curses().some(c=>c.block===kind||c.block==='both')||(kind==='board'&&(G.jam||0)>Date.now());
+const curses=()=>G.curses.filter(c=>!c.until||c.until>nowMs());
+const blocked=kind=>curses().some(c=>c.block===kind||c.block==='both')||(kind==='board'&&(G.jam||0)>nowMs());
 const bonusMinutes=el=>Math.round(G.hand.reduce((n,c)=>n+(c.k==='bonus'?c.v:c.k==='pct'?el*c.v/6e6:0),(G.trapMins||0)+(G.curseMins||0)));
 const die=()=>1+(Math.random()*6|0);
 
@@ -120,7 +120,7 @@ function openFreeDice(){
   d.showModal();
 }
 async function checkJammedDoor(service){
-  if((G.jam||0)>Date.now()){window.alert(`Jammed Door: blocked from boarding until ${uk(G.jam)}.`);return false}
+  if((G.jam||0)>nowMs()){window.alert(`Jammed Door: blocked from boarding until ${uk(G.jam)}.`);return false}
   if(!curses().some(c=>c.name==='Jammed Door'))return true;
   const res=await rollDice(2,'Curse of the Jammed Door',`Roll 2 dice before boarding${service?' '+service:''}. You need 7 or higher; under 7 blocks boarding for 15 min.`,
     (total,rolls)=>total>=7?[`Rolled ${rolls[0]} + ${rolls[1]} = ${total} — Door opens!`,'ok']:[`Rolled ${rolls[0]} + ${rolls[1]} = ${total} — Door jammed! Wait 15 min.`,'bad']);
@@ -138,7 +138,7 @@ async function checkJammedDoor(service){
 }
 
 function keep(i){
-  if(ROLE!=='H')return;
+  if(ROLE!=='H'||G?.paused||G?.pausing)return;
   curseHover=null;
   G.hand.push(...G.draw.cards.splice(i,1));
   if(!--G.draw.keep){G.discard.push(...G.draw.cards);G.draw=null}
@@ -146,6 +146,7 @@ function keep(i){
 }
 const discard=i=>G.discard.push(...G.hand.splice(i,1));
 async function play(i){
+  if(G?.paused||G?.pausing)return;
   curseHover=null;
   const c=G.hand[i];G.msg='';
   if(G.pay){
@@ -274,7 +275,7 @@ function curseTipHtml(name){
 }
 function cardBtn(act,i,c){
   const tip=c.k==='curse'?curseTip(c):'';
-  return`<button data-do="${act}" data-v="${i}"${c.k==='curse'?` data-curse="${esc(c.v)}" title="${esc(tip)}"`:''}>${esc(cardName(c))}</button>`;
+  return`<button data-do="${act}" data-v="${i}"${c.k==='curse'?` data-curse="${esc(c.v)}" title="${esc(tip)}"`:''}${G?.paused||G?.pausing?' disabled':''}>${esc(cardName(c))}</button>`;
 }
 function showCurseTip(btn){
   const name=btn?.dataset?.curse;
@@ -305,11 +306,12 @@ function hangPanel(c,idx){
   const revealed=masked.replace(/\s+/g,'');
   const keys=[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map(ch=>{
     const used=g.guessed.includes(ch), hit=used&&revealed.includes(ch);
-    return`<button data-do="hang" data-v="${idx}:${ch}" class="${used?(hit?'hit':'miss'):''}" ${used?'disabled':''}>${ch}</button>`;
+    return`<button data-do="hang" data-v="${idx}:${ch}" class="${used?(hit?'hit':'miss'):''}" ${used||G?.paused||G?.pausing?'disabled':''}>${ch}</button>`;
   }).join('');
   return`<div class="hang-word">${masked}</div><p class="mut">Wrong guesses: ${g.wrong} of 6${g.note?' — '+esc(g.note):''}</p><div class="hang-keys">${keys}</div>`;
 }
 function guessHang(val){
+  if(G?.paused||G?.pausing)return;
   if(ROLE==='S'){netAct('hangGuess',{val});return}
   const [idxStr,ch]=val.split(':'), idx=+idxStr, c=G.curses[idx];
   if(!c?.hang||c.hang.guessed.includes(ch))return;
@@ -325,6 +327,7 @@ function guessHang(val){
   save();render();
 }
 async function rollTumble(idx){
+  if(G?.paused||G?.pausing)return;
   const c=G.curses[idx];if(!c)return;
   const res=await rollDice(1,'Curse of the Endless Tumble','Roll a 5 or 6 to clear the curse.',
     total=>total>=5?[`Rolled ${total} — Curse cleared!`,'ok']:[`Rolled ${total} — Need 5 or 6. Roll again!`,'bad']);
@@ -337,6 +340,7 @@ async function rollTumble(idx){
   save();render();
 }
 async function rollFog(idx){
+  if(G?.paused||G?.pausing)return;
   const c=G.curses[idx];if(!c)return;
   const res=await rollDice(1,'Impenetrable Fog — Junction','Follow the street exit matching the die roll.',
     total=>[`Rolled ${total} — take exit #${total}.`,'ok']);
@@ -347,22 +351,23 @@ async function rollFog(idx){
 function hiderCurseStatus(){
   const list=curses();
   if(!list.length)return'';
-  return'<h2>Active curses on Seeker</h2>'+list.map(c=>`<div class="alert"><b>Curse of the ${esc(c.name)}</b>${c.until?` <span class="mut">until ${uk(c.until)}</span>`:''}${c.hang?`<br><span class="mut">Word: <b class="mono">${esc(c.hang.word)}</b> (${c.hang.wrong}/6 wrong)</span>`:''}${c.name==='Jammed Door'&&(G.jam||0)>Date.now()?`<br><span class="mono">Locked out until ${uk(G.jam)}</span>`:''}</div>`).join('');
+  return'<h2>Active curses on Seeker</h2>'+list.map(c=>`<div class="alert"><b>Curse of the ${esc(c.name)}</b>${c.until?` <span class="mut">until ${uk(c.until)}</span>`:''}${c.hang?`<br><span class="mut">Word: <b class="mono">${esc(c.hang.word)}</b> (${c.hang.wrong}/6 wrong)</span>`:''}${c.name==='Jammed Door'&&(G.jam||0)>nowMs()?`<br><span class="mono">Locked out until ${uk(G.jam)}</span>`:''}</div>`).join('');
 }
 function cursePanel(){
+  const dis=G?.paused||G?.pausing?' disabled':'';
   return curses().map(c=>{
     const idx=G.curses.indexOf(c);
     let body=`<b>Curse of the ${esc(c.name)}</b><br>${esc(c.text)}${c.check?' <span class="mut">Check your printed card.</span>':''}`;
     if(c.targetNote)body+=`<br><span class="mut">Target: ${esc(c.targetNote)}</span>`;
-    if(c.name==='Jammed Door'&&(G.jam||0)>Date.now())body+=`<br><span class="mono">Locked out of boarding until ${uk(G.jam)}</span>`;
+    if(c.name==='Jammed Door'&&(G.jam||0)>nowMs())body+=`<br><span class="mono">Locked out of boarding until ${uk(G.jam)}</span>`;
     if(c.hang)return`<div class="alert">${body}${hangPanel(c,idx)}</div>`;
-    if(c.tumble)return`<div class="alert">${body}<br><button data-do="tumble" data-v="${idx}">Roll die (need 5 or 6)</button>${c.tries?` <span class="mut">Attempts: ${c.tries}</span>`:''}</div>`;
-    if(c.egg==='get')return`<div class="alert">${body}<br><button data-do="egg" data-v="${idx}">Got an egg</button></div>`;
-    if(c.egg==='carry')return`<div class="alert"><b>Egg Partner (carrying)</b><br>Keep your egg unbroken for the rest of the run.<br><button data-do="egg" data-v="${idx}">Egg broke (+60 min to hider)</button></div>`;
-    if(c.waterCarry&&!c.carrying)return`<div class="alert">${body}<br><button data-do="watergot" data-v="${idx}">Got 2 L of liquid</button></div>`;
+    if(c.tumble)return`<div class="alert">${body}<br><button data-do="tumble" data-v="${idx}"${dis}>Roll die (need 5 or 6)</button>${c.tries?` <span class="mut">Attempts: ${c.tries}</span>`:''}</div>`;
+    if(c.egg==='get')return`<div class="alert">${body}<br><button data-do="egg" data-v="${idx}"${dis}>Got an egg</button></div>`;
+    if(c.egg==='carry')return`<div class="alert"><b>Egg Partner (carrying)</b><br>Keep your egg unbroken for the rest of the run.<br><button data-do="egg" data-v="${idx}"${dis}>Egg broke (+60 min to hider)</button></div>`;
+    if(c.waterCarry&&!c.carrying)return`<div class="alert">${body}<br><button data-do="watergot" data-v="${idx}"${dis}>Got 2 L of liquid</button></div>`;
     if(c.carrying)return`<div class="alert"><b>Water Weight (carrying)</b><br>Carrying 2 L of liquid for the rest of the run.</div>`;
     if(c.pong){
-      const wait=c.retryAt&&c.retryAt>Date.now();
+      const wait=c.retryAt&&c.retryAt>nowMs();
       return`<div class="alert">${body}<br>${wait?`<span class="mono">Retry after ${uk(c.retryAt)}</span> `:''}<button data-do="clear" data-v="${idx}" ${wait?'disabled':''}>Landed it! (Done)</button> <button data-do="pongmiss" data-v="${idx}" ${wait?'disabled':''}>Missed (5 min wait)</button></div>`;
     }
     if(c.target){
@@ -373,25 +378,27 @@ function cursePanel(){
       const dist=km(where(G.p.S),G.last);
       return`<div class="alert">${body}<br><span class="mono">${dist.toFixed(2)} km from last question (need ≤ 0.30 km)</span><br><button data-do="clear" data-v="${idx}" ${dist>.3?'disabled':''}>Done</button></div>`;
     }
-    if(c.fog)return`<div class="alert">${body}<br><button data-do="fog" data-v="${idx}">Roll for junction</button> ${c.until?'Until '+uk(c.until)+' ':''}<button data-do="clear" data-v="${idx}">Done</button></div>`;
+    if(c.fog)return`<div class="alert">${body}<br><button data-do="fog" data-v="${idx}"${dis}>Roll for junction</button> ${c.until?'Until '+uk(c.until)+' ':''}<button data-do="clear" data-v="${idx}">Done</button></div>`;
     return`<div class="alert">${body}<br>${c.queue?queueRow(c):''}${c.until?'Until '+uk(c.until)+' ':''}${!c.until||c.done?`<button data-do="clear" data-v="${idx}" ${c.queue&&queued(c)<300000?'disabled':''}>Done</button>`:''}</div>`;
   }).join('');
 }
 function clearCurse(i){
+  if(G?.paused||G?.pausing)return;
   const c=G.curses[i];if(!c)return;
   if(c.rewind&&G.last&&km(where(G.p.S),G.last)>.3){window.alert('Go back to within 300 m of your last question first.');return}
   if(ROLE==='S'){netAct('clearCurse',{idx:i});return}
   G.curses.splice(i,1);log(`Seeker clears the Curse of the ${c.name}.`);save();render();
 }
 function eggAction(i){
+  if(G?.paused||G?.pausing)return;
   const c=G.curses[i];if(!c)return;
   if(ROLE==='S'){netAct('eggAction',{idx:i});return}
   if(c.egg==='get'){c.block=null;c.egg='carry';log('Seeker got an Egg Partner. Keep it unbroken!')}
   else{G.curseMins=(G.curseMins||0)+60;G.curses.splice(i,1);log('Egg Partner broke! +60 min bonus for the hider.')}
   save();render();
 }
-const queued=c=>c.queued+(c.joined?Date.now()-c.joined:0);
-const queueRow=c=>`${(queued(c)/60000).toFixed(1)} of 5 min queued <button data-do="queue" data-v="${G.curses.indexOf(c)}">${c.joined?'I’ve left the line':'I’m in a line'}</button> `;
+const queued=c=>c.queued+(c.joined?nowMs()-c.joined:0);
+const queueRow=c=>`${(queued(c)/60000).toFixed(1)} of 5 min queued <button data-do="queue" data-v="${G.curses.indexOf(c)}"${G?.paused||G?.pausing?' disabled':''}>${c.joined?'I’ve left the line':'I’m in a line'}</button> `;
 // keep the seeker aboard until the first stop at least 30 minutes away, or the end of the line
 async function express(cast){
   const tr=G.p.S.trip, soonest=Date.now()+1800000;

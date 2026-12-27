@@ -89,8 +89,13 @@ function seekerView(g){
     return out;
   });
   return{
+    gid:g.gid||g.hideStart,
     phase:g.phase,
     hideStart:g.hideStart,
+    paused:g.paused||0,
+    pausing:g.pausing||0,
+    pauseReq:g.pauseReq||null,
+    pausedTotal:g.pausedTotal||0,
     seekStart:g.seekStart||0,
     moveAt:g.moveAt||0,
     moveUntil:g.moveUntil||0,
@@ -281,7 +286,7 @@ function initNet(){
     if(bc)try{bc.postMessage({type:'host-ready',_from:'H'})}catch{}
     if(typeof hostLobby==='function'){
       lobbyHost=hostLobby(ROOM,()=>({
-        open:!!roomMeta.pub&&!isSeekerConnected()&&!G?.over,
+        open:!!roomMeta.pub&&!isSeekerConnected()&&!G?.over&&!G?.paused&&!G?.pausing,
         host:roomMeta.host||'Hider',
         note:roomMeta.note||'',
         phase:G?(G.phase==='hide'?'hide':'seek'):'waiting',
@@ -293,6 +298,7 @@ function initNet(){
     setInterval(updateHostConn,5000);
     document.addEventListener('visibilitychange',()=>{if(!document.hidden&&typeof tick==='function')tick()});
   }else{
+    try{localStorage.setItem('hideseek6_last_seeker_room',ROOM)}catch{}
     setConn('Connecting to room…','wait');
     if(bc)try{bc.postMessage({type:'hello',_from:'S'})}catch{}
     // If no same-PC Hider tab answers within 450 ms, also connect online via PeerJS

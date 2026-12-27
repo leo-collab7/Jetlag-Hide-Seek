@@ -123,3 +123,11 @@ figure{margin:12px 0}figure img{max-width:100%}
 .res-top{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;margin-bottom:2px}
 .time-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;margin:0 0 8px}
 .time-bar button{padding:3px 7px;font-size:11px}
+.clock-paused{color:var(--amber)}
+.pause-tag{color:var(--amber)}
+.pause-btn{font-weight:700}
+.pause-ready{border-color:var(--teal);color:var(--teal)}
+.pause-wait{border-color:var(--amber);color:var(--amber)}
+.pause-alert{background:var(--amber);border-color:var(--amber);color:#0c0d0e}
+.pause-card{border:1px solid var(--amber);border-left-width:6px;padding:10px;margin:10px 0;background:var(--bg)}
+.pause-card-ask{border-color:var(--teal)}

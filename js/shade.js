@@ -143,7 +143,7 @@ function applyShade(){
   if(!shadeLayer)shadeLayer=new Shade({zIndex:6}).addTo(map);else shadeLayer.redraw();
 }
 function shade(){
-  const clues=G?.clues||[], now=G?G.hideStart+':'+clues.length:'';
+  const clues=G?.clues||[], now=G?(G.gid||G.hideStart)+':'+clues.length:'';
   if(now===shadeKey)return;
   shadeKey=now;
   shadeFailed=0;
