@@ -3,22 +3,18 @@
 Plain HTML, CSS and JavaScript with no build step.
 
 ## Running it
-1. Run `python -m http.server` in this folder.
-2. Open http://localhost:8000 (the lobby).
-3. **Testing on one PC:** Click **Test both on this PC** (or open `hider.html?room=CODE` and click **Seeker tab** in the header). Same-PC tabs sync instantly via `BroadcastChannel`.
-4. **Online across two devices:** Host the folder on any static host (or HTTPS server), open the Hider screen, and send the **Copy link** URL (or room code) to the Seeker. Separate devices connect peer-to-peer via WebRTC (PeerJS).
+1. Run `python -m http.server` in this folder (or deploy directly to GitHub Pages).
+2. Open `index.html` (the Public Lobby).
+3. **Play with others without sharing a code:** Click **Host public game** (or **Quick Match**) on the lobby page. Open rooms appear live for anyone visiting the site; click **Join as Seeker** to enter.
+4. **Private games:** Use the **Host a private game** / **Join with a room code** cards below the public lobby, or toggle **Public / Private** in the Hider header.
+5. **Testing on one PC:** Click **Test both on this PC** in the lobby. Same-PC tabs sync instantly over `BroadcastChannel`.
 
 ## Files
-- `index.html`: Lobby (Host as Hider, Join as Seeker, or test both on one PC)
-- `hider.html`: Authoritative Hider screen (hiding spot, zone, hand, deck, answering)
+- `index.html`: Public Lobby (live open games, Quick Match, Host public/private, Join by code)
+- `hider.html`: Authoritative Hider screen (hiding spot, zone, hand, deck, answering, Public/Private toggle)
 - `seeker.html`: Separate Seeker screen (public clues, shading, questions, curses — never receives Hider secrets)
-- `js/core.js`: 20 hub stations, helpers, API base URL, save key
-- `js/stations.js`: 2,610 UK railway stations
-- `js/questions.js`: Question rulebook, Overpass & Open-Meteo queries
-- `js/cards.js`: 100-card deck, in-game dice roller, curses & Hangman
-- `js/map.js`: Leaflet + OpenFreeMap + OpenRailwayMap layers
-- `js/shade.js`: Ruled-out map shading and loading status
-- `js/net.js`: Dual-transport room sync (`BroadcastChannel` + PeerJS) and Seeker state sanitizer
-- `js/game.js`: Clock, travel, questioning, rendering and event handlers
+- `js/lobby.js`: Serverless public room discovery (EMQX / HiveMQ MQTT over WSS + `BroadcastChannel`)
+- `js/net.js`: Dual-transport room sync (`BroadcastChannel` + PeerJS WebRTC with STUN) and Seeker state sanitizer
+- `js/core.js`, `stations.js`, `questions.js`, `cards.js`, `map.js`, `shade.js`, `game.js`: Core rules, map, timetables, deck & UI
 
 Train and bus data: https://transitous.org/sources/ (open-source, non-commercial use only).

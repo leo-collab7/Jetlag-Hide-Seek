@@ -23,14 +23,14 @@ function start(){
   G={phase:'hide',hideStart:Date.now(),p:{H:p(),S:p()},pending:null,count:{},penalty:0,hand:[],deck:newDeck(),discard:[],max:6,curses:[],banned:[],vetoed:[],traps:[],trapMins:0,curseMins:0,jam:0,draw:null,therm:null,photos:[],clues:[],log:[],asked:0,trains:0,bonus:0,curse:0,over:0};
   board=sel=peek=null;marks.clearLayers();drawn=0;
   log('Hiding period started at London King’s Cross.');
-  render();netPush(true);
+  render();netPush(true);syncLobby();
 }
 function beginSeek(early){
   if(ROLE!=='H')return;
   const ll=G.p.H.pos, st=station(ll);
   G.seekStart=early?Date.now():Math.max(G.hideStart+HIDE,G.p.H.arrived||0);
   G.phase='seek';newZone(st);G.hide={ll,name:st.n+' station',hub:near(ll),k:st.k};
-  sel=board=null;map.closePopup();log('Hiding is over. The seeker’s clock is running.');render();
+  sel=board=null;map.closePopup();log('Hiding is over. The seeker’s clock is running.');syncLobby();render();
 }
 
 const RAIL='HIGHSPEED_RAIL,LONG_DISTANCE,NIGHT_RAIL,REGIONAL_RAIL,SUBURBAN'; // the API's "RAIL" also includes the Underground
@@ -446,7 +446,7 @@ function reset(){
   try{localStorage.removeItem(SAVE_KEY)}catch{}
   marks.clearLayers();route.clearLayers();live.clearLayers();preview.clearLayers();drawn=0;
   dots.H.remove();dots.S.remove();map.closePopup();
-  netPush(true);render();
+  netPush(true);syncLobby();render();
 }
 
 // Hider processes Seeker actions authoritatively
@@ -550,11 +550,13 @@ function render(){
   if(!G){
     shade();$('log').innerHTML='';
     if(ROLE==='H'){
-      $('panel').innerHTML=`<h2>Host room <span class="mono">${esc(ROOM)}</span></h2><p>Share the Seeker link or room code <b class="mono">${esc(ROOM)}</b> with the Seeker—or click <b>Seeker tab</b> in the header to test both screens on this PC.</p><p class="mut">Both players start at London King’s Cross. You get 4 real hours to travel and hide, then the Seeker’s clock counts up from zero.</p><button data-do="start">Start the 4-hour hiding period</button>`;
+      $('panel').innerHTML=`<h2>Host room <span class="mono">${esc(ROOM)}</span></h2><p>Share the Seeker link or room code <b class="mono">${esc(ROOM)}</b> with the Seeker.</p><p class="mut">Both players start at London King’s Cross. You get 4 real hours to travel and hide, then the Seeker’s clock counts up from zero.</p><button data-do="start">Start the 4-hour hiding period</button>`;
     }else if(!ROOM){
       $('panel').innerHTML=`<h2>Join as Seeker</h2><p>Enter the room code from the Hider screen.</p><p><input id="joinRoomInput" class="mono" placeholder="Room code" maxlength="10" autocomplete="off"> <button data-do="joinroom">Join</button></p><p class="mut"><a href="index.html">Back to lobby</a></p>`;
+    }else if(roomFull){
+      $('panel').innerHTML=`<h2>Room <span class="mono">${esc(ROOM)}</span> is full</h2><p class="alert">Another Seeker is already playing in this room.</p><p><a href="index.html">Back to public lobby</a></p>`;
     }else{
-      $('panel').innerHTML=`<h2>Room <span class="mono">${esc(ROOM)}</span></h2><p>Waiting for the Hider to connect and start the game…</p><p class="mut">Make sure the Hider screen is open for room <b class="mono">${esc(ROOM)}</b> (either in another tab on this PC or online).</p><p><a href="index.html">Change room / lobby</a></p>`;
+      $('panel').innerHTML=`<h2>Room <span class="mono">${esc(ROOM)}</span></h2><p>Waiting for the Hider to connect and start the game…</p><p class="mut">Make sure the Hider screen is open for room <b class="mono">${esc(ROOM)}</b> (either in another tab on this PC or online).</p><p><a href="index.html">Back to lobby</a></p>`;
     }
     return;
   }
@@ -635,7 +637,7 @@ function tick(){
       G.hide.ll=where(G.p.H);
       const sk=G.p.S, afoot=!sk.trip||sk.trip.walk, sp=where(sk);
       if(!G.locked&&afoot&&km(sp,G.zone.ll)<=G.zoneR){lockHider('The seeker is in the zone: endgame. The hider can no longer move.');changed=true}
-      if(G.locked&&afoot&&km(sp,G.hide.ll)<=FOUND_KM){G.over=now;G.bonus=bonusMinutes(now-G.seekStart);save();render();return summary()}
+      if(G.locked&&afoot&&km(sp,G.hide.ll)<=FOUND_KM){G.over=now;G.bonus=bonusMinutes(now-G.seekStart);save();syncLobby();render();return summary()}
     }
     if(G.jam&&now>=G.jam){G.jam=0;log('Jammed Door 15-min wait is over.');changed=true}
     for(let i=G.curses.length-1;i>=0;i--){

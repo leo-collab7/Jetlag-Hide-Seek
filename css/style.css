@@ -104,3 +104,18 @@ figure{margin:12px 0}figure img{max-width:100%}
 .btn-s:hover{background:var(--teal);color:#fff}
 .lobby-foot{margin-top:20px;line-height:1.5}
 @media(max-width:720px){.lobby-grid{grid-template-columns:1fr}}
+.lobby-open{border-top-color:var(--teal)}
+.open-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:10px}
+.open-head h2{margin:8px 0 0;border:0;padding:0}
+.open-list{border:1px solid var(--line);margin:10px 0 14px;background:var(--bg)}
+.open-empty{padding:14px;margin:0}
+.open-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border-bottom:1px solid var(--line)}
+.open-row:last-child{border-bottom:0}
+.open-info{min-width:0}
+.open-title{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.open-meta{font-size:11px;color:var(--mut);margin-top:2px}
+.pub-host-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding-top:10px;border-top:1px solid var(--line)}
+.pub-host-bar input{flex:1;min-width:160px}
+.btn-fill-s{background:var(--teal);border-color:var(--teal);color:#fff;font-weight:700}
+.btn-fill-s:hover{opacity:.9}
+.pub-on{border-color:var(--teal);color:var(--teal);font-weight:700}

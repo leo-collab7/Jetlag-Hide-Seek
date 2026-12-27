@@ -1,20 +1,38 @@
 // Two-screen multiplayer sync:
 // - Same PC (testing): instant BroadcastChannel between hider.html and seeker.html tabs.
 // - Online (two users/devices): WebRTC P2P via PeerJS using the same room code.
-// Hider is authoritative and only sends a sanitized public snapshot to the Seeker.
+// - Public Lobby: optional listing via js/lobby.js so strangers can join without a code.
 const ROLE=(window.ROLE==='H'||window.ROLE==='S')?window.ROLE:'H';
 const cleanRoom=s=>(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,10);
 const randRoom=()=>{const ch='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';return Array.from({length:6},()=>ch[Math.random()*ch.length|0]).join('')};
-let ROOM=cleanRoom(new URLSearchParams(location.search).get('room'));
+const qs=new URLSearchParams(location.search);
+let ROOM=cleanRoom(qs.get('room'));
 if(ROLE==='H'&&!ROOM){
   ROOM=randRoom();
   try{history.replaceState(null,'','?room='+ROOM)}catch{}
 }
 const SAVE_KEY=ROOM?`${SAVE}_${ROLE}_${ROOM}`:SAVE;
+const META_KEY=ROOM?`${SAVE}_meta_${ROOM}`:'';
 const logText=x=>typeof x==='string'?x:x.t;
 
+const ICE_CONFIG={iceServers:[
+  {urls:'stun:stun.l.google.com:19302'},
+  {urls:'stun:stun1.l.google.com:19302'},
+  {urls:'stun:stun.cloudflare.com:3478'}
+]};
+
+let roomMeta={pub:false,host:'Hider',note:'',createdAt:Date.now()};
+if(ROLE==='H'&&META_KEY){
+  try{const saved=JSON.parse(localStorage.getItem(META_KEY));if(saved)roomMeta={...roomMeta,...saved}}catch{}
+  if(qs.get('pub')==='1')roomMeta.pub=true;
+  if(qs.get('host'))roomMeta.host=qs.get('host').trim().slice(0,24)||roomMeta.host;
+  if(qs.has('note'))roomMeta.note=(qs.get('note')||'').trim().slice(0,60);
+  try{localStorage.setItem(META_KEY,JSON.stringify(roomMeta))}catch{}
+}
+
 let bc=null, peer=null, peerConn=null, peerReady=false, localLinked=false, lastSent='';
-let retryTimer=null, peerStartTimer=null, heartbeatTimer=null, lastLocalSeen=0;
+let retryTimer=null, peerStartTimer=null, heartbeatTimer=null, relistTimer=null, lastLocalSeen=0;
+let lobbyHost=null, roomFull=false;
 
 function setConn(text,state){
   const el=$('conn');
@@ -22,16 +40,36 @@ function setConn(text,state){
   el.textContent=text;
   el.className='conn'+(state?' conn-'+state:'');
 }
+const isLocalAlive=()=>localLinked&&(Date.now()-lastLocalSeen<25000);
+const isSeekerConnected=()=>isLocalAlive()||!!peerConn?.open;
+
+function updatePubBtn(){
+  const b=$('pubBtn');if(!b)return;
+  b.textContent=roomMeta.pub?'Public':'Private';
+  b.className=roomMeta.pub?'pub-on':'';
+  b.title=roomMeta.pub?'Listed in Public Lobby while waiting — click to make Private':'Private (code only) — click to list in Public Lobby';
+}
+function syncLobby(){
+  if(ROLE!=='H'||!lobbyHost)return;
+  lobbyHost.sync();
+}
+function scheduleRelist(){
+  clearTimeout(relistTimer);
+  if(roomMeta.pub&&!isSeekerConnected()&&!G?.over){
+    relistTimer=setTimeout(()=>{if(!isSeekerConnected())syncLobby()},12000);
+  }
+}
+
 function updateHostConn(){
-  const localAlive=localLinked&&(Date.now()-lastLocalSeen<25000);
+  const localAlive=isLocalAlive();
   const onlineAlive=!!peerConn?.open;
   if(onlineAlive&&localAlive)setConn('Seeker connected (online + local)','ok');
   else if(onlineAlive)setConn('Seeker connected (online)','ok');
   else if(localAlive)setConn('Seeker connected (same PC)','ok');
-  else if(peerReady)setConn('Waiting for Seeker (online + local ready)','wait');
+  else if(peerReady)setConn(roomMeta.pub?'Listed in lobby — waiting…':'Waiting for Seeker (online + local)','wait');
   else setConn('Waiting for Seeker (same-PC ready)','wait');
+  if(onlineAlive||localAlive){clearTimeout(relistTimer);syncLobby()}
 }
-const isSeekerConnected=()=>localLinked||!!peerConn?.open;
 
 // Strip all Hider secrets before sending state to the Seeker screen
 function seekerView(g){
@@ -121,11 +159,20 @@ function onPeerMessage(msg){
       return;
     }
   }else{
+    if(msg.type==='full'){
+      roomFull=true;
+      setConn('Room full','wait');
+      if(peerConn)try{peerConn.close()}catch{}
+      peerConn=null;
+      if(typeof render==='function')render();
+      return;
+    }
     if(msg.type==='host-ready'){
       if(bc)try{bc.postMessage({type:'hello',_from:'S'})}catch{}
       return;
     }
     if(msg.type==='state'){
+      roomFull=false;
       if(msg._via==='local'){
         localLinked=true;lastLocalSeen=Date.now();
         if(peerStartTimer){clearTimeout(peerStartTimer);peerStartTimer=null}
@@ -142,15 +189,19 @@ function initPeerHost(attempt=0){
   if(typeof window.Peer!=='function'){updateHostConn();return}
   try{
     if(peer){try{peer.destroy()}catch{};peer=null}
-    peer=new Peer('hsgb6-'+ROOM,{debug:0});
-    peer.on('open',()=>{peerReady=true;updateHostConn()});
+    peer=new Peer('hsgb6-'+ROOM,{debug:0,config:ICE_CONFIG});
+    peer.on('open',()=>{peerReady=true;updateHostConn();syncLobby()});
     peer.on('connection',conn=>{
-      if(peerConn&&peerConn!==conn)try{peerConn.close()}catch{}
+      // Reject a second Seeker if one is already actively connected
+      if((peerConn&&peerConn.open&&peerConn!==conn)||isLocalAlive()){
+        conn.on('open',()=>{try{conn.send({type:'full'})}catch{};setTimeout(()=>{try{conn.close()}catch{}},300)});
+        return;
+      }
       peerConn=conn;
-      conn.on('open',()=>{updateHostConn();netPush(true)});
+      conn.on('open',()=>{clearTimeout(relistTimer);updateHostConn();syncLobby();netPush(true)});
       conn.on('data',d=>onPeerMessage({...d,_via:'peer'}));
-      conn.on('close',()=>{if(peerConn===conn)peerConn=null;updateHostConn()});
-      conn.on('error',()=>{if(peerConn===conn)peerConn=null;updateHostConn()});
+      conn.on('close',()=>{if(peerConn===conn)peerConn=null;updateHostConn();scheduleRelist()});
+      conn.on('error',()=>{if(peerConn===conn)peerConn=null;updateHostConn();scheduleRelist()});
     });
     peer.on('error',e=>{
       peerReady=false;updateHostConn();
@@ -161,20 +212,20 @@ function initPeerHost(attempt=0){
 }
 
 function initPeerSeeker(){
-  if(localLinked||typeof window.Peer!=='function')return;
+  if(localLinked||roomFull||typeof window.Peer!=='function')return;
   if(peer&&!peer.destroyed){connectPeerHost();return}
   try{
-    peer=new Peer({debug:0});
+    peer=new Peer({debug:0,config:ICE_CONFIG});
     peer.on('open',connectPeerHost);
     peer.on('error',()=>{
-      if(!localLinked&&!peerConn?.open)setConn('Waiting for Hider…','wait');
+      if(!localLinked&&!roomFull&&!peerConn?.open)setConn('Waiting for Hider…','wait');
       clearTimeout(retryTimer);
-      retryTimer=setTimeout(()=>{if(!localLinked&&!peerConn?.open)connectPeerHost()},3500);
+      retryTimer=setTimeout(()=>{if(!localLinked&&!roomFull&&!peerConn?.open)connectPeerHost()},3500);
     });
   }catch{if(!localLinked)setConn('Waiting for Hider…','wait')}
 }
 function connectPeerHost(){
-  if(localLinked||!peer||peer.destroyed||peerConn?.open)return;
+  if(localLinked||roomFull||!peer||peer.destroyed||peerConn?.open)return;
   try{
     const conn=peer.connect('hsgb6-'+ROOM,{reliable:true});
     peerConn=conn;
@@ -182,14 +233,16 @@ function connectPeerHost(){
     conn.on('data',d=>onPeerMessage({...d,_via:'peer'}));
     conn.on('close',()=>{
       if(peerConn===conn)peerConn=null;
+      if(roomFull)return;
       if(!localLinked)setConn('Disconnected — reconnecting…','wait');
       clearTimeout(retryTimer);
-      retryTimer=setTimeout(()=>{if(!localLinked&&!peerConn?.open)connectPeerHost()},2500);
+      retryTimer=setTimeout(()=>{if(!localLinked&&!roomFull&&!peerConn?.open)connectPeerHost()},2500);
     });
     conn.on('error',()=>{
       if(peerConn===conn)peerConn=null;
+      if(roomFull)return;
       clearTimeout(retryTimer);
-      retryTimer=setTimeout(()=>{if(!localLinked&&!peerConn?.open)connectPeerHost()},3000);
+      retryTimer=setTimeout(()=>{if(!localLinked&&!roomFull&&!peerConn?.open)connectPeerHost()},3000);
     });
   }catch{}
 }
@@ -202,7 +255,17 @@ function initNet(){
       const b=$('copyLink');b.textContent='Copied!';setTimeout(()=>b.textContent='Copy link',1800);
     }).catch(()=>window.prompt('Share this Seeker link:',url));
   };
-  if($('openSeeker'))$('openSeeker').onclick=()=>window.open('seeker.html?room='+encodeURIComponent(ROOM),'_blank');
+  if($('pubBtn')&&ROLE==='H'){
+    updatePubBtn();
+    $('pubBtn').onclick=()=>{
+      roomMeta.pub=!roomMeta.pub;
+      if(roomMeta.pub&&roomMeta.host==='Hider'){
+        try{const saved=localStorage.getItem('hideseek6_name');if(saved)roomMeta.host=saved}catch{}
+      }
+      try{if(META_KEY)localStorage.setItem(META_KEY,JSON.stringify(roomMeta))}catch{}
+      updatePubBtn();updateHostConn();syncLobby();
+    };
+  }
   if(!ROOM){setConn('No room','wait');return}
   if(typeof BroadcastChannel==='function'){
     bc=new BroadcastChannel('hsgb-v6-'+ROOM);
@@ -216,6 +279,16 @@ function initNet(){
     try{localStorage.setItem('hideseek6_last_room',ROOM)}catch{}
     setConn('Starting room…','wait');
     if(bc)try{bc.postMessage({type:'host-ready',_from:'H'})}catch{}
+    if(typeof hostLobby==='function'){
+      lobbyHost=hostLobby(ROOM,()=>({
+        open:!!roomMeta.pub&&!isSeekerConnected()&&!G?.over,
+        host:roomMeta.host||'Hider',
+        note:roomMeta.note||'',
+        phase:G?(G.phase==='hide'?'hide':'seek'):'waiting',
+        hideEnd:G&&G.phase==='hide'?G.hideStart+HIDE:0,
+        createdAt:roomMeta.createdAt
+      }));
+    }
     initPeerHost();
     setInterval(updateHostConn,5000);
     document.addEventListener('visibilitychange',()=>{if(!document.hidden&&typeof tick==='function')tick()});
@@ -226,7 +299,7 @@ function initNet(){
     peerStartTimer=setTimeout(()=>initPeerSeeker(),450);
     // Periodic heartbeat keeps local/online Hider updated & wakes background tabs during same-PC testing
     heartbeatTimer=setInterval(()=>{
-      if(!ROOM)return;
+      if(!ROOM||roomFull)return;
       if(localLinked&&bc){try{bc.postMessage({type:'ping',_from:'S'})}catch{}}
       else if(peerConn?.open){try{peerConn.send({type:'ping'})}catch{}}
       else if(bc){try{bc.postMessage({type:'hello',_from:'S'})}catch{}}
