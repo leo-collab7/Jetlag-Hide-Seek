@@ -19,9 +19,9 @@ const log=(t,priv)=>{
 const json=async url=>{const r=await fetch(url);if(!r.ok)throw Error('HTTP '+r.status);return r.json()};
 function start(){
   if(ROLE!=='H')return;
-  const p=()=>({pos:S.KGX.ll,trip:null});
+  const p=()=>({pos:S.KGX.ll,trip:null,res:[]});
   G={phase:'hide',hideStart:Date.now(),p:{H:p(),S:p()},pending:null,count:{},penalty:0,hand:[],deck:newDeck(),discard:[],max:6,curses:[],banned:[],vetoed:[],traps:[],trapMins:0,curseMins:0,jam:0,draw:null,therm:null,photos:[],clues:[],log:[],asked:0,trains:0,bonus:0,curse:0,over:0};
-  board=sel=peek=null;marks.clearLayers();drawn=0;
+  board=sel=peek=boardAt=null;marks.clearLayers();drawn=0;
   log('Hiding period started at London King’s Cross.');
   render();netPush(true);syncLobby();
 }
@@ -29,22 +29,26 @@ function beginSeek(early){
   if(ROLE!=='H')return;
   const ll=G.p.H.pos, st=station(ll);
   G.seekStart=early?Date.now():Math.max(G.hideStart+HIDE,G.p.H.arrived||0);
-  G.phase='seek';newZone(st);G.hide={ll,name:st.n+' station',hub:near(ll),k:st.k};
+  G.phase='seek';G.p.H.res=[];newZone(st);G.hide={ll,name:st.n+' station',hub:near(ll),k:st.k};
   sel=board=null;map.closePopup();log('Hiding is over. The seeker’s clock is running.');syncLobby();render();
 }
 
 const RAIL='HIGHSPEED_RAIL,LONG_DISTANCE,NIGHT_RAIL,REGIONAL_RAIL,SUBURBAN'; // the API's "RAIL" also includes the Underground
 const TABS={rail:['Trains',RAIL,500,120],tube:['Tube & tram','SUBWAY,TRAM',500,30],bus:['Buses','BUS',300,30]};
-let tab='rail', peek=null, hovering=null;
+let tab='rail', peek=null, boardAt=null, hovering=null, jamPromptedRid=null;
+const MAX_RES=5;
 const hover=L.layerGroup().addTo(map), shapes=new Map();
 const STP=STATIONS.find(x=>x.c==='STP');
 const abroad=x=>km([x.lat,x.lon],station([x.lat,x.lon]).ll)>20; // no British station within 20 km
 // feeds disagree on where St Pancras is, so London's international trains are placed there by their route
 const home=t=>{const ll=[t.place.lat,t.place.lon];return t.nextStops.some(abroad)&&km(ll,STP.ll)<1?'STP':station(ll).c};
-async function departuresAt(ll,kind){
-  const[,mode,radius,n]=TABS[kind], own=kind==='rail'&&station(ll).c, query=`mode=${mode}&fetchStops=true&withAlerts=false`;
+async function departuresAt(ll,kind,at){
+  const[,mode,radius,n]=TABS[kind], own=kind==='rail'&&station(ll).c;
+  const fromMs=at&&at>Date.now()?at:Date.now();
+  const timeQ=at&&at>Date.now()?`&time=${encodeURIComponent(new Date(fromMs).toISOString())}`:'';
+  const query=`mode=${mode}&fetchStops=true&withAlerts=false${timeQ}`;
   // a neighbouring station (St Pancras beside King's Cross) falls inside the radius, so keep only this one's platforms
-  const keep=j=>j.stopTimes.filter(t=>!t.cancelled&&!t.tripCancelled&&Date.parse(t.place.departure)>Date.now()&&t.nextStops?.length&&(!own||home(t)===own));
+  const keep=j=>j.stopTimes.filter(t=>!t.cancelled&&!t.tripCancelled&&Date.parse(t.place.departure)>=fromMs&&t.nextStops?.length&&(!own||home(t)===own));
   let list=keep(await json(`${API}/stoptimes?center=${ll[0]},${ll[1]}&radius=${radius}&exactRadius=true&n=${n}&${query}`));
   if(own&&list.length<15){
     // a busy neighbour can use up every result above, so also ask this station's own stops
@@ -57,9 +61,10 @@ async function departuresAt(ll,kind){
   }
   return list.slice(0,15);
 }
-async function load(ll,kind){
-  const key=kind+ll, b=board={key,at:Date.now(),list:board?.key===key?board.list:null};
-  try{b.list=await departuresAt(ll,kind);b.error=''}catch(e){b.error=`Couldn’t load departures (${e.message}). Retrying within a minute.`}
+async function load(ll,kind,at){
+  const slot=at&&at>Date.now()?Math.floor(at/60000):'now';
+  const key=`${kind}|${ll}|${slot}`, b=board={key,at:Date.now(),list:board?.key===key?board.list:null};
+  try{b.list=await departuresAt(ll,kind,at);b.error=''}catch(e){b.error=`Couldn’t load departures (${e.message}). Retrying within a minute.`}
   if(b===board)render();
 }
 function choose(t,kind){
@@ -73,7 +78,7 @@ const canAct=who=>hiding()?who==='H':who==='S'||!G.locked;
 const newZone=st=>{G.zone={ll:st.ll,c:st.c};G.zoneR=2;G.locked=false};
 function lockHider(why){
   if(ROLE!=='H')return;
-  const p=G.p.H;p.pos=where(p);p.trip=null;G.hide.ll=p.pos;G.locked=true;log(why);
+  const p=G.p.H;p.pos=where(p);p.trip=null;p.res=[];G.hide.ll=p.pos;G.locked=true;log(why);
 }
 // earlier stops where this traveller may leave the ride
 function stopsAhead(who,tr){
@@ -129,7 +134,7 @@ function stationMenu(x){
   box.className='pop';title.textContent=x.n;
   const list=box.appendChild(document.createElement('div'));list.className='pop-list';
   const add=(text,fn)=>{const b=list.appendChild(document.createElement('button'));b.textContent=text;b.onclick=fn};
-  add('Departure board',()=>{peek=x;tab='rail';sel=null;map.closePopup();document.body.classList.remove('closed');render()});
+  add('Departure board',()=>{peek=x;tab='rail';sel=null;boardAt=etaForStation(G.p[ROLE],x);map.closePopup();document.body.classList.remove('closed');render()});
   const p=G.p[ROLE];
   if(!G.over&&p&&canAct(ROLE)&&(!p.trip||p.trip.walk))add('Travel here',()=>offer(x.ll,x));
   L.popup({minWidth:220,maxWidth:320,autoPanPaddingTopLeft:[16,60],autoPanPaddingBottomRight:[16,16]}).setLatLng(x.ll).setContent(box).openOn(map);
@@ -194,10 +199,155 @@ async function ride(i){
 async function refresh(tr){
   tr.checked=Date.now();
   try{
-    const now=(await trip(tr.id)).flatMap(l=>[l.from,...(l.intermediateStops||[]),l.to]);
+    const legs=await trip(tr.id);
+    if(!tr.geom?.length)tr.geom=legs.flatMap(l=>decode(l.legGeometry));
+    const now=legs.flatMap(l=>[l.from,...(l.intermediateStops||[]),l.to]);
     tr.anchors.forEach((a,i)=>{const s=now.find(c=>c.name===a.name), t=s&&Date.parse(i?s.arrival:s.departure);if(t)a.t=t});
-    tr.path=[...tr.lead,...timed(tr.geom,tr.anchors)];save();
+    if(tr.anchors[0]?.t)tr.dep=tr.anchors[0].t;
+    tr.path=tr.geom?.length?[...tr.lead,...timed(tr.geom,tr.anchors)]:[...tr.lead,...tr.anchors];
+    save();
   }catch{}
+}
+
+// Early train booking & auto-boarding helpers
+function etaForStation(p,st){
+  if(!p||!st)return null;
+  const list=p.res||[];
+  for(let i=list.length-1;i>=0;i--){
+    const end=list[i].anchors?.at(-1);
+    if(end&&km(end.ll,st.ll)<=1.5&&end.t>Date.now())return end.t;
+  }
+  if(p.trip){
+    const end=p.trip.path.at(-1);
+    if(end&&km(end.ll,st.ll)<=1.5&&end.t>Date.now())return end.t;
+  }
+  return null;
+}
+function nearResStation(pos,r){
+  const d=km(pos,r.fromLL);
+  return d<=.5||(station(pos).c===r.fromCode&&d<=1);
+}
+async function reserve(i){
+  const who=ROLE, p=G.p[who], game=G, {t,dep,stops,kind}=sel;
+  if(!p||!canAct(who)||dep<=Date.now())return;
+  const list=p.res||(p.res=[]);
+  if(list.length>=MAX_RES){window.alert(`You can have up to ${MAX_RES} booked trains at a time.`);return}
+  if(p.trip?.id===t.tripId||list.some(r=>r.id===t.tripId)){window.alert('You already booked this service.');return}
+  const anchors=[anchor(t.place,t.place.departure),...stops.slice(0,i+1).map(s=>anchor(s,s.arrival))];
+  const arr=anchors.at(-1).t, destLL=anchors.at(-1).ll;
+  if(hiding()&&arr>deadline()){window.alert('That service arrives after the hiding deadline.');return}
+  if(G.phase==='seek'&&!G.moveUntil&&who==='H'&&(km(anchors[0].ll,G.zone.ll)>G.zoneR||km(destLL,G.zone.ll)>G.zoneR)){
+    window.alert('That service goes outside your hiding zone.');return;
+  }
+  const fromSt=station(anchors[0].ll);
+  const r={
+    rid:'r'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),
+    id:t.tripId,kind,fromName:fromSt.n,fromCode:fromSt.c,fromLL:anchors[0].ll,
+    headsign:t.headsign||'',num:number(t),dep,arr,label:stops[i].name,anchors,geom:[]
+  };
+  sel=null;
+  const msg=`${who==='S'?'Seeker booked':'Booked'} ${uk(dep)} from ${r.fromName} to ${r.label} (arr ${hm(arr)}).`;
+  if(who==='S'){
+    if(!netAct('addRes',{res:r,logText:msg}))return;
+    list.push(r);list.sort((a,b)=>a.dep-b.dep);
+  }else{
+    list.push(r);list.sort((a,b)=>a.dep-b.dep);
+    log(msg,true);
+  }
+  // Open onward planning cleanly or stay on board; show updated bookings right away
+  render();
+  try{
+    const geom=(await trip(t.tripId)).flatMap(l=>decode(l.legGeometry));
+    if(G&&G.hideStart===game.hideStart){
+      const cur=(G.p[who]?.res||[]).find(x=>x.rid===r.rid);
+      if(cur){
+        cur.geom=geom;
+        if(who==='S')netAct('resGeom',{rid:r.rid,geom});
+        else save();
+        render();
+      }
+    }
+  }catch{}
+}
+function cancelResFor(who,rid){
+  const p=G.p[who], list=p?.res;if(!list)return;
+  const idx=list.findIndex(r=>r.rid===rid);if(idx<0)return;
+  const [r]=list.splice(idx,1);
+  log(`${who==='S'?'Seeker cancelled':'Cancelled'} booked ${uk(r.dep)} from ${r.fromName} to ${r.label}.`,who==='H');
+}
+function cancelRes(rid){
+  if(ROLE==='S'){
+    const list=G.p.S?.res;if(list){const idx=list.findIndex(r=>r.rid===rid);if(idx>=0)list.splice(idx,1)}
+    netAct('delRes',{rid});render();return;
+  }
+  cancelResFor('H',rid);render();
+}
+function boardReservation(who,rid,now=Date.now()){
+  const p=G.p[who], list=p?.res;if(!p||p.trip||!list?.length)return false;
+  const idx=list.findIndex(r=>r.rid===rid);if(idx<0)return false;
+  const r=list[idx];
+  if(now>=r.dep||!nearResStation(p.pos,r))return false;
+  const dist=km(p.pos,r.fromLL), walk=dist>.05?dist/WALK*3600000:0, reach=now+walk;
+  if(reach>r.dep)return false;
+  list.splice(idx,1);
+  const start={ll:p.pos,t:now};
+  const lead=[start,{ll:reach>now?r.fromLL:p.pos,t:reach}];
+  const tr={id:r.id,kind:r.kind,anchors:r.anchors,geom:r.geom||[],label:r.label,checked:0,lead,dep:r.dep,reach};
+  tr.path=tr.geom.length?[...lead,...timed(tr.geom,tr.anchors)]:[...lead,...r.anchors];
+  p.trip=tr;
+  if(who==='S'&&r.kind!=='bus')G.trains++;
+  log(`${who==='S'?'Seeker auto-boarded':'Auto-boarded'} reserved ${uk(r.dep)} from ${r.fromName} to ${r.label}.`,who==='H');
+  refresh(tr);
+  return true;
+}
+function tryAutoBoard(who,now){
+  const p=G.p[who], list=p?.res;
+  if(!p||!list?.length)return false;
+  let changed=false;
+  for(let i=list.length-1;i>=0;i--){
+    const r=list[i];
+    if(now>=r.dep){
+      list.splice(i,1);
+      log(`${who==='S'?'Seeker missed':'Missed'} reserved ${uk(r.dep)} from ${r.fromName} to ${r.label} (already departed).`,who==='H');
+      changed=true;continue;
+    }
+    if(who==='H'&&hiding()&&r.arr>deadline()){
+      list.splice(i,1);log(`Dropped reserved ${uk(r.dep)} to ${r.label} (arrives after hiding deadline).`,true);
+      changed=true;continue;
+    }
+    if(who==='H'&&G.phase==='seek'&&!G.moveUntil&&(G.locked||km(r.anchors.at(-1).ll,G.zone.ll)>G.zoneR)){
+      list.splice(i,1);log(`Dropped reserved ${uk(r.dep)} to ${r.label} (outside zone / endgame).`,true);
+      changed=true;continue;
+    }
+  }
+  if(p.trip||!canAct(who)||!list.length)return changed;
+  for(let i=0;i<list.length;i++){
+    const r=list[i];
+    if(!nearResStation(p.pos,r))continue;
+    const dist=km(p.pos,r.fromLL), walk=dist>.05?dist/WALK*3600000:0;
+    if(now+walk>r.dep){
+      list.splice(i,1);i--;
+      log(`${who==='S'?'Seeker missed':'Missed'} reserved ${uk(r.dep)} from ${r.fromName} to ${r.label} (not enough time to reach platform).`,who==='H');
+      changed=true;continue;
+    }
+    if(who==='S'){
+      if(blocked('board'))return changed;
+      if(curses().some(c=>c.name==='Jammed Door'))return changed; // Seeker must roll 2 dice first
+    }
+    if(boardReservation(who,r.rid,now))return true;
+  }
+  return changed;
+}
+async function rollAndBoardRes(rid){
+  if(ROLE!=='S'||!G||G.over)return;
+  const p=G.p.S, r=(p?.res||[]).find(x=>x.rid===rid);
+  if(!r||p.trip||!canAct('S'))return;
+  if(Date.now()>=r.dep){window.alert('That reserved service has already departed.');return}
+  if(blocked('board')){window.alert((G.jam||0)>Date.now()?`Jammed Door: blocked from boarding until ${uk(G.jam)}.`:'Cursed: no boarding until the curse is cleared.');return}
+  const label=(r.kind==='bus'?'bus ':'train ')+(r.num||r.headsign||r.label);
+  if(!(await checkJammedDoor(label)))return;
+  if(!G||G.over||G.p.S.trip)return;
+  netAct('boardRes',{rid});
 }
 
 // Walking and short bus rides only, routed by Transitous along real roads and paths
@@ -442,7 +592,7 @@ function summary(){
 }
 function reset(){
   if(ROLE!=='H')return;
-  highlight();G=board=sel=peek=null;
+  highlight();G=board=sel=peek=boardAt=jamPromptedRid=null;
   try{localStorage.removeItem(SAVE_KEY)}catch{}
   marks.clearLayers();route.clearLayers();live.clearLayers();preview.clearLayers();drawn=0;
   dots.H.remove();dots.S.remove();map.closePopup();
@@ -464,6 +614,20 @@ function applySeekerAction(act,pl){
     cancelRideFor('S');
   }else if(act==='getOff'){
     getOffFor('S',pl.t);
+  }else if(act==='addRes'&&pl.res){
+    const list=G.p.S.res||(G.p.S.res=[]);
+    if(list.length<MAX_RES&&!list.some(x=>x.id===pl.res.id)){
+      list.push(pl.res);list.sort((a,b)=>a.dep-b.dep);
+      if(pl.logText)log(pl.logText);else save();
+      tryAutoBoard('S',Date.now());
+    }
+  }else if(act==='resGeom'&&pl.rid){
+    const cur=(G.p.S.res||[]).find(x=>x.rid===pl.rid);
+    if(cur){cur.geom=pl.geom;save()}
+  }else if(act==='delRes'&&pl.rid){
+    cancelResFor('S',pl.rid);
+  }else if(act==='boardRes'&&pl.rid){
+    if(!blocked('board'))boardReservation('S',pl.rid,Date.now());
   }else if(act==='jamLock'){
     G.jam=pl.until;if(pl.logText)log(pl.logText);else save();
   }else if(act==='thermStart'){
@@ -520,25 +684,81 @@ function receiveSeekerState(state){
 }
 
 const late=(real,sched)=>{const m=Math.round((Date.parse(real)-Date.parse(sched))/60000);return m>0?` +${m} min`:''};
+function bookedPanel(p){
+  const list=p?.res||[];
+  if(!list.length)return'';
+  const needJam=ROLE==='S'&&!p.trip&&canAct('S')&&!blocked('board')&&curses().some(c=>c.name==='Jammed Door');
+  const isBlocked=ROLE==='S'&&!p.trip&&canAct('S')&&blocked('board');
+  return`<h2>Booked connections (${list.length})</h2>`+list.map((r,idx)=>{
+    const atSt=!p.trip&&nearResStation(p.pos,r);
+    const destSt=station(r.anchors.at(-1).ll);
+    let note='Auto-boards on arrival';
+    if(atSt&&isBlocked)note='At station — blocked by curse until cleared';
+    else if(atSt&&needJam)note='At station — roll Jammed Door to board!';
+    else if(atSt&&!canAct(ROLE))note='At station — waiting until you can move';
+    else if(atSt)note='At station — auto-boarding…';
+    return`<div class="res-card">
+      <div class="res-top"><b class="mono">${uk(r.dep)}</b> <span>${esc(r.fromName)} → <b>${esc(r.label)}</b></span></div>
+      <div class="mut">${r.num?esc(r.num)+' · ':''}arr ${hm(r.arr)} · ${esc(note)}</div>
+      <div class="q" style="margin:6px 0 0">
+        ${atSt&&needJam?`<button class="btn-s" data-do="boardres" data-v="${esc(r.rid)}">Roll Jammed Door & board</button>`:''}
+        ${idx===list.length-1&&!G.over&&canAct(ROLE)&&list.length<MAX_RES?`<button data-do="planres" data-v="${esc(r.rid)}">Plan onward from ${esc(destSt.n)}</button>`:''}
+        <button data-do="unres" data-v="${esc(r.rid)}">Cancel</button>
+      </div>
+    </div>`;
+  }).join('');
+}
 function departures(p,mine){
   const here=peek||station(p.pos), ll=tab==='rail'||peek?here.ll:p.pos, atStation=peek||km(p.pos,here.ll)<=.5;
-  const live=mine&&!peek&&!p.trip&&!G.pending&&!G.over;
-  let h=`<h2><span class="tag">REAL TIMETABLE</span>Departures</h2><div class="q">${Object.entries(TABS).map(([k,v])=>`<button data-do="tab" data-v="${k}" class="${k===tab?'on':''}">${v[0]}</button>`).join('')}</div>`;
-  h+=`<p><b>${esc(peek||tab==='rail'?here.n:'Stops near you')}</b>${peek?' (viewing only) <button data-do="mine">Back to my location</button>':''}</p>`;
+  const canBook=!G.over&&canAct(ROLE);
+  const reserveMode=!!(peek||p.trip);
+  const live=mine&&!reserveMode&&!G.pending&&!G.over;
+  const etaHere=etaForStation(p,here);
+  const queryAt=boardAt&&boardAt>Date.now()?boardAt:null;
+  const slot=queryAt?Math.floor(queryAt/60000):'now';
+  const bKey=`${tab}|${ll}|${slot}`;
+  let h=`<h2><span class="tag">${reserveMode&&canBook?'EARLY BOOKING':'REAL TIMETABLE'}</span>Departures</h2><div class="q">${Object.entries(TABS).map(([k,v])=>`<button data-do="tab" data-v="${k}" class="${k===tab?'on':''}">${v[0]}</button>`).join('')}</div>`;
+  h+=`<p><b>${esc(peek||tab==='rail'?here.n:'Stops near you')}</b>${peek?` ${canBook?'(early booking)':'(viewing only)'} <button data-do="mine">${p.trip?'Close board':'Back to my location'}</button>`:''}</p>`;
   if(tab==='rail'&&!atStation)return h+'<p class="mut">You are not at a station. Walk or take a bus to one.</p>';
-  if(!board||board.key!==tab+ll||Date.now()-board.at>60000)load(ll,tab);
+  h+=`<div class="time-bar"><span class="mut">From <b class="mono">${queryAt?uk(queryAt):'now'}</b></span><div class="q" style="margin:0"><button data-do="btime" data-v="now" ${!queryAt?'disabled':''}>Now</button>${etaHere?`<button data-do="btime" data-v="eta" ${queryAt&&Math.abs(queryAt-etaHere)<60000?'disabled':''}>Arrival (${hm(etaHere)})</button>`:''}<button data-do="btime" data-v="-30" ${!queryAt?'disabled':''}>−30m</button><button data-do="btime" data-v="+30">+30m</button><button data-do="btime" data-v="+60">+1h</button></div></div>`;
+  if(!board||board.key!==bKey||Date.now()-board.at>60000)load(ll,tab,queryAt);
+  const bookedIds=new Set([...(p.res||[]).map(r=>r.id),...(p.trip?.id?[p.trip.id]:[])]);
   if(sel){
-    h+=`<p>${uk(sel.dep)} <b>${esc(number(sel.t))}</b> to ${esc(sel.t.headsign)} <button data-do="back">Back</button></p><div class="board">`;
-    return h+sel.stops.map((x,i)=>`<button data-do="ride" data-v="${i}" ${!live||tooFar(x)||abroad(x)||(hiding()&&Date.parse(x.arrival)>deadline())?'disabled':''}><b>●</b><span>${esc(x.name)}</span><span>${abroad(x)?'Outside the UK':tooFar(x)?'Over 10 km':live?'Get off':''}</span><small>arr ${uk(Date.parse(x.scheduledArrival))}${late(x.arrival,x.scheduledArrival)}${x.scheduledDeparture?', dep '+uk(Date.parse(x.scheduledDeparture)):''}</small></button>`).join('')+'</div>';
+    const already=bookedIds.has(sel.t.tripId);
+    const missedConn=reserveMode&&etaHere&&sel.dep<etaHere;
+    const fullQ=reserveMode&&(p.res||[]).length>=MAX_RES;
+    const hiderSeek=G.phase==='seek'&&!G.moveUntil&&ROLE==='H';
+    const depOutZone=hiderSeek&&km([sel.t.place.lat,sel.t.place.lon],G.zone.ll)>G.zoneR;
+    h+=`<p>${uk(sel.dep)} <b>${esc(number(sel.t))}</b> to ${esc(sel.t.headsign)} <button data-do="back">Back</button></p>`;
+    if(reserveMode&&canBook)h+=`<p class="mut" style="margin:-4px 0 8px">${missedConn?`Departs before your ${hm(etaHere)} arrival here.`:`Booking early — auto-boards when you reach ${esc(here.n)}.`}</p>`;
+    h+='<div class="board">';
+    return h+sel.stops.map((x,i)=>{
+      const arrMs=Date.parse(x.arrival);
+      const pastLim=hiding()&&arrMs>deadline();
+      const outZ=depOutZone||(hiderSeek&&km([x.lat,x.lon],G.zone.ll)>G.zoneR);
+      const act=reserveMode?'reserve':'ride';
+      let why='';
+      if(abroad(x))why='Outside UK';
+      else if(tooFar(x))why='Over 10 km';
+      else if(pastLim)why='Past deadline';
+      else if(outZ)why='Outside zone';
+      else if(already)why='Booked';
+      else if(missedConn)why='Before arr';
+      else if(fullQ)why='Max booked';
+      const ok=reserveMode?(canBook&&!why&&sel.dep>Date.now()):(live&&!why);
+      return`<button data-do="${act}" data-v="${i}" ${!ok?'disabled':''}><b>●</b><span>${esc(x.name)}</span><span>${why||(ok?(reserveMode?'Reserve':'Get off'):'')}</span><small>arr ${uk(Date.parse(x.scheduledArrival))}${late(x.arrival,x.scheduledArrival)}${x.scheduledDeparture?', dep '+uk(Date.parse(x.scheduledDeparture)):''}</small></button>`;
+    }).join('')+'</div>';
   }
   if(board.error)h+=`<p class="mut">${esc(board.error)}</p>`;
   if(!board.list)return h+(board.error?'':'<p class="mut">Loading real departures…</p>');
-  if(!board.list.length)return h+'<p class="mut">No departures found here.</p>';
+  if(!board.list.length)return h+'<p class="mut">No departures found here for this time.</p>';
   const cursed=live&&G.phase==='seek'&&blocked('board');
   const curseMsg=(G.jam||0)>Date.now()?`Jammed Door: blocked from boarding until ${uk(G.jam)}.`:'Cursed: no boarding until the curse is cleared.';
   return h+(cursed?`<p class="alert">${curseMsg}</p>`:'')+`<div class="board">${board.list.map((t,i)=>{
-    const end=t.nextStops.at(-1);
-    return`<button data-do="pick" data-v="${i}" ${cursed?'disabled':''}><b>${uk(Date.parse(t.place.scheduledDeparture))}</b><span><em>${esc(number(t))}</em> ${esc(t.headsign)}</span><span>${!t.realTime?'Timetabled':late(t.place.departure,t.place.scheduledDeparture)||'On time'}</span><small>arr ${uk(Date.parse(end.scheduledArrival))} at ${esc(end.name)}${t.place.track?', plat '+esc(t.place.track):''}, ${esc(tab==='rail'?t.agencyName||'':t.place.name)}</small></button>`}).join('')}</div>`;
+    const end=t.nextStops.at(-1), depMs=Date.parse(t.place.departure);
+    const isB=bookedIds.has(t.tripId), tooEarly=reserveMode&&etaHere&&depMs<etaHere;
+    const status=isB?'Booked':tooEarly?'Before arr':(!t.realTime?'Timetabled':late(t.place.departure,t.place.scheduledDeparture)||'On time');
+    return`<button data-do="pick" data-v="${i}" ${cursed?'disabled':''}><b>${uk(Date.parse(t.place.scheduledDeparture))}</b><span><em>${esc(number(t))}</em> ${esc(t.headsign)}</span><span>${status}</span><small>arr ${uk(Date.parse(end.scheduledArrival))} at ${esc(end.name)}${t.place.track?', plat '+esc(t.place.track):''}, ${esc(tab==='rail'?t.agencyName||'':t.place.name)}</small></button>`}).join('')}</div>`;
 }
 
 function clock(){
@@ -573,15 +793,25 @@ function render(){
   if(G.last&&curses().some(c=>c.rewind))L.circleMarker(G.last,{radius:8,color:'#ffb000',weight:2,dashArray:'4 3'}).bindTooltip('Rewind target (within 300 m)').addTo(route);
   const me=G.p[ROLE];
   if(me?.trip)L.polyline(me.trip.path.map(x=>x.ll),{color:'#007a78',weight:4,interactive:false}).addTo(route);
+  for(const r of (me?.res||[])){
+    const pts=r.geom?.length?timed(r.geom,r.anchors).map(x=>x.ll):r.anchors.map(x=>x.ll);
+    L.polyline(pts,{color:'#7b2cbf',weight:3,dashArray:'7 6',interactive:false}).addTo(route);
+    L.circleMarker(r.fromLL,{radius:5,color:'#7b2cbf',weight:2,fillColor:'#fff',fillOpacity:1}).bindTooltip(`Booked ${uk(r.dep)}: ${r.fromName} → ${r.label}`).addTo(route);
+    L.circleMarker(r.anchors.at(-1).ll,{radius:5,color:'#7b2cbf',weight:2,fillColor:'#7b2cbf',fillOpacity:.85}).bindTooltip(`Booked arrival ${hm(r.arr)}: ${r.label}`).addTo(route);
+  }
   if(ROLE==='H')L.circle(hiding()?station(where(me)).ll:G.zone.ll,{radius:hiding()?2000:G.zoneR*1000,color:'#c8102e',weight:1,fill:false,interactive:false}).addTo(route);
   const hider=ROLE==='H', p=me, mine=ROLE===active(), q=G.pending, off=q||p.trip?'disabled':'';
   let h=`<p class="mut">UK time ${uk(Date.now())}</p><h2>${hider?'Hider':'Seeker'}</h2>`;
   if(G.over)h+='<p>Game over.</p>';
-  else if(p.trip)h+=`<div class="alert">Travelling to ${esc(p.trip.label)}, arriving ${uk(p.trip.path.at(-1).t)}.${p.trip.dep>Date.now()?` Departs ${uk(p.trip.dep)}. <button data-do="cancel">Cancel this ride</button>`:''}</div>`;
+  else if(p.trip){
+    const endPt=p.trip.path.at(-1), destSt=station(endPt.ll), canPlanOnward=canAct(ROLE)&&km(endPt.ll,destSt.ll)<=1.5&&(p.res||[]).length<MAX_RES;
+    h+=`<div class="alert">Travelling to ${esc(p.trip.label)}, arriving ${uk(endPt.t)}.${p.trip.dep>Date.now()?` Departs ${uk(p.trip.dep)}.`:''}<div class="q" style="margin:8px 0 0">${p.trip.dep>Date.now()?'<button data-do="cancel">Cancel this ride</button>':''}${canPlanOnward?`<button class="btn-s" data-do="plan">Book onward from ${esc(destSt.n)}</button>`:''}</div></div>`;
+  }
   if(!G.over&&p.trip){
     const early=stopsAhead(ROLE,p.trip);
     if(early.length)h+=`<p>Get off earlier:</p><div class="q">${early.map(a=>`<button data-do="off" data-v="${a.t}">${esc(a.name)}, ${uk(a.t)}</button>`).join('')}</div>`;
   }
+  if(!G.over)h+=bookedPanel(p);
   if(G.phase==='hide'){
     if(hider)h+=`<p>Board a train below, or click the map to walk or take a bus. Stay within 2 km of a station. Where you are when time runs out is your hiding spot.</p><button data-do="seek" ${off||(atStart(p.pos)?'disabled':'')}>Finish hiding early</button>${atStart(p.pos)?`<p class="alert">${Date.now()>G.hideStart+HIDE?'Time is up, but you':'You'} can’t hide here. Choose a station more than 2 km from King’s Cross${Date.now()>G.hideStart+HIDE?'; seeking starts when you arrive':''}.</p>`:''}`;
     else h+=`<p class="alert">Hiding period in progress. Wait at London King’s Cross — you can move at ${uk(G.hideStart+HIDE)} (or when the Hider finishes early).</p>`;
@@ -628,10 +858,11 @@ function tick(){
         }
       }else if(tr.id&&now-tr.checked>60000)refresh(tr);
     }
+    for(const k in G.p)if(tryAutoBoard(k,now))changed=true;
     if(G.phase==='hide'&&now>=G.hideStart+HIDE&&!G.p.H.trip&&!atStart(G.p.H.pos))return beginSeek();
     if(G.moveUntil&&now>=G.moveUntil&&!G.p.H.trip){
       const ll=G.p.H.pos, st=station(ll);G.hide={ll,name:st.n+' station',hub:near(ll),k:st.k};
-      newZone(st);G.seekStart+=now-G.moveAt;G.moveUntil=0;log('Hider has settled. The seeker may move again.');changed=true;
+      G.p.H.res=[];newZone(st);G.seekStart+=now-G.moveAt;G.moveUntil=0;log('Hider has settled. The seeker may move again.');changed=true;
     }
     if(G.phase==='seek'&&!G.moveUntil){
       G.hide.ll=where(G.p.H);
@@ -660,6 +891,10 @@ function tick(){
       if(peerConn?.open)try{peerConn.send({type:'ping'})}catch{}
     }
     if(p)dots.S.setLatLng(where(p));
+    if(p&&!p.trip&&p.res?.length&&canAct('S')&&!blocked('board')&&curses().some(c=>c.name==='Jammed Door')&&!diceBusy){
+      const r=p.res.find(x=>now<x.dep&&nearResStation(p.pos,x)&&jamPromptedRid!==x.rid&&(now+(km(p.pos,x.fromLL)>.05?km(p.pos,x.fromLL)/WALK*3600000:0)<=x.dep));
+      if(r){jamPromptedRid=r.rid;rollAndBoardRes(r.rid)}
+    }
     showLive();
     if(G.therm&&km(G.therm.start,where(p))>=RULE[G.therm.id].m){
       if(G.therm.auto&&!G.pending&&!blocked('ask')&&!G.hiderWaiting)return thermSend();
@@ -683,10 +918,28 @@ $('panel').onclick=e=>{
   if(!G||G.over)return;
   if(act==='seek'&&ROLE==='H'&&!atStart(G.p.H.pos))beginSeek(true);
   if(act==='tab'){tab=v;sel=null;highlight();render()}
-  if(act==='mine'){peek=sel=null;highlight();render()}
+  if(act==='mine'){peek=sel=boardAt=null;highlight();render()}
+  if(act==='btime'){
+    const here=peek||station(G.p[ROLE].pos);
+    if(v==='now')boardAt=null;
+    else if(v==='eta')boardAt=etaForStation(G.p[ROLE],here);
+    else{const base=boardAt&&boardAt>Date.now()?boardAt:Date.now();const next=base+(+v)*60000;boardAt=next>Date.now()+60000?next:null}
+    sel=null;highlight();render();
+  }
+  if(act==='plan'){
+    const end=G.p[ROLE]?.trip?.path?.at(-1);
+    if(end){peek=station(end.ll);boardAt=end.t;tab='rail';sel=null;highlight();render()}
+  }
+  if(act==='planres'){
+    const r=(G.p[ROLE]?.res||[]).find(x=>x.rid===v);
+    if(r){peek=station(r.anchors.at(-1).ll);boardAt=r.arr;tab='rail';sel=null;highlight();render()}
+  }
+  if(act==='unres')cancelRes(v);
+  if(act==='boardres')rollAndBoardRes(v);
   if(act==='pick'){highlight();pick(+v)}
   if(act==='back'){sel=null;render()}
   if(act==='ride'){highlight();ride(+v)}
+  if(act==='reserve'){highlight();reserve(+v)}
   if(act==='walk')offer(station(G.p[ROLE].pos).ll);
   if(act==='cancel')cancelRide();
   if(act==='off')getOff(+v);
@@ -722,7 +975,7 @@ $('panel').onclick=e=>{
   if(act==='answer'&&ROLE==='H')answer();
   if(act==='play'&&ROLE==='H')play(+v);
 };
-$('panel').onmouseover=e=>{const b=e.target.closest('[data-do="pick"],[data-do="ride"]'), v=+b?.dataset.v;
+$('panel').onmouseover=e=>{const b=e.target.closest('[data-do="pick"],[data-do="ride"],[data-do="reserve"]'), v=+b?.dataset.v;
   // a departure shows its whole run; a calling point shows the route as far as that stop
   highlight(!b?null:b.dataset.do==='pick'?board?.list?.[v]:sel&&{tripId:sel.t.tripId,place:sel.t.place,nextStops:sel.stops.slice(0,v+1)});showPreview(e.target.closest('[data-q]')?.dataset.q);showCurseTip(e.target.closest('[data-curse]'))};
 $('panel').onchange=e=>{

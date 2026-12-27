@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Hide + Seek: Great Britain</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&family=Overpass+Mono:wght@400;700&display=swap">
-<link rel="stylesheet" href="css/style.css?v=8">
+<link rel="stylesheet" href="css/style.css?v=9">
 </head>
 <body class="lobby-page">
 <header>
@@ -60,7 +60,7 @@
   <p class="mut lobby-foot">Public rooms sync live via open MQTT-over-WSS relays (plus instant same-PC tab discovery). Gameplay itself runs peer-to-peer via WebRTC (PeerJS), with real UK timetables from Transitous.</p>
 </div>
 <script src="https://unpkg.com/mqtt@5.10.2/dist/mqtt.min.js"></script>
-<script src="js/lobby.js?v=8"></script>
+<script src="js/lobby.js?v=9"></script>
 <script>
 const chars='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const genCode=()=>Array.from({length:6},()=>chars[Math.random()*chars.length|0]).join('');

@@ -9,6 +9,9 @@ Plain HTML, CSS and JavaScript with no build step.
 4. **Private games:** Use the **Host a private game** / **Join with a room code** cards below the public lobby, or toggle **Public / Private** in the Hider header.
 5. **Testing on one PC:** Click **Test both on this PC** in the lobby. Same-PC tabs sync instantly over `BroadcastChannel`.
 
+## Early train booking
+While travelling (or viewing any station on the map), click **Book onward from …** or shift the departure board time (`+30m`, `+1h`, `Arrival`) and reserve up to 5 connecting services. When you reach each boarding station, the game automatically boards your reserved train.
+
 ## Files
 - `index.html`: Public Lobby (live open games, Quick Match, Host public/private, Join by code)
 - `hider.html`: Authoritative Hider screen (hiding spot, zone, hand, deck, answering, Public/Private toggle)

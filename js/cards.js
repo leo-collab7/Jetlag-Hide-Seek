@@ -217,7 +217,7 @@ function effect(c){
   }
   if(c.k==='move'){
     G.discard.push(...G.hand.splice(0));G.moveAt=Date.now();G.moveUntil=G.moveAt+3600000;G.pending=null;
-    G.p.H.pos=G.hide.ll;log(`Hider is moving from ${G.hide.name}. Seeker is frozen for 60 min.`);
+    G.p.H.pos=G.hide.ll;G.p.H.res=[];log(`Hider is moving from ${G.hide.name}. Seeker is frozen for 60 min.`);
   }
   if(c.k==='curse'){
     const[name,,text,o]=CURSES.find(x=>x[0]===c.v);
