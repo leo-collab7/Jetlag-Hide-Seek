@@ -1,8 +1,15 @@
 const map=L.map('map',{zoomSnap:.25}).setView([54.8,-3.6],5.5);
+// Dedicated z-index panes: basePane (150) < tilePane/rail (200) < shadePane (350) < overlayPane/markers (400+)
+const basePane=map.createPane('basePane');
+basePane.style.zIndex=150;
+const shadePane=map.createPane('shadePane');
+shadePane.style.zIndex=350;
+shadePane.style.pointerEvents='none';
+
 const warn=L.control({position:'bottomleft'});
 warn.onAdd=()=>{const d=L.DomUtil.create('div','alert warn');d.textContent=window.self!==window.top?'This preview can’t load the map. Download the file and open it in your browser.':'The base map has not loaded. Check your internet connection and use an up-to-date browser.';return d};
 function mapLayers(){
-const osm=()=>L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,referrerPolicy:'strict-origin-when-cross-origin',attribution:'© OpenStreetMap contributors'});
+const osm=()=>L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{pane:'basePane',maxZoom:19,referrerPolicy:'strict-origin-when-cross-origin',attribution:'© OpenStreetMap contributors'});
 const bold=L.layerGroup().addTo(map), bases={};
 // Rail lines drawn from the vector base data, so they show even if the rail tile server refuses us
 function highlight(m){
@@ -20,8 +27,14 @@ function highlight(m){
 let loaded=false;
 if(window.maplibregl&&L.maplibreGL){
   for(const[label,style]of[['Light grey','positron'],['Streets','bright'],['Detailed','liberty'],['Dark','dark']]){
-    const layer=bases[label]=L.maplibreGL({style:'https://tiles.openfreemap.org/styles/'+style});
-    layer.on('add',()=>{const m=layer.getMaplibreMap(), go=()=>{loaded=true;warn.remove();highlight(m)};m.loaded()?go():m.once('load',go)});
+    const layer=bases[label]=L.maplibreGL({style:'https://tiles.openfreemap.org/styles/'+style,pane:'basePane'});
+    layer.on('add',()=>{
+      // Guarantee the WebGL container sits inside basePane (below rail tiles & map shading)
+      const glEl=layer._glContainer||layer.getContainer?.();
+      if(glEl&&glEl.parentNode!==basePane)basePane.appendChild(glEl);
+      const m=layer.getMaplibreMap(), go=()=>{loaded=true;warn.remove();highlight(m)};
+      m.loaded()?go():m.once('load',go);
+    });
   }
   map.attributionControl.addAttribution('<a href="https://openfreemap.org">OpenFreeMap</a> © OpenMapTiles, data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>');
   setTimeout(()=>{if(!loaded)warn.addTo(map)},10000);

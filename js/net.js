@@ -39,9 +39,9 @@ const CLOUD_BROKERS=[
 const CLIENT_ID='c'+Math.random().toString(36).slice(2,10);
 
 const logText=x=>typeof x==='string'?x:(x?.t||'');
-const logEntry=(text,priv,ts=Date.now())=>({id:ts.toString(36)+Math.random().toString(36).slice(2,6),ts,t:`${uk(ts)} ${text}`,...(priv?{p:1}:{})});
+const logEntry=(text,priv,ts=utcNow())=>({id:ts.toString(36)+Math.random().toString(36).slice(2,6),ts,t:`${uk(ts)} ${text}`,...(priv?{p:1}:{})});
 
-let roomMeta={pub:false,host:'Hider',note:'',createdAt:Date.now()};
+let roomMeta={pub:false,host:'Hider',note:'',createdAt:utcNow()};
 if(ROLE==='H'&&META_KEY){
   try{const saved=JSON.parse(localStorage.getItem(META_KEY));if(saved)roomMeta={...roomMeta,...saved}}catch{}
   if(qs.get('pub')==='1')roomMeta.pub=true;
@@ -140,7 +140,7 @@ function compactRes(list){
 
 // Build public view (NO Hider secrets, NO base64 photos)
 function buildPubDoc(g){
-  if(!g)return{cleared:true,ts:Date.now(),by:CLIENT_ID};
+  if(!g)return{cleared:true,ts:utcNow(),by:CLIENT_ID};
   const over=!!g.over;
   const pubCurses=(g.curses||[]).map(c=>{
     const out={...c};
@@ -160,7 +160,7 @@ function buildPubDoc(g){
     v:13,
     gid:g.gid||g.hideStart,
     rev:g.rev||1,
-    updatedAt:g.updatedAt||Date.now(),
+    updatedAt:g.updatedAt||utcNow(),
     by:CLIENT_ID,
     phase:g.phase,
     hideStart:g.hideStart,
@@ -199,12 +199,12 @@ function buildPubDoc(g){
 
 // Build private Hider doc (for Hider switching devices freely — NEVER read by Seeker!)
 function buildHiderDoc(g){
-  if(!g)return{cleared:true,ts:Date.now(),by:CLIENT_ID};
+  if(!g)return{cleared:true,ts:utcNow(),by:CLIENT_ID};
   return{
     v:13,
     gid:g.gid||g.hideStart,
     rev:g.rev||1,
-    updatedAt:g.updatedAt||Date.now(),
+    updatedAt:g.updatedAt||utcNow(),
     by:CLIENT_ID,
     phase:g.phase,
     hideStart:g.hideStart,
@@ -264,12 +264,12 @@ function buildHiderDoc(g){
 
 // Build Seeker doc (written ONLY by Seeker, read by both Hider & Seeker)
 function buildSeekerDocPayload(s){
-  if(!s)return{cleared:true,ts:Date.now(),by:CLIENT_ID};
+  if(!s)return{cleared:true,ts:utcNow(),by:CLIENT_ID};
   return{
     v:13,
     gid:s.gid,
     rev:s.rev||1,
-    updatedAt:s.updatedAt||Date.now(),
+    updatedAt:s.updatedAt||utcNow(),
     by:CLIENT_ID,
     pos:roundLL(s.pos),
     from:roundLL(s.from),
@@ -293,6 +293,13 @@ function buildSeekerDocPayload(s){
 }
 
 // Low-level cloud write (mirrors to all connected MQTT brokers OR Firebase + BroadcastChannel)
+function shareCacheBC(kind,k,v){
+  if(!bc||!k||!v)return;
+  try{
+    const sz=JSON.stringify(v).length;
+    if(sz<=260000)bc.postMessage({type:'cache',kind,k,v,from:CLIENT_ID});
+  }catch{}
+}
 function writeSlot(slot,obj,force){
   if(!ROOM)return;
   const str=obj===null?'':JSON.stringify(obj);
@@ -313,9 +320,9 @@ function cloudPushHider(g,force){
   writeSlot('hider',hid,force);
   if(g){
     const pJson=JSON.stringify(g.photos||[]);
-    if(force||lastSentJson.photos!==pJson)writeSlot('photos',{gid:g.gid||g.hideStart,list:g.photos||[],updatedAt:Date.now(),by:CLIENT_ID},true);
+    if(force||lastSentJson.photos!==pJson)writeSlot('photos',{gid:g.gid||g.hideStart,list:g.photos||[],updatedAt:utcNow(),by:CLIENT_ID},true);
   }else{
-    writeSlot('photos',{cleared:true,ts:Date.now(),by:CLIENT_ID},true);
+    writeSlot('photos',{cleared:true,ts:utcNow(),by:CLIENT_ID},true);
   }
 }
 function cloudPushSeeker(sdoc,force){
@@ -324,7 +331,7 @@ function cloudPushSeeker(sdoc,force){
 }
 function cloudClearRoom(){
   if(ROLE!=='H'||!ROOM)return;
-  const clr={cleared:true,ts:Date.now(),by:CLIENT_ID};
+  const clr={cleared:true,ts:utcNow(),by:CLIENT_ID};
   writeSlot('pub',clr,true);
   writeSlot('hider',clr,true);
   writeSlot('seeker',clr,true);
@@ -345,7 +352,7 @@ function dispatchSlot(slot,data,meta){
       partnerOnline=false;
       updateConnUi();syncLobby();return;
     }
-    const alive=!!(data.ts&&(Math.abs(Date.now()-data.ts)<120000));
+    const alive=!!(data.ts&&(Math.abs(utcNow()-data.ts)<120000));
     partnerOnline=alive;
     if(alive)partnerSeenAt=Date.now();
     updateConnUi();syncLobby();
@@ -362,7 +369,7 @@ function dispatchSlot(slot,data,meta){
   }
   // Treat live (non-retained) or fresh partner state messages as proof partner is online!
   const isFromPartner=(ROLE==='H'&&slot==='seeker')||(ROLE==='S'&&(slot==='pub'||slot==='photos'));
-  if(isFromPartner&&data&&!data.cleared&&((meta&&meta.live)||(data.updatedAt&&Math.abs(Date.now()-data.updatedAt)<95000))){
+  if(isFromPartner&&data&&!data.cleared&&((meta&&meta.live)||(data.updatedAt&&Math.abs(utcNow()-data.updatedAt)<95000))){
     notePartnerSeen(data.updatedAt);
   }
   if(slot==='pub'&&typeof onCloudPub==='function')onCloudPub(data);
@@ -408,18 +415,18 @@ function mqttFlushBroker(b){
 function mqttPublishPresenceOn(b){
   if(!b?.connected||!ROOM)return;
   try{
-    b.client.publish(topicOf('presence/'+ROLE),JSON.stringify({ts:Date.now(),by:CLIENT_ID}),{retain:true,qos:0});
+    b.client.publish(topicOf('presence/'+ROLE),JSON.stringify({ts:utcNow(),by:CLIENT_ID}),{retain:true,qos:0});
   }catch{}
 }
 function mqttSendPingOn(b){
   if(!b?.connected||!ROOM)return;
   try{
-    b.client.publish(topicOf('ping'),JSON.stringify({from:ROLE,by:CLIENT_ID,ts:Date.now()}),{retain:false,qos:0});
+    b.client.publish(topicOf('ping'),JSON.stringify({from:ROLE,by:CLIENT_ID,ts:utcNow()}),{retain:false,qos:0});
   }catch{}
 }
 function publishPresenceAll(){
   if(!ROOM)return;
-  if(bc)try{bc.postMessage({type:'presence',role:ROLE,ts:Date.now(),from:CLIENT_ID})}catch{}
+  if(bc)try{bc.postMessage({type:'presence',role:ROLE,ts:utcNow(),from:CLIENT_ID})}catch{}
   if(CLOUD_DB){fbPublishPresence();return}
   for(const b of brokers)mqttPublishPresenceOn(b);
 }
@@ -444,7 +451,7 @@ function initMqttCloud(){
       connectTimeout:8000,
       reconnectPeriod:3000,
       keepalive:60,
-      will:{topic:topicOf('presence/'+ROLE),payload:JSON.stringify({offline:true,ts:Date.now(),by:CLIENT_ID}),qos:0,retain:true}
+      will:{topic:topicOf('presence/'+ROLE),payload:JSON.stringify({offline:true,ts:utcNow(),by:CLIENT_ID}),qos:0,retain:true}
     });
     b.client=c;
     c.on('connect',()=>{
@@ -481,7 +488,7 @@ function initMqttCloud(){
 
   presenceTimer=setInterval(publishPresenceAll,25000);
   const bye=()=>{
-    const off=JSON.stringify({offline:true,ts:Date.now(),by:CLIENT_ID});
+    const off=JSON.stringify({offline:true,ts:utcNow(),by:CLIENT_ID});
     for(const b of brokers){
       if(b.connected&&b.client)try{b.client.publish(topicOf('presence/'+ROLE),off,{retain:true,qos:0})}catch{}
     }
@@ -532,7 +539,7 @@ async function fbFetchAll(){
 }
 function fbPublishPresence(){
   if(!CLOUD_DB||!ROOM)return;
-  fetch(fbUrl('presence/'+ROLE),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({ts:Date.now(),by:CLIENT_ID})}).catch(()=>{});
+  fetch(fbUrl('presence/'+ROLE),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({ts:utcNow(),by:CLIENT_ID})}).catch(()=>{});
 }
 function fbWatchSlot(slot){
   try{
@@ -628,12 +635,22 @@ function initNet(){
       if(!d||d.from===CLIENT_ID)return;
       if(d.role&&d.role!==ROLE){localPartnerSeenAt=Date.now();updateConnUi();syncLobby()}
       if(d.type==='probe'){
-        try{bc.postMessage({type:'presence',role:ROLE,ts:Date.now(),from:CLIENT_ID})}catch{}
+        try{bc.postMessage({type:'presence',role:ROLE,ts:utcNow(),from:CLIENT_ID})}catch{}
         if(typeof onCloudReady==='function')onCloudReady(true);
         return;
       }
       if(d.type==='presence'){
         if(d.role&&d.role!==ROLE){localPartnerSeenAt=Date.now();notePartnerSeen(d.ts)}
+        return;
+      }
+      if(d.type==='cache'){
+        if(d.kind==='osm'&&d.k&&Array.isArray(d.v)&&typeof osmCache!=='undefined'){
+          osmCache.set(d.k,Promise.resolve(d.v));
+          if(typeof osmWriteStore==='function')osmWriteStore(d.k,d.v);
+        }else if(d.kind==='nom'&&d.k&&Array.isArray(d.v)&&typeof nomCache!=='undefined'){
+          nomCache.set(d.k,Promise.resolve(d.v));
+          if(typeof nomWriteStore==='function')nomWriteStore(d.k,d.v);
+        }
         return;
       }
       if(d.type==='slot')dispatchSlot(d.slot,d.data,{live:true});

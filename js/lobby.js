@@ -1,3 +1,4 @@
+const _now=()=>typeof utcNow==='function'?utcNow():Date.now();
 // Serverless public lobby discovery:
 // - Online across devices: public MQTT over WSS (EMQX primary, HiveMQ fallback) using retained messages + Last Will.
 // - Same PC (testing / offline fallback): instant BroadcastChannel.
@@ -65,7 +66,7 @@ function watchLobby(onRooms,onStatus){
   const rooms=new Map();
   let lbc=null, mqttWrap=null;
   const emit=()=>{
-    const now=Date.now(), out=[];
+    const now=_now(), out=[];
     for(const[k,r]of rooms){
       if(!r||!r.open||now-(r.ts||0)>LOBBY_STALE){rooms.delete(k);continue}
       out.push(r);
@@ -85,9 +86,9 @@ function watchLobby(onRooms,onStatus){
       note:String(data.note||'').slice(0,60),
       phase:data.phase||'waiting',
       hideEnd:Number(data.hideEnd)||0,
-      createdAt:Number(data.createdAt)||prev?.createdAt||Date.now(),
+      createdAt:Number(data.createdAt)||prev?.createdAt||_now(),
       open:true,
-      ts:Number(data.ts)||Date.now(),
+      ts:Number(data.ts)||_now(),
       via:prev?.via==='local'||via==='local'?'local':'online'
     };
     rooms.set(code,merged);
@@ -137,8 +138,8 @@ function hostLobby(room,getInfo){
     const shouldList=!!(info&&info.open);
     if(shouldList){
       advertised=true;
-      const payload=JSON.stringify({...info,room,ts:Date.now()});
-      if(lbc)try{lbc.postMessage({type:'announce',info:{...info,room,ts:Date.now()}})}catch{}
+      const payload=JSON.stringify({...info,room,ts:_now()});
+      if(lbc)try{lbc.postMessage({type:'announce',info:{...info,room,ts:_now()}})}catch{}
       if(mqttWrap?.client?.connected){
         try{mqttWrap.client.publish(topic,payload,{retain:true,qos:0})}catch{}
       }
@@ -155,7 +156,7 @@ function hostLobby(room,getInfo){
     lbc.onmessage=e=>{
       if(e.data?.type==='probe'){
         const info=getInfo();
-        if(info?.open)try{lbc.postMessage({type:'announce',info:{...info,room,ts:Date.now()}})}catch{}
+        if(info?.open)try{lbc.postMessage({type:'announce',info:{...info,room,ts:_now()}})}catch{}
       }
     };
   }

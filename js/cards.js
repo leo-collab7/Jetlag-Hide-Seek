@@ -157,7 +157,7 @@ async function checkJammedDoor(service){
   if(!res)return false;
   const msg=`Jammed Door (${service||'boarding'}): rolled ${res.rolls[0]} + ${res.rolls[1]} = ${res.total}.`;
   if(res.total<7){
-    const until=Date.now()+900000;
+    const until=utcNow()+900000;
     if(ROLE==='S'){
       seekerMutate(s=>{s.jam=until},msg);
     }else{
@@ -209,7 +209,7 @@ async function play(i){
     else if(cost.mins&&G.hand.reduce((n,x)=>n+(x.k==='bonus'?x.v:0),0)<cost.mins)G.msg=`You need ${cost.mins} minutes of time bonuses.`;
     else if(cost.away&&km(where(G.p.S),station(where(G.p.S)).ll)<cost.away)G.msg='The seeker must be at least 150 m from every station.';
     else if(cost.off&&G.p.S.trip&&!G.p.S.trip.walk)G.msg='The seeker must be off transport.';
-    else if(o.express&&!(G.p.S.trip?.anchors&&G.p.S.trip.kind!=='bus'&&Date.now()>=(G.p.S.trip.dep||0)))G.msg='The seeker isn’t aboard a train right now.';
+    else if(o.express&&!(G.p.S.trip?.anchors&&G.p.S.trip.kind!=='bus'&&utcNow()>=(G.p.S.trip.dep||0)))G.msg='The seeker isn’t aboard a train right now.';
     else if(cost.say&&!window.confirm('Casting cost: '+cost.say+' Done?'))return;
     if(G.msg)return render();
     if(cost.water){
@@ -249,17 +249,17 @@ function effect(c){
     const t=(window.prompt('Trap which station? Name or 3-letter code')||'').trim().toLowerCase();
     const s=t&&(STATIONS.find(x=>x.c.toLowerCase()===t)||STATIONS.find(x=>x.n.toLowerCase().includes(t)));
     if(!s){G.hand.push(G.discard.pop());G.msg='No station matched; card kept.';return}
-    G.traps.push({c:s.c,at:Date.now()});log(`A time trap has been set at ${s.n}.`);
+    G.traps.push({c:s.c,at:utcNow()});log(`A time trap has been set at ${s.n}.`);
   }
   if(c.k==='move'){
-    G.discard.push(...G.hand.splice(0));G.moveAt=Date.now();G.moveUntil=G.moveAt+3600000;G.pending=null;
+    G.discard.push(...G.hand.splice(0));G.moveAt=utcNow();G.moveUntil=G.moveAt+3600000;G.pending=null;
     G.p.H.pos=G.hide.ll;G.p.H.res=[];log(`Hider is moving from ${G.hide.name}. Seeker is frozen for 60 min.`);
   }
   if(c.k==='curse'){
     const[name,,text,o]=CURSES.find(x=>x[0]===c.v);
     if(name==='Gilded Inquiry'){G.gildPick=true;log('Hider casts the Curse of the Gilded Inquiry.');return}
-    const cid='c'+Date.now().toString(36)+Math.random().toString(36).slice(2,5);
-    const cast={cid,name,text,block:o.block,check:o.check,rewind:o.rewind,queue:o.queue,queued:0,done:o.done,egg:o.egg,waterCarry:o.waterCarry,tumble:o.tumble,tries:0,fog:o.fog,pong:o.pong,until:o.mins?Date.now()+o.mins*60000:0};
+    const cid='c'+utcNow().toString(36)+Math.random().toString(36).slice(2,5);
+    const cast={cid,name,text,block:o.block,check:o.check,rewind:o.rewind,queue:o.queue,queued:0,done:o.done,egg:o.egg,waterCarry:o.waterCarry,tumble:o.tumble,tries:0,fog:o.fog,pong:o.pong,until:o.mins?utcNow()+o.mins*60000:0};
     if(o.hangman){
       const raw=(window.prompt('Enter a secret 5-letter word for Hangman (leave blank for a random word):')||'').trim().toUpperCase();
       const word=/^[A-Z]{5}$/.test(raw)?raw:randomWord();
@@ -362,7 +362,7 @@ function guessHang(val){
       const word=hashes.map((h,pos)=>guessed.find(x=>hangHash(salt,pos,x)===h)||'?').join('');
       seekerCurseOp(cid,op=>{op.cleared=true;op.hang={salt,hashes,guessed,wrong,note:''}},`Seeker solved Hidden Hangman (${word}) and cleared the curse!`);
     }else if(wrong>=6){
-      const nw=randomWord(), ns=cid+'_'+Date.now().toString(36);
+      const nw=randomWord(), ns=cid+'_'+utcNow().toString(36);
       const nh=[...nw].map((x,pos)=>hangHash(ns,pos,x));
       seekerCurseOp(cid,op=>{op.hang={salt:ns,hashes:nh,guessed:[],wrong:0,note:'6 wrong guesses — try a new 5-letter word.'}},'Hidden Hangman: 6 wrong guesses; new 5-letter word started.');
     }else{
@@ -375,7 +375,7 @@ function guessHang(val){
   if([...g.word].every(x=>g.guessed.includes(x))){
     G.curses.splice(idx,1);log(`Seeker solved Hidden Hangman (${g.word}) and cleared the curse!`);
   }else if(g.wrong>=6){
-    const prev=g.word, nw=randomWord(), ns=(c.cid||c.name)+'_'+Date.now().toString(36);
+    const prev=g.word, nw=randomWord(), ns=(c.cid||c.name)+'_'+utcNow().toString(36);
     c.hang={word:nw,salt:ns,hashes:[...nw].map((x,pos)=>hangHash(ns,pos,x)),guessed:[],wrong:0,note:`Missed “${prev}” — try a new word.`};
     log(`Hidden Hangman: missed ${prev}; new 5-letter word started.`);
   }
@@ -469,7 +469,7 @@ const queued=c=>(c.queued||0)+(c.joined?nowMs()-c.joined:0);
 const queueRow=c=>`${(queued(c)/60000).toFixed(1)} of 5 min queued <button data-do="queue" data-v="${G.curses.indexOf(c)}"${G?.paused||G?.pausing?' disabled':''}>${c.joined?'I’ve left the line':'I’m in a line'}</button> `;
 // keep the seeker aboard until the first stop at least 30 minutes away, or the end of the line
 async function express(cast){
-  const tr=G.p.S.trip, soonest=Date.now()+1800000;
+  const tr=G.p.S.trip, soonest=utcNow()+1800000;
   try{
     const stops=(await trip(tr.id)).flatMap(l=>[l.from,...(l.intermediateStops||[]),l.to]);
     const from=stops.findIndex(x=>x.name===tr.anchors[0].name), after=stops.slice(from+1).filter(x=>x.arrival&&!x.cancelled);
@@ -478,7 +478,7 @@ async function express(cast){
     if(G.p.S.trip!==tr||!forced.length)return;
     if(forced.at(-1).t>tr.path.at(-1).t){
       tr.anchors=[tr.anchors[0],...forced];tr.label=forced.at(-1).name;tr.path=tr.geom?.length?[...tr.lead,...timed(tr.geom,tr.anchors)]:[...tr.lead,...tr.anchors];
-      (G.patches||=[]).push({pid:'ex'+Date.now().toString(36),type:'express',tripId:tr.id,anchors:tr.anchors,label:tr.label,until:tr.path.at(-1).t});
+      (G.patches||=[]).push({pid:'ex'+utcNow().toString(36),type:'express',tripId:tr.id,anchors:tr.anchors,label:tr.label,until:tr.path.at(-1).t});
     }
     cast.until=tr.path.at(-1).t;log(`Express Route: the seeker must stay aboard to ${tr.label}.`);
   }catch{G.msg='Couldn’t load the train’s stops. Hold the seeker aboard for 30 minutes.';cast.until=soonest}
