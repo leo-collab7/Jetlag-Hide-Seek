@@ -3,7 +3,7 @@
 // - Same PC (testing / offline fallback): instant BroadcastChannel.
 const LOBBY_PREFIX='hsgb-uk-lobby/v8/rooms/';
 const LOBBY_BC='hsgb-v8-lobby';
-const LOBBY_BROKERS=['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt'];
+const LOBBY_BROKERS=['wss://broker.hivemq.com:8884/mqtt','wss://broker.emqx.io:8084/mqtt'];
 const LOBBY_STALE=75000;
 const LOBBY_HEARTBEAT=20000;
 
@@ -16,7 +16,7 @@ function connectMqtt(opts,onConnect,onMessage,onStatus){
   const start=()=>{
     if(dead)return;
     const url=LOBBY_BROKERS[idx];
-    const brokerName=idx===0?'EMQX':'HiveMQ';
+    const brokerName=idx===0?'HiveMQ':'EMQX';
     onStatus&&onStatus(`Connecting (${brokerName})…`,'wait');
     const cid='hsgb-'+Math.random().toString(36).slice(2,10);
     const c=window.mqtt.connect(url,{
@@ -146,7 +146,7 @@ function hostLobby(room,getInfo){
       advertised=false;
       if(lbc)try{lbc.postMessage({type:'remove',room})}catch{}
       if(mqttWrap?.client?.connected){
-        try{mqttWrap.client.publish(topic,'',{retain:true,qos:0})}catch{}
+        try{mqttWrap.client.publish(topic,JSON.stringify({room,open:false}),{retain:true,qos:0})}catch{}
       }
     }
   };
@@ -162,7 +162,7 @@ function hostLobby(room,getInfo){
   const ensureMqtt=()=>{
     if(mqttWrap)return;
     mqttWrap=connectMqtt({
-      will:{topic,payload:'',qos:0,retain:true}
+      will:{topic,payload:JSON.stringify({room,open:false}),qos:0,retain:true}
     },()=>publish(false),null,null);
   };
   const sync=()=>{

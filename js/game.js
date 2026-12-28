@@ -324,7 +324,7 @@ function onCloudPub(doc){
     render();return;
   }
   const sameGame=PUB&&PUB.gid===doc.gid;
-  if(sameGame&&(doc.rev||0)<(PUB.rev||0))return;
+  if(sameGame&&((doc.rev||0)<(PUB.rev||0)||((doc.rev||0)===(PUB.rev||0)&&(doc.updatedAt||0)<=(PUB.updatedAt||0))))return;
   const wasOver=!!G?.over, wasPaused=!!G?.paused, wasPausing=!!G?.pausing;
   PUB=doc;
   let sChanged=false;
@@ -382,7 +382,7 @@ function onCloudSeeker(sdoc){
     return;
   }
   // Hider receives Seeker cloud updates (live or after being offline!)
-  if(latestSeekerDoc&&latestSeekerDoc.gid===sdoc.gid&&(sdoc.rev||0)<(latestSeekerDoc.rev||0))return;
+  if(latestSeekerDoc&&latestSeekerDoc.gid===sdoc.gid&&((sdoc.rev||0)<(latestSeekerDoc.rev||0)||((sdoc.rev||0)===(latestSeekerDoc.rev||0)&&(sdoc.updatedAt||0)<=(latestSeekerDoc.updatedAt||0))))return;
   latestSeekerDoc=sdoc;
   if(!G||sdoc.gid!==(G.gid||G.hideStart))return;
   mergeSeekerIntoHider(sdoc);
@@ -405,11 +405,11 @@ function onCloudPhotos(pdoc){
     }
   }
 }
-function onCloudReady(){
-  if(ROLE==='H'&&G&&isCloudOnline()){
-    cloudPushHider(G,false);
-  }else if(ROLE==='S'&&SDOC&&PUB&&isCloudOnline()){
-    cloudPushSeeker(SDOC,false);
+function onCloudReady(force){
+  if(ROLE==='H'&&G){
+    cloudPushHider(G,!!force);
+  }else if(ROLE==='S'&&SDOC&&PUB){
+    cloudPushSeeker(SDOC,!!force);
   }
 }
 

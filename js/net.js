@@ -1,8 +1,8 @@
-// Cloud-first asynchronous multiplayer sync:
-// - Works out of the box (zero setup) using MQTT-over-WSS retained cloud topics (EMQX primary, HiveMQ fallback).
+// Cloud-first asynchronous multiplayer sync (v14):
+// - Connects to BOTH HiveMQ and EMQX MQTT-over-WSS brokers in parallel (eliminates split-brain failover and single-broker outages).
 // - Optional permanent multi-week storage via any free Firebase Realtime Database URL (configure in Lobby or DEFAULT_CLOUD_DB below).
-// - Same-PC instant mirror via BroadcastChannel + offline-first localStorage cache.
-// - Clean 3-document split so Hider & Seeker can play independently even when the other is offline, and switch devices freely:
+// - Full same-PC BroadcastChannel sync with instant probe/presence handshake + localStorage cache.
+// - 4-document split so Hider & Seeker can play independently even when the other is offline, and switch devices freely:
 //     * pub    : Hider writes, both read (public game state — zero Hider secrets)
 //     * hider  : Hider writes, Hider ONLY reads (private spot, zone, hand, deck, secret Hangman words)
 //     * seeker : Seeker writes, both read (Seeker pos, trips, bookings, questions, curse progress, pause intent)
@@ -32,7 +32,10 @@ const SAVE_KEY=ROOM?`${SAVE}_v13_${ROLE}_${ROOM}`:SAVE;
 const LEGACY_SAVE_KEY=ROOM?`${SAVE}_${ROLE}_${ROOM}`:SAVE;
 const META_KEY=ROOM?`${SAVE}_meta_${ROOM}`:'';
 const CLOUD_PREFIX='hsgb-cloud/v13/';
-const CLOUD_BROKERS=['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt'];
+const CLOUD_BROKERS=[
+  {name:'HiveMQ',url:'wss://broker.hivemq.com:8884/mqtt'},
+  {name:'EMQX',url:'wss://broker.emqx.io:8084/mqtt'}
+];
 const CLIENT_ID='c'+Math.random().toString(36).slice(2,10);
 
 const logText=x=>typeof x==='string'?x:(x?.t||'');
@@ -47,33 +50,47 @@ if(ROLE==='H'&&META_KEY){
   try{localStorage.setItem(META_KEY,JSON.stringify(roomMeta))}catch{}
 }
 
-let bc=null, mqttClient=null, mqttBrokerIdx=0, mqttConnected=false, mqttFailTimer=null;
-let fbConnected=false, fbSources=[], fbPollTimer=null;
+let bc=null, brokers=[], fbConnected=false, fbSources=[], fbPollTimer=null;
 let cloudChecked=false, cloudCheckTimer=null, lobbyHost=null, roomFull=false;
-let partnerOnline=false, partnerSeenAt=0, presenceTimer=null;
+let partnerOnline=false, partnerSeenAt=0, localPartnerSeenAt=0, presenceTimer=null;
 const pendingWrites={}, lastSentJson={};
 
-function setConn(text,state){
+function setConn(text,state,tip){
   const el=$('conn');
   if(!el)return;
   el.textContent=text;
   el.className='conn'+(state?' conn-'+state:'');
+  if(tip!==undefined)el.title=tip;
 }
-const isCloudOnline=()=>CLOUD_DB?fbConnected:mqttConnected;
-const isPartnerLive=()=>partnerOnline&&(Date.now()-partnerSeenAt<95000);
+const connectedBrokers=()=>brokers.filter(b=>b.connected);
+const isCloudOnline=()=>CLOUD_DB?fbConnected:connectedBrokers().length>0;
+const isLocalLive=()=>Date.now()-localPartnerSeenAt<45000;
+const isPartnerLive=()=>(partnerOnline&&(Date.now()-partnerSeenAt<95000))||isLocalLive();
+
+function brokerTip(){
+  if(CLOUD_DB)return(fbConnected?'Firebase connected':'Firebase offline')+' — click to force sync';
+  const parts=brokers.map(b=>`${b.name}: ${b.connected?'connected':'connecting…'}`);
+  if(isLocalLive())parts.push('Same PC: linked');
+  return parts.join(' · ')+' — click to force sync';
+}
 
 function updateConnUi(){
-  if(!ROOM){setConn('No room','wait');return}
+  if(!ROOM){setConn('No room','wait','');return}
   const other=ROLE==='H'?'Seeker':'Hider';
   const mode=CLOUD_DB?'Firebase':'Cloud';
-  if(!isCloudOnline()){
-    setConn(cloudChecked?'Offline (local cache)':'Connecting to cloud…','wait');
+  const cloudUp=isCloudOnline(), localUp=isLocalLive();
+  if(!cloudUp&&!localUp){
+    setConn(cloudChecked?'Reconnecting to cloud…':'Connecting to cloud…','wait',brokerTip());
+    return;
+  }
+  if(!cloudUp&&localUp){
+    setConn(`Same PC · ${other} online`,'ok',brokerTip());
     return;
   }
   if(isPartnerLive()){
-    setConn(`${mode} synced · ${other} online`,'ok');
+    setConn(`${mode} synced · ${other} online`,'ok',brokerTip());
   }else{
-    setConn(`${mode} synced · ${other} offline`,'ok');
+    setConn(`${mode} synced · ${other} offline`,'ok',brokerTip());
   }
 }
 
@@ -275,17 +292,17 @@ function buildSeekerDocPayload(s){
   };
 }
 
-// Low-level cloud write (MQTT or Firebase + BroadcastChannel mirror)
+// Low-level cloud write (mirrors to all connected MQTT brokers OR Firebase + BroadcastChannel)
 function writeSlot(slot,obj,force){
   if(!ROOM)return;
   const str=obj===null?'':JSON.stringify(obj);
   if(!force&&lastSentJson[slot]===str)return;
   lastSentJson[slot]=str;
-  if(bc)try{bc.postMessage({type:'slot',slot,data:obj,from:CLIENT_ID})}catch{}
+  if(bc)try{bc.postMessage({type:'slot',slot,data:obj,role:ROLE,from:CLIENT_ID})}catch{}
   if(CLOUD_DB){
     fbWrite(slot,obj);
   }else{
-    mqttWrite(slot,str);
+    mqttWriteAll(slot,str);
   }
 }
 
@@ -314,15 +331,39 @@ function cloudClearRoom(){
   writeSlot('photos',clr,true);
 }
 
-function dispatchSlot(slot,data){
+function notePartnerSeen(ts){
+  partnerOnline=true;
+  partnerSeenAt=Date.now();
+  updateConnUi();
+  syncLobby();
+}
+
+function dispatchSlot(slot,data,meta){
   if(data&&data.by===CLIENT_ID)return;
   if(slot==='presence'){
-    const alive=!!(data&&data.ts&&(Date.now()-data.ts<95000));
+    if(!data||data.offline){
+      partnerOnline=false;
+      updateConnUi();syncLobby();return;
+    }
+    const alive=!!(data.ts&&(Math.abs(Date.now()-data.ts)<120000));
     partnerOnline=alive;
     if(alive)partnerSeenAt=Date.now();
-    updateConnUi();
-    syncLobby();
+    updateConnUi();syncLobby();
     return;
+  }
+  if(slot==='ping'){
+    if(data&&data.from&&data.from!==ROLE){
+      notePartnerSeen(data.ts);
+      publishPresenceAll();
+      // Immediately re-push current state so a newly connected partner syncs even if a broker lost retained data
+      if(typeof onCloudReady==='function')onCloudReady(true);
+    }
+    return;
+  }
+  // Treat live (non-retained) or fresh partner state messages as proof partner is online!
+  const isFromPartner=(ROLE==='H'&&slot==='seeker')||(ROLE==='S'&&(slot==='pub'||slot==='photos'));
+  if(isFromPartner&&data&&!data.cleared&&((meta&&meta.live)||(data.updatedAt&&Math.abs(Date.now()-data.updatedAt)<95000))){
+    notePartnerSeen(data.updatedAt);
   }
   if(slot==='pub'&&typeof onCloudPub==='function')onCloudPub(data);
   else if(slot==='hider'&&ROLE==='H'&&typeof onCloudHider==='function')onCloudHider(data);
@@ -335,110 +376,116 @@ function markCloudChecked(){
   cloudChecked=true;
   clearTimeout(cloudCheckTimer);
   updateConnUi();
-  if(typeof onCloudReady==='function')onCloudReady();
   if(typeof render==='function')render();
 }
 
 // =========================================================================
-// Backend 1: Built-in Zero-Config Cloud (MQTT-over-WSS Retained Storage)
+// Backend 1: Dual-Broker Zero-Config Cloud (HiveMQ + EMQX in parallel)
 // =========================================================================
 const topicOf=slot=>`${CLOUD_PREFIX}${ROOM}/${slot}`;
 
-function mqttWrite(slot,str){
-  pendingWrites[slot]=str;
-  if(mqttClient?.connected){
-    try{
-      mqttClient.publish(topicOf(slot),str,{retain:true,qos:1},err=>{
-        if(!err&&pendingWrites[slot]===str)delete pendingWrites[slot];
-      });
-    }catch{}
-  }
-}
-function mqttFlush(){
-  if(!mqttClient?.connected)return;
-  for(const slot of Object.keys(pendingWrites)){
-    const str=pendingWrites[slot];
-    try{
-      mqttClient.publish(topicOf(slot),str,{retain:true,qos:1},err=>{
-        if(!err&&pendingWrites[slot]===str)delete pendingWrites[slot];
-      });
-    }catch{}
-  }
-}
-function mqttPublishPresence(){
-  if(!mqttClient?.connected||!ROOM)return;
+function mqttWriteTo(b,slot,str){
+  if(!b?.connected||!b.client)return false;
   try{
-    mqttClient.publish(topicOf('presence/'+ROLE),JSON.stringify({ts:Date.now(),by:CLIENT_ID}),{retain:true,qos:0});
+    b.client.publish(topicOf(slot),str,{retain:true,qos:0});
+    return true;
+  }catch{return false}
+}
+function mqttWriteAll(slot,str){
+  pendingWrites[slot]=str;
+  let sent=0;
+  for(const b of brokers){
+    if(mqttWriteTo(b,slot,str))sent++;
+  }
+  if(sent===brokers.length&&sent>0)delete pendingWrites[slot];
+}
+function mqttFlushBroker(b){
+  if(!b?.connected)return;
+  for(const slot of Object.keys(pendingWrites)){
+    mqttWriteTo(b,slot,pendingWrites[slot]);
+  }
+}
+function mqttPublishPresenceOn(b){
+  if(!b?.connected||!ROOM)return;
+  try{
+    b.client.publish(topicOf('presence/'+ROLE),JSON.stringify({ts:Date.now(),by:CLIENT_ID}),{retain:true,qos:0});
   }catch{}
 }
+function mqttSendPingOn(b){
+  if(!b?.connected||!ROOM)return;
+  try{
+    b.client.publish(topicOf('ping'),JSON.stringify({from:ROLE,by:CLIENT_ID,ts:Date.now()}),{retain:false,qos:0});
+  }catch{}
+}
+function publishPresenceAll(){
+  if(!ROOM)return;
+  if(bc)try{bc.postMessage({type:'presence',role:ROLE,ts:Date.now(),from:CLIENT_ID})}catch{}
+  if(CLOUD_DB){fbPublishPresence();return}
+  for(const b of brokers)mqttPublishPresenceOn(b);
+}
+
 function initMqttCloud(){
   if(typeof window.mqtt?.connect!=='function'){
-    setConn('Cloud library unavailable (local only)','wait');
+    setConn('Cloud library failed to load (local only)','wait','Check internet connection and refresh');
     markCloudChecked();
     return;
   }
   const other=ROLE==='H'?'S':'H';
   const subTopics=ROLE==='H'
-    ?[topicOf('hider'),topicOf('pub'),topicOf('seeker'),topicOf('photos'),topicOf('presence/'+other)]
-    :[topicOf('pub'),topicOf('seeker'),topicOf('photos'),topicOf('presence/'+other)];
-  const start=()=>{
-    const url=CLOUD_BROKERS[mqttBrokerIdx];
-    const cid='hsgb13-'+ROLE+'-'+ROOM+'-'+CLIENT_ID;
-    const c=window.mqtt.connect(url,{
+    ?[topicOf('hider'),topicOf('pub'),topicOf('seeker'),topicOf('photos'),topicOf('presence/'+other),topicOf('ping')]
+    :[topicOf('pub'),topicOf('seeker'),topicOf('photos'),topicOf('presence/'+other),topicOf('ping')];
+
+  brokers=CLOUD_BROKERS.map((cfg,idx)=>{
+    const b={name:cfg.name,url:cfg.url,client:null,connected:false,syncTimer:null};
+    const cid=`hsgb14-${ROLE}-${ROOM}-${CLIENT_ID}-${idx}`;
+    const c=window.mqtt.connect(cfg.url,{
       clientId:cid,
       clean:true,
-      connectTimeout:6000,
+      connectTimeout:8000,
       reconnectPeriod:3000,
-      keepalive:25,
-      will:{topic:topicOf('presence/'+ROLE),payload:'',qos:0,retain:true}
+      keepalive:60,
+      will:{topic:topicOf('presence/'+ROLE),payload:JSON.stringify({offline:true,ts:Date.now(),by:CLIENT_ID}),qos:0,retain:true}
     });
-    mqttClient=c;
-    clearTimeout(mqttFailTimer);
-    mqttFailTimer=setTimeout(()=>{
-      if(!c.connected&&mqttBrokerIdx+1<CLOUD_BROKERS.length){
-        try{c.end(true)}catch{}
-        mqttBrokerIdx++;start();
-      }
-    },6500);
+    b.client=c;
     c.on('connect',()=>{
-      clearTimeout(mqttFailTimer);
-      mqttConnected=true;
+      b.connected=true;
       updateConnUi();
-      c.subscribe(subTopics,{qos:1},()=>{
-        mqttPublishPresence();
-        // Give retained messages a moment to arrive before flushing local writes (prevents overwriting a newer device!)
-        setTimeout(()=>{
+      c.subscribe(subTopics,{qos:0},()=>{
+        mqttPublishPresenceOn(b);
+        mqttSendPingOn(b);
+        // Wait 650ms for retained messages to arrive from this broker, then sync our state to it!
+        clearTimeout(b.syncTimer);
+        b.syncTimer=setTimeout(()=>{
           markCloudChecked();
-          mqttFlush();
-        },700);
+          mqttFlushBroker(b);
+          if(typeof onCloudReady==='function')onCloudReady(true);
+        },650);
       });
     });
-    c.on('message',(topic,buf)=>{
+    c.on('message',(topic,buf,packet)=>{
       const suffix=topic.slice((CLOUD_PREFIX+ROOM+'/').length);
       const raw=buf?buf.toString():'';
+      const meta={live:!(packet&&packet.retain)};
       if(suffix==='presence/'+other){
         let d=null;try{d=raw?JSON.parse(raw):null}catch{}
-        dispatchSlot('presence',d);return;
+        dispatchSlot('presence',d,meta);return;
       }
       if(!raw)return;
-      try{dispatchSlot(suffix,JSON.parse(raw))}catch{}
+      try{dispatchSlot(suffix,JSON.parse(raw),meta)}catch{}
     });
-    c.on('offline',()=>{mqttConnected=false;updateConnUi()});
-    c.on('close',()=>{mqttConnected=false;updateConnUi()});
-    c.on('error',()=>{
-      if(!c.connected&&mqttBrokerIdx+1<CLOUD_BROKERS.length){
-        clearTimeout(mqttFailTimer);
-        try{c.end(true)}catch{}
-        mqttBrokerIdx++;start();
-      }
-    });
-  };
-  start();
-  presenceTimer=setInterval(mqttPublishPresence,35000);
+    c.on('offline',()=>{b.connected=false;updateConnUi()});
+    c.on('close',()=>{b.connected=false;updateConnUi()});
+    c.on('error',()=>{b.connected=false;updateConnUi()});
+    return b;
+  });
+
+  presenceTimer=setInterval(publishPresenceAll,25000);
   const bye=()=>{
-    if(mqttClient?.connected)try{mqttClient.publish(topicOf('presence/'+ROLE),'',{retain:true,qos:0})}catch{}
+    const off=JSON.stringify({offline:true,ts:Date.now(),by:CLIENT_ID});
+    for(const b of brokers){
+      if(b.connected&&b.client)try{b.client.publish(topicOf('presence/'+ROLE),off,{retain:true,qos:0})}catch{}
+    }
   };
-  window.addEventListener('pagehide',bye);
   window.addEventListener('beforeunload',bye);
 }
 
@@ -478,7 +525,10 @@ async function fbFetchAll(){
   }));
   fbConnected=anyOk;
   markCloudChecked();
-  if(anyOk)fbFlush();
+  if(anyOk){
+    await fbFlush();
+    if(typeof onCloudReady==='function')onCloudReady(false);
+  }
 }
 function fbPublishPresence(){
   if(!CLOUD_DB||!ROOM)return;
@@ -492,13 +542,12 @@ function fbWatchSlot(slot){
       try{
         const msg=JSON.parse(e.data);
         if(msg&&msg.path==='/'&&msg.data!==undefined){
-          if(slot.startsWith('presence/'))dispatchSlot('presence',msg.data);
-          else if(msg.data)dispatchSlot(slot,msg.data);
+          if(slot.startsWith('presence/'))dispatchSlot('presence',msg.data,{live:true});
+          else if(msg.data)dispatchSlot(slot,msg.data,{live:true});
         }else if(msg&&msg.path&&msg.path!=='/'){
-          // Partial patch: refetch whole slot cleanly
           fetch(fbUrl(slot),{cache:'no-store'}).then(r=>r.json()).then(d=>{
-            if(slot.startsWith('presence/'))dispatchSlot('presence',d);
-            else if(d)dispatchSlot(slot,d);
+            if(slot.startsWith('presence/'))dispatchSlot('presence',d,{live:true});
+            else if(d)dispatchSlot(slot,d,{live:true});
           }).catch(()=>{});
         }
       }catch{}
@@ -516,25 +565,38 @@ function initFirebaseCloud(){
     slots.forEach(fbWatchSlot);
   });
   fbPollTimer=setInterval(()=>fbFetchAll(),12000);
-  presenceTimer=setInterval(fbPublishPresence,35000);
+  presenceTimer=setInterval(fbPublishPresence,25000);
 }
 
 // =========================================================================
-// Public Init & Wake-Up Handling
+// Public Init, Wake-Up & Manual Force Sync
 // =========================================================================
-function wakeCloud(){
+function wakeCloud(forcePush){
   if(!ROOM)return;
+  if(bc)try{bc.postMessage({type:'probe',role:ROLE,from:CLIENT_ID})}catch{}
   if(CLOUD_DB){
-    fbFetchAll();
-  }else if(mqttClient){
-    if(!mqttClient.connected){try{mqttClient.reconnect()}catch{}}
-    else{mqttPublishPresence();mqttFlush()}
+    fbFetchAll().then(()=>{if(forcePush&&typeof onCloudReady==='function')onCloudReady(true)});
+  }else{
+    for(const b of brokers){
+      if(!b.connected&&b.client){try{b.client.reconnect()}catch{}}
+      else if(b.connected){
+        mqttPublishPresenceOn(b);
+        mqttSendPingOn(b);
+        mqttFlushBroker(b);
+      }
+    }
+    if(forcePush&&typeof onCloudReady==='function')onCloudReady(true);
   }
+  updateConnUi();
   if(typeof tick==='function')tick();
 }
 
 function initNet(){
   if($('roomCode'))$('roomCode').textContent=ROOM||'—';
+  if($('conn')){
+    $('conn').style.cursor='pointer';
+    $('conn').onclick=()=>{setConn('Syncing…','wait',brokerTip());wakeCloud(true)};
+  }
   if($('copyLink'))$('copyLink').onclick=()=>{
     const qsOut=new URLSearchParams({room:ROOM});
     if(CLOUD_DB&&CLOUD_DB!==DEFAULT_CLOUD_DB)qsOut.set('db',CLOUD_DB);
@@ -554,18 +616,29 @@ function initNet(){
       updatePubBtn();updateConnUi();syncLobby();
     };
   }
-  if(!ROOM){setConn('No room','wait');markCloudChecked();return}
+  if(!ROOM){setConn('No room','wait','');markCloudChecked();return}
   if(ROLE==='H'){try{localStorage.setItem('hideseek6_last_room',ROOM)}catch{}}
   else{try{localStorage.setItem('hideseek6_last_seeker_room',ROOM)}catch{}}
 
-  // Same-PC instant tab sync
+  // Same-PC instant tab sync with probe + presence handshake
   if(typeof BroadcastChannel==='function'){
     bc=new BroadcastChannel('hsgb-v13-'+ROOM);
     bc.onmessage=e=>{
       const d=e.data;
       if(!d||d.from===CLIENT_ID)return;
-      if(d.type==='slot')dispatchSlot(d.slot,d.data);
+      if(d.role&&d.role!==ROLE){localPartnerSeenAt=Date.now();updateConnUi();syncLobby()}
+      if(d.type==='probe'){
+        try{bc.postMessage({type:'presence',role:ROLE,ts:Date.now(),from:CLIENT_ID})}catch{}
+        if(typeof onCloudReady==='function')onCloudReady(true);
+        return;
+      }
+      if(d.type==='presence'){
+        if(d.role&&d.role!==ROLE){localPartnerSeenAt=Date.now();notePartnerSeen(d.ts)}
+        return;
+      }
+      if(d.type==='slot')dispatchSlot(d.slot,d.data,{live:true});
     };
+    try{bc.postMessage({type:'probe',role:ROLE,from:CLIENT_ID})}catch{}
   }
 
   // Public lobby listing (Hider)
@@ -580,13 +653,13 @@ function initNet(){
     }));
   }
 
-  setConn(CLOUD_DB?'Connecting to Firebase…':'Connecting to cloud…','wait');
-  cloudCheckTimer=setTimeout(markCloudChecked,2200);
+  setConn(CLOUD_DB?'Connecting to Firebase…':'Connecting to cloud…','wait',brokerTip());
+  cloudCheckTimer=setTimeout(markCloudChecked,3500);
   if(CLOUD_DB)initFirebaseCloud();
   else initMqttCloud();
 
-  setInterval(updateConnUi,10000);
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden)wakeCloud()});
-  window.addEventListener('online',wakeCloud);
-  window.addEventListener('pageshow',wakeCloud);
+  setInterval(updateConnUi,8000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)wakeCloud(false)});
+  window.addEventListener('online',()=>wakeCloud(true));
+  window.addEventListener('pageshow',()=>wakeCloud(false));
 }
