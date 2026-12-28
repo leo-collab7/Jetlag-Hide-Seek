@@ -131,3 +131,7 @@ figure{margin:12px 0}figure img{max-width:100%}
 .pause-alert{background:var(--amber);border-color:var(--amber);color:#0c0d0e}
 .pause-card{border:1px solid var(--amber);border-left-width:6px;padding:10px;margin:10px 0;background:var(--bg)}
 .pause-card-ask{border-color:var(--teal)}
+
+.deck-hint{border-left:3px solid var(--amber);padding:4px 8px;margin:6px 0 10px}
+.cloud-box{margin-top:18px;border:1px solid var(--line);padding:10px 14px;background:var(--bg)}
+.cloud-box summary{cursor:pointer;font-size:13px}
