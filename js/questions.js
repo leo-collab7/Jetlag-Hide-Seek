@@ -66,9 +66,14 @@ for(const[label,filter,note='Measured to the map icon.']of PLACES){
   add('Matching',label,note,same(async ll=>key(await nearest(ll,filter))));
   add('Measuring',label,note,closer(async ll=>(await nearest(ll,filter)).d));
 }
-add('Matching','Transit line','Ask only while riding. Yes only if your train stops at the hider’s station.',
-  async({h,ride})=>{const hs=station(h).c;return(await trip(ride)).flatMap(l=>[l.from,...(l.intermediateStops||[]),l.to]).some(x=>station([x.lat,x.lon]).c===hs)?'Yes':'No'},{riding:true});
-add('Matching','Station name’s length','Characters including spaces and hyphens.',same(async ll=>station(ll).n.length));
+add('Matching','Transit line','Ask only while riding. Yes only if your train or metro stops at the hider’s station.',
+  async({h,ride})=>{
+    const z=G?.zone, stops=(await trip(ride)).flatMap(l=>[l.from,...(l.intermediateStops||[]),l.to]);
+    if(z?.kind==='tube')return stops.some(x=>km([x.lat,x.lon],z.ll)<=.35)?'Yes':'No';
+    const hs=z?.c||station(h).c;
+    return stops.some(x=>station([x.lat,x.lon]).c===hs&&(!z||km([x.lat,x.lon],z.ll)<=1))?'Yes':'No';
+  },{riding:true});
+add('Matching','Station name’s length','Nearest National Rail station; characters including spaces and hyphens.',same(async ll=>station(ll).n.length));
 add('Matching','Street or path','Ends when its name changes, or at an intersection if unnamed.',
   same(async ll=>{const x=closest(ll,await osm(`way(around:300,${ll})["highway"];out geom;`));return x?x.el.tags.name||x.el.id:'none'}));
 [['1st',4,'Country'],['2nd',5,'Region'],['3rd',6,'County or municipality'],['4th',8,'Borough or district']]

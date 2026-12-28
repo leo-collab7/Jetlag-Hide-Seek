@@ -43,12 +43,29 @@ function take(n){
   while(n--){if(!G.deck.length)G.deck=shuffle(G.discard.splice(0));if(G.deck.length)out.push(G.deck.pop())}
   return out;
 }
-const curses=()=>G.curses.filter(c=>!c.until||c.until>nowMs());
-const blocked=kind=>curses().some(c=>c.block===kind||c.block==='both')||(kind==='board'&&(G.jam||0)>nowMs());
+const curses=()=>(G?.curses||[]).filter(c=>!c.until||c.until>nowMs());
+const blocked=kind=>curses().some(c=>c.block===kind||c.block==='both')||(kind==='board'&&(G?.jam||0)>nowMs());
 const bonusMinutes=el=>Math.round(G.hand.reduce((n,c)=>n+(c.k==='bonus'?c.v:c.k==='pct'?el*c.v/6e6:0),(G.trapMins||0)+(G.curseMins||0)));
 const die=()=>1+(Math.random()*6|0);
 
-// In-game dice roller modal
+// Offline-safe per-letter hash for Hidden Hangman (works asynchronously without exposing plaintext word in pub)
+function hangHash(salt,pos,ch){
+  const s=`${salt}|${pos}|${String(ch||'').toUpperCase()}|hsgb13`;
+  let h=2166136261;
+  for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)}
+  return(h>>>0).toString(36);
+}
+function hangMasked(c){
+  const g=c.hang, salt=g.salt||c.cid||c.name;
+  if(g.word)return[...g.word].map(ch=>(g.guessed||[]).includes(ch)?ch:'_').join(' ');
+  const hashes=g.hashes||[];
+  return hashes.map((h,pos)=>{
+    for(const ch of (g.guessed||[]))if(hangHash(salt,pos,ch)===h)return ch;
+    return'_';
+  }).join(' ');
+}
+
+// In-game dice roller modal (auto-recovers if dialog dismissed unexpectedly)
 const DIE_FACES=['','⚀','⚁','⚂','⚃','⚄','⚅'];
 const HANG_WORDS=['TRAIN','TRACK','METRO','CROSS','DOVER','WALES','FERRY','GUARD','STEAM','RIVER','COAST','SHORE','ABBEY','MANOR','TOWER','LODGE','MOORS','DOWNS','HEATH','CHASE','GREEN','FIELD','BROOK','CREEK','HAVEN','QUAYS','WHARF','PLAZA','CLOCK','BELLS','CROWN','ROYAL','NORTH','SOUTH','GLENS','LOCHS','FIRTH','ISLES','DEPOT','RAILS'];
 const randomWord=()=>HANG_WORDS[Math.random()*HANG_WORDS.length|0];
@@ -56,14 +73,23 @@ let diceBusy=false;
 const dieHtml=(v,spin='')=>`<div class="die${spin?' spin':''}"><span class="pip">${v?DIE_FACES[v]:'?'}</span><span class="num">${v||'—'}</span></div>`;
 function rollDice(count,title,desc,evaluate,opts={}){
   const d=$('diceDlg');
-  if(!d||diceBusy)return Promise.resolve(null);
+  if(!d)return Promise.resolve(null);
+  if(diceBusy&&!d.open)diceBusy=false;
+  if(diceBusy)return Promise.resolve(null);
   diceBusy=true;
   return new Promise(resolve=>{
-    let result=null, timer=null;
-    const finish=val=>{if(timer)clearInterval(timer);diceBusy=false;d.oncancel=null;if(d.open)d.close();resolve(val)};
+    let result=null, timer=null, done=false;
+    const finish=val=>{
+      if(done)return;done=true;
+      if(timer)clearInterval(timer);
+      diceBusy=false;d.oncancel=null;d.onclose=null;
+      if(d.open)try{d.close()}catch{}
+      resolve(val);
+    };
     d.innerHTML=`<h2>${esc(title)}</h2><p class="mut">${esc(desc)}</p><div class="dice-row" id="dRow">${Array.from({length:count},()=>dieHtml(0)).join('')}</div><p class="dice-res" id="dRes"></p><div class="dice-act"><button id="dRoll">Roll ${count===1?'die':count+' dice'}</button>${opts.cancel?'<button id="dCancel">Cancel</button>':''}</div>`;
     const row=$('dRow'), resEl=$('dRes'), act=d.querySelector('.dice-act');
     d.oncancel=e=>{e.preventDefault();if(result)finish(result);else if(opts.cancel)finish(null)};
+    d.onclose=()=>{if(!done)finish(result||null)};
     if($('dCancel'))$('dCancel').onclick=()=>finish(null);
     $('dRoll').onclick=()=>{
       $('dRoll').disabled=true;if($('dCancel'))$('dCancel').disabled=true;
@@ -89,11 +115,14 @@ function rollDice(count,title,desc,evaluate,opts={}){
   });
 }
 function openFreeDice(){
-  const d=$('diceDlg');if(!d||diceBusy)return;
+  const d=$('diceDlg');
+  if(!d)return;
+  if(diceBusy&&!d.open)diceBusy=false;
+  if(diceBusy)return;
   diceBusy=true;
   let timer=null;
   const hist=[];
-  const close=()=>{if(timer)clearInterval(timer);diceBusy=false;d.oncancel=null;if(d.open)d.close()};
+  const close=()=>{if(timer)clearInterval(timer);diceBusy=false;d.oncancel=null;d.onclose=null;if(d.open)try{d.close()}catch{}};
   d.innerHTML=`<h2>In-game dice</h2><p class="mut">Roll 1 or 2 six-sided dice anytime.</p><div class="dice-row" id="dRow">${dieHtml(0)}</div><p class="dice-res" id="dRes"></p><div class="dice-act"><button id="r1">Roll 1 die</button><button id="r2">Roll 2 dice</button><button id="dClose">Close</button></div><p class="mut" id="dHist"></p>`;
   const row=$('dRow'), resEl=$('dRes'), histEl=$('dHist');
   const go=n=>{
@@ -117,6 +146,7 @@ function openFreeDice(){
   $('r2').onclick=()=>go(2);
   $('dClose').onclick=close;
   d.oncancel=e=>{e.preventDefault();close()};
+  d.onclose=close;
   d.showModal();
 }
 async function checkJammedDoor(service){
@@ -128,20 +158,25 @@ async function checkJammedDoor(service){
   const msg=`Jammed Door (${service||'boarding'}): rolled ${res.rolls[0]} + ${res.rolls[1]} = ${res.total}.`;
   if(res.total<7){
     const until=Date.now()+900000;
-    G.jam=until;
-    if(ROLE==='S')netAct('jamLock',{until,logText:msg});
-    else{log(msg);save()}
-    render();return false;
+    if(ROLE==='S'){
+      seekerMutate(s=>{s.jam=until},msg);
+    }else{
+      G.jam=until;log(msg);render();
+    }
+    return false;
   }
-  if(ROLE==='S')netAct('log',{text:msg});else log(msg);
+  if(ROLE==='S')seekerMutate(null,msg);else log(msg);
   return true;
 }
 
 function keep(i){
-  if(ROLE!=='H'||G?.paused||G?.pausing)return;
+  if(ROLE!=='H'||G?.paused||G?.pausing||!G.draw)return;
   curseHover=null;
   G.hand.push(...G.draw.cards.splice(i,1));
-  if(!--G.draw.keep){G.discard.push(...G.draw.cards);G.draw=null}
+  if(!--G.draw.keep){
+    G.discard.push(...G.draw.cards);
+    G.draw=(G.drawQueue?.length)?G.drawQueue.shift():null;
+  }
   save();render();
 }
 const discard=i=>G.discard.push(...G.hand.splice(i,1));
@@ -223,11 +258,12 @@ function effect(c){
   if(c.k==='curse'){
     const[name,,text,o]=CURSES.find(x=>x[0]===c.v);
     if(name==='Gilded Inquiry'){G.gildPick=true;log('Hider casts the Curse of the Gilded Inquiry.');return}
-    const cast={name,text,block:o.block,check:o.check,rewind:o.rewind,queue:o.queue,queued:0,done:o.done,egg:o.egg,waterCarry:o.waterCarry,tumble:o.tumble,tries:0,fog:o.fog,pong:o.pong,until:o.mins?Date.now()+o.mins*60000:0};
+    const cid='c'+Date.now().toString(36)+Math.random().toString(36).slice(2,5);
+    const cast={cid,name,text,block:o.block,check:o.check,rewind:o.rewind,queue:o.queue,queued:0,done:o.done,egg:o.egg,waterCarry:o.waterCarry,tumble:o.tumble,tries:0,fog:o.fog,pong:o.pong,until:o.mins?Date.now()+o.mins*60000:0};
     if(o.hangman){
       const raw=(window.prompt('Enter a secret 5-letter word for Hangman (leave blank for a random word):')||'').trim().toUpperCase();
       const word=/^[A-Z]{5}$/.test(raw)?raw:randomWord();
-      cast.hang={word,guessed:[],wrong:0};
+      cast.hang={word,salt:cid,hashes:[...word].map((ch,idx)=>hangHash(cid,idx,ch)),guessed:[],wrong:0};
     }
     if(o.tourist){
       const sp=where(G.p.S), ang=Math.random()*Math.PI*2, dist=0.08+Math.random()*0.06; // 80–140 m
@@ -292,7 +328,8 @@ function handPanel(){
   const drawTip=curseHover?.do==='keep'&&G.draw?.cards.some(c=>c.k==='curse'&&c.v===curseHover.name)?curseTipHtml(curseHover.name):'';
   const handTip=curseHover?.do==='play'&&G.hand.some(c=>c.k==='curse'&&c.v===curseHover.name)?curseTipHtml(curseHover.name):'';
   if(!drawTip&&!handTip)curseHover=null;
-  if(G.draw)h+=`<div class="alert">Keep ${G.draw.keep} of these.<div class="q">${G.draw.cards.map((c,i)=>cardBtn('keep',i,c)).join('')}</div><p class="tip" id="draw-tip"${drawTip?'':' hidden'}>${drawTip}</p></div>`;
+  const extraDraws=G.drawQueue?.length?` <span class="mut">(+${G.drawQueue.length} more waiting)</span>`:'';
+  if(G.draw)h+=`<div class="alert">Keep ${G.draw.keep} of these.${extraDraws}<div class="q">${G.draw.cards.map((c,i)=>cardBtn('keep',i,c)).join('')}</div><p class="tip" id="draw-tip"${drawTip?'':' hidden'}>${drawTip}</p></div>`;
   if(G.pay)h+=`<p class="alert">${G.pay.dup?'Pick a card to duplicate.':`Discard ${G.pay.n} more ${G.pay.type==='bonus'?'time bonus':G.pay.type==='power'?'power-up':G.pay.type==='mins'?'minutes of time bonuses':'card(s)'}: tap below.`}</p>`;
   else if(G.hand.length>G.max)h+='<p class="alert">Over your hand limit. Tap a card to discard it.</p>';
   if(G.msg)h+=`<p class="mut">${esc(G.msg)}</p>`;
@@ -302,26 +339,44 @@ function handPanel(){
   return h+`<div class="q">${G.hand.map((c,i)=>cardBtn('play',i,c)).join('')}</div><p class="tip" id="hand-tip"${handTip?'':' hidden'}>${handTip}</p>`;
 }
 function hangPanel(c,idx){
-  const g=c.hang, masked=g.masked||[...(g.word||'')].map(ch=>g.guessed.includes(ch)?ch:'_').join(' ');
+  const g=c.hang, masked=hangMasked(c);
   const revealed=masked.replace(/\s+/g,'');
   const keys=[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map(ch=>{
-    const used=g.guessed.includes(ch), hit=used&&revealed.includes(ch);
+    const used=(g.guessed||[]).includes(ch), hit=used&&revealed.includes(ch);
     return`<button data-do="hang" data-v="${idx}:${ch}" class="${used?(hit?'hit':'miss'):''}" ${used||G?.paused||G?.pausing?'disabled':''}>${ch}</button>`;
   }).join('');
-  return`<div class="hang-word">${masked}</div><p class="mut">Wrong guesses: ${g.wrong} of 6${g.note?' — '+esc(g.note):''}</p><div class="hang-keys">${keys}</div>`;
+  return`<div class="hang-word">${masked}</div><p class="mut">Wrong guesses: ${g.wrong||0} of 6${g.note?' — '+esc(g.note):''}</p><div class="hang-keys">${keys}</div>`;
 }
 function guessHang(val){
   if(G?.paused||G?.pausing)return;
-  if(ROLE==='S'){netAct('hangGuess',{val});return}
   const [idxStr,ch]=val.split(':'), idx=+idxStr, c=G.curses[idx];
-  if(!c?.hang||c.hang.guessed.includes(ch))return;
+  if(!c?.hang||(c.hang.guessed||[]).includes(ch))return;
+  if(ROLE==='S'){
+    const cid=c.cid||c.name, g=c.hang;
+    const salt=g.salt||cid, hashes=g.hashes||[];
+    const guessed=[...(g.guessed||[]),ch];
+    const hit=hashes.some((h,pos)=>hangHash(salt,pos,ch)===h);
+    const wrong=(g.wrong||0)+(hit?0:1);
+    const solved=hashes.length>0&&hashes.every((h,pos)=>guessed.some(x=>hangHash(salt,pos,x)===h));
+    if(solved){
+      const word=hashes.map((h,pos)=>guessed.find(x=>hangHash(salt,pos,x)===h)||'?').join('');
+      seekerCurseOp(cid,op=>{op.cleared=true;op.hang={salt,hashes,guessed,wrong,note:''}},`Seeker solved Hidden Hangman (${word}) and cleared the curse!`);
+    }else if(wrong>=6){
+      const nw=randomWord(), ns=cid+'_'+Date.now().toString(36);
+      const nh=[...nw].map((x,pos)=>hangHash(ns,pos,x));
+      seekerCurseOp(cid,op=>{op.hang={salt:ns,hashes:nh,guessed:[],wrong:0,note:'6 wrong guesses — try a new 5-letter word.'}},'Hidden Hangman: 6 wrong guesses; new 5-letter word started.');
+    }else{
+      seekerCurseOp(cid,op=>{op.hang={salt,hashes,guessed,wrong,note:''}});
+    }
+    return;
+  }
   const g=c.hang;g.guessed.push(ch);g.note='';
   if(!g.word.includes(ch))g.wrong++;
   if([...g.word].every(x=>g.guessed.includes(x))){
     G.curses.splice(idx,1);log(`Seeker solved Hidden Hangman (${g.word}) and cleared the curse!`);
   }else if(g.wrong>=6){
-    const prev=g.word;
-    c.hang={word:randomWord(),guessed:[],wrong:0,note:`Missed “${prev}” — try a new word.`};
+    const prev=g.word, nw=randomWord(), ns=(c.cid||c.name)+'_'+Date.now().toString(36);
+    c.hang={word:nw,salt:ns,hashes:[...nw].map((x,pos)=>hangHash(ns,pos,x)),guessed:[],wrong:0,note:`Missed “${prev}” — try a new word.`};
     log(`Hidden Hangman: missed ${prev}; new 5-letter word started.`);
   }
   save();render();
@@ -332,7 +387,12 @@ async function rollTumble(idx){
   const res=await rollDice(1,'Curse of the Endless Tumble','Roll a 5 or 6 to clear the curse.',
     total=>total>=5?[`Rolled ${total} — Curse cleared!`,'ok']:[`Rolled ${total} — Need 5 or 6. Roll again!`,'bad']);
   if(!res)return;
-  if(ROLE==='S'){netAct('tumbleResult',{idx,total:res.total});return}
+  if(ROLE==='S'){
+    const cid=c.cid||c.name, tries=(c.tries||0)+1;
+    if(res.total>=5)seekerCurseOp(cid,op=>{op.tries=tries;op.cleared=true},`Endless Tumble: rolled ${res.total} (attempt ${tries}) — curse cleared!`);
+    else seekerCurseOp(cid,op=>{op.tries=tries},`Endless Tumble: rolled ${res.total} (attempt ${tries}).`);
+    return;
+  }
   if(G.curses[idx]!==c)return;
   c.tries=(c.tries||0)+1;
   if(res.total>=5){G.curses.splice(idx,1);log(`Endless Tumble: rolled ${res.total} (attempt ${c.tries}) — curse cleared!`)}
@@ -345,13 +405,13 @@ async function rollFog(idx){
   const res=await rollDice(1,'Impenetrable Fog — Junction','Follow the street exit matching the die roll.',
     total=>[`Rolled ${total} — take exit #${total}.`,'ok']);
   if(!res)return;
-  if(ROLE==='S'){netAct('log',{text:`Impenetrable Fog junction roll: ${res.total}.`});return}
+  if(ROLE==='S'){seekerMutate(null,`Impenetrable Fog junction roll: ${res.total}.`);return}
   log(`Impenetrable Fog junction roll: ${res.total}.`);render();
 }
 function hiderCurseStatus(){
   const list=curses();
   if(!list.length)return'';
-  return'<h2>Active curses on Seeker</h2>'+list.map(c=>`<div class="alert"><b>Curse of the ${esc(c.name)}</b>${c.until?` <span class="mut">until ${uk(c.until)}</span>`:''}${c.hang?`<br><span class="mut">Word: <b class="mono">${esc(c.hang.word)}</b> (${c.hang.wrong}/6 wrong)</span>`:''}${c.name==='Jammed Door'&&(G.jam||0)>nowMs()?`<br><span class="mono">Locked out until ${uk(G.jam)}</span>`:''}</div>`).join('');
+  return'<h2>Active curses on Seeker</h2>'+list.map(c=>`<div class="alert"><b>Curse of the ${esc(c.name)}</b>${c.until?` <span class="mut">until ${uk(c.until)}</span>`:''}${c.hang?`<br><span class="mut">Word: <b class="mono">${esc(c.hang.word||hangMasked(c))}</b> (${c.hang.wrong||0}/6 wrong)</span>`:''}${c.name==='Jammed Door'&&(G.jam||0)>nowMs()?`<br><span class="mono">Locked out until ${uk(G.jam)}</span>`:''}</div>`).join('');
 }
 function cursePanel(){
   const dis=G?.paused||G?.pausing?' disabled':'';
@@ -368,36 +428,44 @@ function cursePanel(){
     if(c.carrying)return`<div class="alert"><b>Water Weight (carrying)</b><br>Carrying 2 L of liquid for the rest of the run.</div>`;
     if(c.pong){
       const wait=c.retryAt&&c.retryAt>nowMs();
-      return`<div class="alert">${body}<br>${wait?`<span class="mono">Retry after ${uk(c.retryAt)}</span> `:''}<button data-do="clear" data-v="${idx}" ${wait?'disabled':''}>Landed it! (Done)</button> <button data-do="pongmiss" data-v="${idx}" ${wait?'disabled':''}>Missed (5 min wait)</button></div>`;
+      return`<div class="alert">${body}<br>${wait?`<span class="mono">Retry after ${uk(c.retryAt)}</span> `:''}<button data-do="clear" data-v="${idx}" ${wait||G?.paused||G?.pausing?'disabled':''}>Landed it! (Done)</button> <button data-do="pongmiss" data-v="${idx}" ${wait||G?.paused||G?.pausing?'disabled':''}>Missed (5 min wait)</button></div>`;
     }
     if(c.target){
       const dist=km(where(G.p.S),c.target);
-      return`<div class="alert">${body}<br><a target="_blank" href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${c.target}">Open target Street View</a><br><span class="mut">Walk within 40 m of the spot to auto-clear.</span> <button data-do="clear" data-v="${idx}">${dist<=.04?'Arrived — Clear':'Clear manually'}</button></div>`;
+      return`<div class="alert">${body}<br><a target="_blank" href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${c.target}">Open target Street View</a><br><span class="mut">Walk within 40 m of the spot to auto-clear.</span> <button data-do="clear" data-v="${idx}"${dis}>${dist<=.04?'Arrived — Clear':'Clear manually'}</button></div>`;
     }
     if(c.rewind&&G.last){
       const dist=km(where(G.p.S),G.last);
-      return`<div class="alert">${body}<br><span class="mono">${dist.toFixed(2)} km from last question (need ≤ 0.30 km)</span><br><button data-do="clear" data-v="${idx}" ${dist>.3?'disabled':''}>Done</button></div>`;
+      return`<div class="alert">${body}<br><span class="mono">${dist.toFixed(2)} km from last question (need ≤ 0.30 km)</span><br><button data-do="clear" data-v="${idx}" ${dist>.3||G?.paused||G?.pausing?'disabled':''}>Done</button></div>`;
     }
-    if(c.fog)return`<div class="alert">${body}<br><button data-do="fog" data-v="${idx}"${dis}>Roll for junction</button> ${c.until?'Until '+uk(c.until)+' ':''}<button data-do="clear" data-v="${idx}">Done</button></div>`;
-    return`<div class="alert">${body}<br>${c.queue?queueRow(c):''}${c.until?'Until '+uk(c.until)+' ':''}${!c.until||c.done?`<button data-do="clear" data-v="${idx}" ${c.queue&&queued(c)<300000?'disabled':''}>Done</button>`:''}</div>`;
+    if(c.fog)return`<div class="alert">${body}<br><button data-do="fog" data-v="${idx}"${dis}>Roll for junction</button> ${c.until?'Until '+uk(c.until)+' ':''}<button data-do="clear" data-v="${idx}"${dis}>Done</button></div>`;
+    return`<div class="alert">${body}<br>${c.queue?queueRow(c):''}${c.until?'Until '+uk(c.until)+' ':''}${!c.until||c.done?`<button data-do="clear" data-v="${idx}" ${(c.queue&&queued(c)<300000)||G?.paused||G?.pausing?'disabled':''}>Done</button>`:''}</div>`;
   }).join('');
 }
 function clearCurse(i){
   if(G?.paused||G?.pausing)return;
   const c=G.curses[i];if(!c)return;
   if(c.rewind&&G.last&&km(where(G.p.S),G.last)>.3){window.alert('Go back to within 300 m of your last question first.');return}
-  if(ROLE==='S'){netAct('clearCurse',{idx:i});return}
+  if(ROLE==='S'){
+    seekerCurseOp(c.cid||c.name,op=>{op.cleared=true},`Seeker clears the Curse of the ${c.name}.`);
+    return;
+  }
   G.curses.splice(i,1);log(`Seeker clears the Curse of the ${c.name}.`);save();render();
 }
 function eggAction(i){
   if(G?.paused||G?.pausing)return;
   const c=G.curses[i];if(!c)return;
-  if(ROLE==='S'){netAct('eggAction',{idx:i});return}
+  if(ROLE==='S'){
+    const cid=c.cid||c.name;
+    if(c.egg==='get')seekerCurseOp(cid,op=>{op.egg='carry'},'Seeker got an Egg Partner. Keep it unbroken!');
+    else seekerCurseOp(cid,op=>{op.egg='broke';op.cleared=true},'Egg Partner broke! +60 min bonus for the hider.');
+    return;
+  }
   if(c.egg==='get'){c.block=null;c.egg='carry';log('Seeker got an Egg Partner. Keep it unbroken!')}
   else{G.curseMins=(G.curseMins||0)+60;G.curses.splice(i,1);log('Egg Partner broke! +60 min bonus for the hider.')}
   save();render();
 }
-const queued=c=>c.queued+(c.joined?nowMs()-c.joined:0);
+const queued=c=>(c.queued||0)+(c.joined?nowMs()-c.joined:0);
 const queueRow=c=>`${(queued(c)/60000).toFixed(1)} of 5 min queued <button data-do="queue" data-v="${G.curses.indexOf(c)}"${G?.paused||G?.pausing?' disabled':''}>${c.joined?'I’ve left the line':'I’m in a line'}</button> `;
 // keep the seeker aboard until the first stop at least 30 minutes away, or the end of the line
 async function express(cast){
@@ -409,7 +477,8 @@ async function express(cast){
     const forced=after.slice(0,end+1).map(x=>anchor(x,x.arrival));
     if(G.p.S.trip!==tr||!forced.length)return;
     if(forced.at(-1).t>tr.path.at(-1).t){
-      tr.anchors=[tr.anchors[0],...forced];tr.label=forced.at(-1).name;tr.path=[...tr.lead,...timed(tr.geom,tr.anchors)];
+      tr.anchors=[tr.anchors[0],...forced];tr.label=forced.at(-1).name;tr.path=tr.geom?.length?[...tr.lead,...timed(tr.geom,tr.anchors)]:[...tr.lead,...tr.anchors];
+      (G.patches||=[]).push({pid:'ex'+Date.now().toString(36),type:'express',tripId:tr.id,anchors:tr.anchors,label:tr.label,until:tr.path.at(-1).t});
     }
     cast.until=tr.path.at(-1).t;log(`Express Route: the seeker must stay aboard to ${tr.label}.`);
   }catch{G.msg='Couldn’t load the train’s stops. Hold the seeker aboard for 30 minutes.';cast.until=soonest}

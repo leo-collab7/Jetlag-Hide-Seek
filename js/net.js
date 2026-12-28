@@ -1,7 +1,15 @@
-// Two-screen multiplayer sync:
-// - Same PC (testing): instant BroadcastChannel between hider.html and seeker.html tabs.
-// - Online (two users/devices): WebRTC P2P via PeerJS using the same room code.
-// - Public Lobby: optional listing via js/lobby.js so strangers can join without a code.
+// Cloud-first asynchronous multiplayer sync:
+// - Works out of the box (zero setup) using MQTT-over-WSS retained cloud topics (EMQX primary, HiveMQ fallback).
+// - Optional permanent multi-week storage via any free Firebase Realtime Database URL (configure in Lobby or DEFAULT_CLOUD_DB below).
+// - Same-PC instant mirror via BroadcastChannel + offline-first localStorage cache.
+// - Clean 3-document split so Hider & Seeker can play independently even when the other is offline, and switch devices freely:
+//     * pub    : Hider writes, both read (public game state — zero Hider secrets)
+//     * hider  : Hider writes, Hider ONLY reads (private spot, zone, hand, deck, secret Hangman words)
+//     * seeker : Seeker writes, both read (Seeker pos, trips, bookings, questions, curse progress, pause intent)
+//     * photos : Hider writes when photo answered, both read (kept separate so state syncs stay tiny)
+
+const DEFAULT_CLOUD_DB=''; // Optional: paste your Firebase RTDB URL here, e.g. 'https://my-game-default-rtdb.europe-west1.firebasedatabase.app'
+
 const ROLE=(window.ROLE==='H'||window.ROLE==='S')?window.ROLE:'H';
 const cleanRoom=s=>(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,10);
 const randRoom=()=>{const ch='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';return Array.from({length:6},()=>ch[Math.random()*ch.length|0]).join('')};
@@ -11,15 +19,24 @@ if(ROLE==='H'&&!ROOM){
   ROOM=randRoom();
   try{history.replaceState(null,'','?room='+ROOM)}catch{}
 }
-const SAVE_KEY=ROOM?`${SAVE}_${ROLE}_${ROOM}`:SAVE;
-const META_KEY=ROOM?`${SAVE}_meta_${ROOM}`:'';
-const logText=x=>typeof x==='string'?x:x.t;
 
-const ICE_CONFIG={iceServers:[
-  {urls:'stun:stun.l.google.com:19302'},
-  {urls:'stun:stun1.l.google.com:19302'},
-  {urls:'stun:stun.cloudflare.com:3478'}
-]};
+const cleanDbUrl=u=>{
+  const s=(u||'').trim().replace(/\/+$/,'');
+  return /^https:\/\/[a-z0-9.-]+(\/[a-z0-9._~/-]*)?$/i.test(s)?s:'';
+};
+let CLOUD_DB=cleanDbUrl(qs.get('db'))||cleanDbUrl(DEFAULT_CLOUD_DB)||'';
+if(qs.get('db')&&CLOUD_DB){try{localStorage.setItem('hideseek_cloud_db',CLOUD_DB)}catch{}}
+if(!CLOUD_DB){try{CLOUD_DB=cleanDbUrl(localStorage.getItem('hideseek_cloud_db'))}catch{}}
+
+const SAVE_KEY=ROOM?`${SAVE}_v13_${ROLE}_${ROOM}`:SAVE;
+const LEGACY_SAVE_KEY=ROOM?`${SAVE}_${ROLE}_${ROOM}`:SAVE;
+const META_KEY=ROOM?`${SAVE}_meta_${ROOM}`:'';
+const CLOUD_PREFIX='hsgb-cloud/v13/';
+const CLOUD_BROKERS=['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt'];
+const CLIENT_ID='c'+Math.random().toString(36).slice(2,10);
+
+const logText=x=>typeof x==='string'?x:(x?.t||'');
+const logEntry=(text,priv,ts=Date.now())=>({id:ts.toString(36)+Math.random().toString(36).slice(2,6),ts,t:`${uk(ts)} ${text}`,...(priv?{p:1}:{})});
 
 let roomMeta={pub:false,host:'Hider',note:'',createdAt:Date.now()};
 if(ROLE==='H'&&META_KEY){
@@ -30,9 +47,11 @@ if(ROLE==='H'&&META_KEY){
   try{localStorage.setItem(META_KEY,JSON.stringify(roomMeta))}catch{}
 }
 
-let bc=null, peer=null, peerConn=null, peerReady=false, localLinked=false, lastSent='';
-let retryTimer=null, peerStartTimer=null, heartbeatTimer=null, relistTimer=null, lastLocalSeen=0;
-let lobbyHost=null, roomFull=false;
+let bc=null, mqttClient=null, mqttBrokerIdx=0, mqttConnected=false, mqttFailTimer=null;
+let fbConnected=false, fbSources=[], fbPollTimer=null;
+let cloudChecked=false, cloudCheckTimer=null, lobbyHost=null, roomFull=false;
+let partnerOnline=false, partnerSeenAt=0, presenceTimer=null;
+const pendingWrites={}, lastSentJson={};
 
 function setConn(text,state){
   const el=$('conn');
@@ -40,8 +59,23 @@ function setConn(text,state){
   el.textContent=text;
   el.className='conn'+(state?' conn-'+state:'');
 }
-const isLocalAlive=()=>localLinked&&(Date.now()-lastLocalSeen<25000);
-const isSeekerConnected=()=>isLocalAlive()||!!peerConn?.open;
+const isCloudOnline=()=>CLOUD_DB?fbConnected:mqttConnected;
+const isPartnerLive=()=>partnerOnline&&(Date.now()-partnerSeenAt<95000);
+
+function updateConnUi(){
+  if(!ROOM){setConn('No room','wait');return}
+  const other=ROLE==='H'?'Seeker':'Hider';
+  const mode=CLOUD_DB?'Firebase':'Cloud';
+  if(!isCloudOnline()){
+    setConn(cloudChecked?'Offline (local cache)':'Connecting to cloud…','wait');
+    return;
+  }
+  if(isPartnerLive()){
+    setConn(`${mode} synced · ${other} online`,'ok');
+  }else{
+    setConn(`${mode} synced · ${other} offline`,'ok');
+  }
+}
 
 function updatePubBtn(){
   const b=$('pubBtn');if(!b)return;
@@ -53,57 +87,80 @@ function syncLobby(){
   if(ROLE!=='H'||!lobbyHost)return;
   lobbyHost.sync();
 }
-function scheduleRelist(){
-  clearTimeout(relistTimer);
-  if(roomMeta.pub&&!isSeekerConnected()&&!G?.over){
-    relistTimer=setTimeout(()=>{if(!isSeekerConnected())syncLobby()},12000);
+
+// Compact trips & reservations for fast, reliable cloud storage
+const roundLL=ll=>ll?[+ll[0].toFixed(5),+ll[1].toFixed(5)]:ll;
+function compactPath(path,anchors){
+  if(!path?.length)return[];
+  const anchorTimes=new Set((anchors||[]).map(a=>a.t));
+  const clean=path.map(pt=>({ll:roundLL(pt.ll),t:pt.t}));
+  if(clean.length<=180)return clean;
+  const out=[clean[0]], step=Math.ceil(clean.length/160);
+  for(let i=1;i<clean.length-1;i++){
+    if(i%step===0||anchorTimes.has(clean[i].t))out.push(clean[i]);
   }
+  out.push(clean.at(-1));
+  return out;
+}
+function compactTrip(tr){
+  if(!tr)return null;
+  const out={...tr};
+  delete out.geom; // re-fetched on demand by refresh() if needed
+  if(out.anchors)out.anchors=out.anchors.map(a=>({ll:roundLL(a.ll),t:a.t,name:a.name}));
+  if(out.lead)out.lead=out.lead.map(pt=>({ll:roundLL(pt.ll),t:pt.t}));
+  if(out.path)out.path=compactPath(out.path,out.anchors);
+  return out;
+}
+function compactRes(list){
+  return(list||[]).map(r=>{
+    const out={...r};
+    delete out.geom;
+    out.fromLL=roundLL(out.fromLL);
+    if(out.anchors)out.anchors=out.anchors.map(a=>({ll:roundLL(a.ll),t:a.t,name:a.name}));
+    return out;
+  });
 }
 
-function updateHostConn(){
-  const localAlive=isLocalAlive();
-  const onlineAlive=!!peerConn?.open;
-  if(onlineAlive&&localAlive)setConn('Seeker connected (online + local)','ok');
-  else if(onlineAlive)setConn('Seeker connected (online)','ok');
-  else if(localAlive)setConn('Seeker connected (same PC)','ok');
-  else if(peerReady)setConn(roomMeta.pub?'Listed in lobby — waiting…':'Waiting for Seeker (online + local)','wait');
-  else setConn('Waiting for Seeker (same-PC ready)','wait');
-  if(onlineAlive||localAlive){clearTimeout(relistTimer);syncLobby()}
-}
-
-// Strip all Hider secrets before sending state to the Seeker screen
-function seekerView(g){
-  if(!g)return null;
+// Build public view (NO Hider secrets, NO base64 photos)
+function buildPubDoc(g){
+  if(!g)return{cleared:true,ts:Date.now(),by:CLIENT_ID};
   const over=!!g.over;
   const pubCurses=(g.curses||[]).map(c=>{
     const out={...c};
     if(out.hang){
       const w=out.hang.word||'';
+      const hashes=out.hang.hashes||(w?[...w].map((ch,i)=>hangHash(c.cid||c.name,i,ch)):[]);
       out.hang={
-        masked:[...w].map(ch=>out.hang.guessed.includes(ch)?ch:'_').join(' '),
-        guessed:[...out.hang.guessed],
-        wrong:out.hang.wrong,
+        hashes,
+        guessed:[...(out.hang.guessed||[])],
+        wrong:out.hang.wrong||0,
         note:out.hang.note||''
       };
     }
     return out;
   });
   return{
+    v:13,
     gid:g.gid||g.hideStart,
+    rev:g.rev||1,
+    updatedAt:g.updatedAt||Date.now(),
+    by:CLIENT_ID,
     phase:g.phase,
     hideStart:g.hideStart,
     paused:g.paused||0,
     pausing:g.pausing||0,
     pauseReq:g.pauseReq||null,
+    hPauseIntent:g.hPauseIntent||null,
+    pauseDeclineTs:g.pauseDeclineTs||0,
     pausedTotal:g.pausedTotal||0,
     seekStart:g.seekStart||0,
     moveAt:g.moveAt||0,
     moveUntil:g.moveUntil||0,
-    p:over?{H:g.p.H,S:g.p.S}:{S:g.p.S},
-    hide:over?{ll:g.hide?.ll,name:g.hide?.name}:null,
+    hidePublic:over?{ll:roundLL(g.hide?.ll),name:g.hide?.name}:null,
+    hPosOver:over?{pos:roundLL(g.p.H.pos),trip:compactTrip(g.p.H.trip)}:null,
     locked:!!g.locked,
-    pending:g.pending?{id:g.pending.id,from:g.pending.from,to:g.pending.to,r:g.pending.r,at:g.pending.at,ride:g.pending.ride}:null,
-    hiderWaiting:!!g.draw,
+    pending:g.pending?{id:g.pending.id,reqId:g.pending.reqId||'',from:roundLL(g.pending.from),to:roundLL(g.pending.to),r:g.pending.r,at:g.pending.at,ride:g.pending.ride}:null,
+    handledReqs:(g.handledReqs||[]).slice(-60),
     count:g.count||{},
     penalty:g.penalty||0,
     curses:pubCurses,
@@ -112,150 +169,376 @@ function seekerView(g){
     traps:g.traps||[],
     trapMins:g.trapMins||0,
     curseMins:g.curseMins||0,
-    jam:g.jam||0,
-    therm:g.therm||null,
-    photos:g.photos||[],
     clues:g.clues||[],
-    log:(g.log||[]).filter(x=>typeof x==='string'||!x.p).map(logText),
+    logH:(g.log||[]).filter(x=>typeof x==='string'||!x.p).slice(0,100),
     asked:g.asked||0,
-    trains:g.trains||0,
-    last:g.last||null,
+    last:roundLL(g.last)||null,
+    patches:(g.patches||[]).slice(-20),
     bonus:over?bonusMinutes(g.over-g.seekStart):0,
-    over:g.over||0
+    over:g.over||0,
+    photoCount:(g.photos||[]).length
   };
 }
 
-function sendToSeeker(msg){
-  if(bc)try{bc.postMessage({...msg,_from:'H'})}catch{}
-  if(peerConn?.open)try{peerConn.send(msg)}catch{}
-}
-function netPush(force){
-  if(ROLE!=='H'||!ROOM)return;
-  const snap=seekerView(G);
-  const s=JSON.stringify(snap);
-  if(!force&&s===lastSent)return;
-  lastSent=s;
-  sendToSeeker({type:'state',state:snap});
-}
-function netAct(act,payload){
-  if(ROLE!=='S'||!ROOM)return false;
-  const msg={type:'act',act,payload:payload||{}};
-  let sent=false;
-  if(localLinked&&bc){try{bc.postMessage({...msg,_from:'S'});sent=true}catch{}}
-  if(peerConn?.open){try{peerConn.send(msg);sent=true}catch{}}
-  if(!sent&&bc){try{bc.postMessage({...msg,_from:'S'});sent=true}catch{}}
-  if(!sent)window.alert('Not connected to the Hider screen yet. Check the room code and wait for connection.');
-  return sent;
+// Build private Hider doc (for Hider switching devices freely — NEVER read by Seeker!)
+function buildHiderDoc(g){
+  if(!g)return{cleared:true,ts:Date.now(),by:CLIENT_ID};
+  return{
+    v:13,
+    gid:g.gid||g.hideStart,
+    rev:g.rev||1,
+    updatedAt:g.updatedAt||Date.now(),
+    by:CLIENT_ID,
+    phase:g.phase,
+    hideStart:g.hideStart,
+    paused:g.paused||0,
+    pausing:g.pausing||0,
+    pauseReq:g.pauseReq||null,
+    hPauseIntent:g.hPauseIntent||null,
+    pauseDeclineTs:g.pauseDeclineTs||0,
+    pausedTotal:g.pausedTotal||0,
+    seekStart:g.seekStart||0,
+    moveAt:g.moveAt||0,
+    moveUntil:g.moveUntil||0,
+    pH:{
+      pos:roundLL(g.p.H.pos),
+      from:roundLL(g.p.H.from),
+      arrived:g.p.H.arrived||0,
+      trip:compactTrip(g.p.H.trip),
+      res:compactRes(g.p.H.res),
+      metros:(g.p.H.metros||[]).slice(-40)
+    },
+    hide:g.hide?{...g.hide,ll:roundLL(g.hide.ll)}:null,
+    zone:g.zone?{...g.zone,ll:roundLL(g.zone.ll)}:null,
+    zoneR:g.zoneR||2,
+    locked:!!g.locked,
+    pending:g.pending||null,
+    handledReqs:(g.handledReqs||[]).slice(-60),
+    checkedTrapTrips:(g.checkedTrapTrips||[]).slice(-40),
+    count:g.count||{},
+    penalty:g.penalty||0,
+    hand:g.hand||[],
+    deck:g.deck||[],
+    discard:g.discard||[],
+    max:g.max||6,
+    curses:g.curses||[],
+    banned:g.banned||[],
+    vetoed:g.vetoed||[],
+    traps:g.traps||[],
+    trapMins:g.trapMins||0,
+    curseMins:g.curseMins||0,
+    draw:g.draw||null,
+    drawQueue:g.drawQueue||[],
+    clues:g.clues||[],
+    log:(g.log||[]).slice(0,120),
+    asked:g.asked||0,
+    trains:g.trains||0,
+    bonus:g.bonus||0,
+    over:g.over||0,
+    gilded:g.gilded||null,
+    gildPick:!!g.gildPick,
+    banPick:g.banPick||0,
+    free:!!g.free,
+    pay:g.pay||null,
+    last:roundLL(g.last)||null,
+    patches:(g.patches||[]).slice(-20)
+  };
 }
 
-function onPeerMessage(msg){
-  if(!msg||typeof msg!=='object')return;
-  if(ROLE==='H'){
-    if(msg.type==='hello'||msg.type==='ping'){
-      if(msg._via==='local'){localLinked=true;lastLocalSeen=Date.now()}
-      updateHostConn();
-      if(typeof tick==='function')tick();
-      netPush(msg.type==='hello');
-      return;
-    }
-    if(msg.type==='act'){
-      if(msg._via==='local'){localLinked=true;lastLocalSeen=Date.now();updateHostConn()}
-      if(typeof applySeekerAction==='function')applySeekerAction(msg.act,msg.payload);
-      return;
-    }
+// Build Seeker doc (written ONLY by Seeker, read by both Hider & Seeker)
+function buildSeekerDocPayload(s){
+  if(!s)return{cleared:true,ts:Date.now(),by:CLIENT_ID};
+  return{
+    v:13,
+    gid:s.gid,
+    rev:s.rev||1,
+    updatedAt:s.updatedAt||Date.now(),
+    by:CLIENT_ID,
+    pos:roundLL(s.pos),
+    from:roundLL(s.from),
+    arrived:s.arrived||0,
+    trip:compactTrip(s.trip),
+    res:compactRes(s.res),
+    trains:s.trains||0,
+    jam:s.jam||0,
+    therm:s.therm?{...s.therm,start:roundLL(s.therm.start)}:null,
+    pendingReq:s.pendingReq||null,
+    curseOps:s.curseOps||{},
+    completedRails:(s.completedRails||[]).slice(-15),
+    recentWalks:(s.recentWalks||[]).slice(-25),
+    appliedPatches:(s.appliedPatches||[]).slice(-30),
+    pauseIntent:s.pauseIntent||null,
+    pauseDeclineTs:s.pauseDeclineTs||0,
+    agreedPauseAt:s.agreedPauseAt||0,
+    agreedPausing:s.agreedPausing||0,
+    logS:(s.logS||[]).slice(0,100)
+  };
+}
+
+// Low-level cloud write (MQTT or Firebase + BroadcastChannel mirror)
+function writeSlot(slot,obj,force){
+  if(!ROOM)return;
+  const str=obj===null?'':JSON.stringify(obj);
+  if(!force&&lastSentJson[slot]===str)return;
+  lastSentJson[slot]=str;
+  if(bc)try{bc.postMessage({type:'slot',slot,data:obj,from:CLIENT_ID})}catch{}
+  if(CLOUD_DB){
+    fbWrite(slot,obj);
   }else{
-    if(msg.type==='full'){
-      roomFull=true;
-      setConn('Room full','wait');
-      if(peerConn)try{peerConn.close()}catch{}
-      peerConn=null;
-      if(typeof render==='function')render();
-      return;
-    }
-    if(msg.type==='host-ready'){
-      if(bc)try{bc.postMessage({type:'hello',_from:'S'})}catch{}
-      return;
-    }
-    if(msg.type==='state'){
-      roomFull=false;
-      if(msg._via==='local'){
-        localLinked=true;lastLocalSeen=Date.now();
-        if(peerStartTimer){clearTimeout(peerStartTimer);peerStartTimer=null}
-        setConn('Connected (same PC)','ok');
-      }else{
-        setConn('Connected (online)','ok');
-      }
-      if(typeof receiveSeekerState==='function')receiveSeekerState(msg.state);
-    }
+    mqttWrite(slot,str);
   }
 }
 
-function initPeerHost(attempt=0){
-  if(typeof window.Peer!=='function'){updateHostConn();return}
-  try{
-    if(peer){try{peer.destroy()}catch{};peer=null}
-    peer=new Peer('hsgb6-'+ROOM,{debug:0,config:ICE_CONFIG});
-    peer.on('open',()=>{peerReady=true;updateHostConn();syncLobby()});
-    peer.on('connection',conn=>{
-      // Reject a second Seeker if one is already actively connected
-      if((peerConn&&peerConn.open&&peerConn!==conn)||isLocalAlive()){
-        conn.on('open',()=>{try{conn.send({type:'full'})}catch{};setTimeout(()=>{try{conn.close()}catch{}},300)});
-        return;
-      }
-      peerConn=conn;
-      conn.on('open',()=>{clearTimeout(relistTimer);updateHostConn();syncLobby();netPush(true)});
-      conn.on('data',d=>onPeerMessage({...d,_via:'peer'}));
-      conn.on('close',()=>{if(peerConn===conn)peerConn=null;updateHostConn();scheduleRelist()});
-      conn.on('error',()=>{if(peerConn===conn)peerConn=null;updateHostConn();scheduleRelist()});
-    });
-    peer.on('error',e=>{
-      peerReady=false;updateHostConn();
-      if(e?.type==='unavailable-id'&&attempt<3)setTimeout(()=>initPeerHost(attempt+1),2200);
-    });
-    peer.on('disconnected',()=>{peerReady=false;updateHostConn();setTimeout(()=>{try{peer&&!peer.destroyed&&peer.reconnect()}catch{}},3000)});
-  }catch{peerReady=false;updateHostConn()}
+function cloudPushHider(g,force){
+  if(ROLE!=='H'||!ROOM)return;
+  const pub=buildPubDoc(g), hid=buildHiderDoc(g);
+  writeSlot('pub',pub,force);
+  writeSlot('hider',hid,force);
+  if(g){
+    const pJson=JSON.stringify(g.photos||[]);
+    if(force||lastSentJson.photos!==pJson)writeSlot('photos',{gid:g.gid||g.hideStart,list:g.photos||[],updatedAt:Date.now(),by:CLIENT_ID},true);
+  }else{
+    writeSlot('photos',{cleared:true,ts:Date.now(),by:CLIENT_ID},true);
+  }
+}
+function cloudPushSeeker(sdoc,force){
+  if(ROLE!=='S'||!ROOM)return;
+  writeSlot('seeker',buildSeekerDocPayload(sdoc),force);
+}
+function cloudClearRoom(){
+  if(ROLE!=='H'||!ROOM)return;
+  const clr={cleared:true,ts:Date.now(),by:CLIENT_ID};
+  writeSlot('pub',clr,true);
+  writeSlot('hider',clr,true);
+  writeSlot('seeker',clr,true);
+  writeSlot('photos',clr,true);
 }
 
-function initPeerSeeker(){
-  if(localLinked||roomFull||typeof window.Peer!=='function')return;
-  if(peer&&!peer.destroyed){connectPeerHost();return}
-  try{
-    peer=new Peer({debug:0,config:ICE_CONFIG});
-    peer.on('open',connectPeerHost);
-    peer.on('error',()=>{
-      if(!localLinked&&!roomFull&&!peerConn?.open)setConn('Waiting for Hider…','wait');
-      clearTimeout(retryTimer);
-      retryTimer=setTimeout(()=>{if(!localLinked&&!roomFull&&!peerConn?.open)connectPeerHost()},3500);
-    });
-  }catch{if(!localLinked)setConn('Waiting for Hider…','wait')}
+function dispatchSlot(slot,data){
+  if(data&&data.by===CLIENT_ID)return;
+  if(slot==='presence'){
+    const alive=!!(data&&data.ts&&(Date.now()-data.ts<95000));
+    partnerOnline=alive;
+    if(alive)partnerSeenAt=Date.now();
+    updateConnUi();
+    syncLobby();
+    return;
+  }
+  if(slot==='pub'&&typeof onCloudPub==='function')onCloudPub(data);
+  else if(slot==='hider'&&ROLE==='H'&&typeof onCloudHider==='function')onCloudHider(data);
+  else if(slot==='seeker'&&typeof onCloudSeeker==='function')onCloudSeeker(data);
+  else if(slot==='photos'&&typeof onCloudPhotos==='function')onCloudPhotos(data);
 }
-function connectPeerHost(){
-  if(localLinked||roomFull||!peer||peer.destroyed||peerConn?.open)return;
+
+function markCloudChecked(){
+  if(cloudChecked)return;
+  cloudChecked=true;
+  clearTimeout(cloudCheckTimer);
+  updateConnUi();
+  if(typeof onCloudReady==='function')onCloudReady();
+  if(typeof render==='function')render();
+}
+
+// =========================================================================
+// Backend 1: Built-in Zero-Config Cloud (MQTT-over-WSS Retained Storage)
+// =========================================================================
+const topicOf=slot=>`${CLOUD_PREFIX}${ROOM}/${slot}`;
+
+function mqttWrite(slot,str){
+  pendingWrites[slot]=str;
+  if(mqttClient?.connected){
+    try{
+      mqttClient.publish(topicOf(slot),str,{retain:true,qos:1},err=>{
+        if(!err&&pendingWrites[slot]===str)delete pendingWrites[slot];
+      });
+    }catch{}
+  }
+}
+function mqttFlush(){
+  if(!mqttClient?.connected)return;
+  for(const slot of Object.keys(pendingWrites)){
+    const str=pendingWrites[slot];
+    try{
+      mqttClient.publish(topicOf(slot),str,{retain:true,qos:1},err=>{
+        if(!err&&pendingWrites[slot]===str)delete pendingWrites[slot];
+      });
+    }catch{}
+  }
+}
+function mqttPublishPresence(){
+  if(!mqttClient?.connected||!ROOM)return;
   try{
-    const conn=peer.connect('hsgb6-'+ROOM,{reliable:true});
-    peerConn=conn;
-    conn.on('open',()=>{setConn('Connected (online)','ok');conn.send({type:'hello'})});
-    conn.on('data',d=>onPeerMessage({...d,_via:'peer'}));
-    conn.on('close',()=>{
-      if(peerConn===conn)peerConn=null;
-      if(roomFull)return;
-      if(!localLinked)setConn('Disconnected — reconnecting…','wait');
-      clearTimeout(retryTimer);
-      retryTimer=setTimeout(()=>{if(!localLinked&&!roomFull&&!peerConn?.open)connectPeerHost()},2500);
-    });
-    conn.on('error',()=>{
-      if(peerConn===conn)peerConn=null;
-      if(roomFull)return;
-      clearTimeout(retryTimer);
-      retryTimer=setTimeout(()=>{if(!localLinked&&!roomFull&&!peerConn?.open)connectPeerHost()},3000);
-    });
+    mqttClient.publish(topicOf('presence/'+ROLE),JSON.stringify({ts:Date.now(),by:CLIENT_ID}),{retain:true,qos:0});
   }catch{}
+}
+function initMqttCloud(){
+  if(typeof window.mqtt?.connect!=='function'){
+    setConn('Cloud library unavailable (local only)','wait');
+    markCloudChecked();
+    return;
+  }
+  const other=ROLE==='H'?'S':'H';
+  const subTopics=ROLE==='H'
+    ?[topicOf('hider'),topicOf('pub'),topicOf('seeker'),topicOf('photos'),topicOf('presence/'+other)]
+    :[topicOf('pub'),topicOf('seeker'),topicOf('photos'),topicOf('presence/'+other)];
+  const start=()=>{
+    const url=CLOUD_BROKERS[mqttBrokerIdx];
+    const cid='hsgb13-'+ROLE+'-'+ROOM+'-'+CLIENT_ID;
+    const c=window.mqtt.connect(url,{
+      clientId:cid,
+      clean:true,
+      connectTimeout:6000,
+      reconnectPeriod:3000,
+      keepalive:25,
+      will:{topic:topicOf('presence/'+ROLE),payload:'',qos:0,retain:true}
+    });
+    mqttClient=c;
+    clearTimeout(mqttFailTimer);
+    mqttFailTimer=setTimeout(()=>{
+      if(!c.connected&&mqttBrokerIdx+1<CLOUD_BROKERS.length){
+        try{c.end(true)}catch{}
+        mqttBrokerIdx++;start();
+      }
+    },6500);
+    c.on('connect',()=>{
+      clearTimeout(mqttFailTimer);
+      mqttConnected=true;
+      updateConnUi();
+      c.subscribe(subTopics,{qos:1},()=>{
+        mqttPublishPresence();
+        // Give retained messages a moment to arrive before flushing local writes (prevents overwriting a newer device!)
+        setTimeout(()=>{
+          markCloudChecked();
+          mqttFlush();
+        },700);
+      });
+    });
+    c.on('message',(topic,buf)=>{
+      const suffix=topic.slice((CLOUD_PREFIX+ROOM+'/').length);
+      const raw=buf?buf.toString():'';
+      if(suffix==='presence/'+other){
+        let d=null;try{d=raw?JSON.parse(raw):null}catch{}
+        dispatchSlot('presence',d);return;
+      }
+      if(!raw)return;
+      try{dispatchSlot(suffix,JSON.parse(raw))}catch{}
+    });
+    c.on('offline',()=>{mqttConnected=false;updateConnUi()});
+    c.on('close',()=>{mqttConnected=false;updateConnUi()});
+    c.on('error',()=>{
+      if(!c.connected&&mqttBrokerIdx+1<CLOUD_BROKERS.length){
+        clearTimeout(mqttFailTimer);
+        try{c.end(true)}catch{}
+        mqttBrokerIdx++;start();
+      }
+    });
+  };
+  start();
+  presenceTimer=setInterval(mqttPublishPresence,35000);
+  const bye=()=>{
+    if(mqttClient?.connected)try{mqttClient.publish(topicOf('presence/'+ROLE),'',{retain:true,qos:0})}catch{}
+  };
+  window.addEventListener('pagehide',bye);
+  window.addEventListener('beforeunload',bye);
+}
+
+// =========================================================================
+// Backend 2: Optional Permanent Firebase Realtime Database (REST + SSE)
+// =========================================================================
+const fbUrl=slot=>`${CLOUD_DB}/hsgb13/${encodeURIComponent(ROOM)}/${slot}.json`;
+
+async function fbWrite(slot,obj){
+  pendingWrites[slot]=obj;
+  try{
+    const r=await fetch(fbUrl(slot),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj)});
+    if(r.ok&&pendingWrites[slot]===obj)delete pendingWrites[slot];
+    fbConnected=true;updateConnUi();
+  }catch{
+    fbConnected=false;updateConnUi();
+  }
+}
+async function fbFlush(){
+  for(const slot of Object.keys(pendingWrites)){
+    await fbWrite(slot,pendingWrites[slot]);
+  }
+}
+async function fbFetchAll(){
+  const other=ROLE==='H'?'S':'H';
+  const slots=ROLE==='H'?['hider','pub','seeker','photos','presence/'+other]:['pub','seeker','photos','presence/'+other];
+  let anyOk=false;
+  await Promise.all(slots.map(async s=>{
+    try{
+      const r=await fetch(fbUrl(s),{cache:'no-store'});
+      if(!r.ok)return;
+      anyOk=true;
+      const d=await r.json();
+      if(s.startsWith('presence/'))dispatchSlot('presence',d);
+      else if(d)dispatchSlot(s,d);
+    }catch{}
+  }));
+  fbConnected=anyOk;
+  markCloudChecked();
+  if(anyOk)fbFlush();
+}
+function fbPublishPresence(){
+  if(!CLOUD_DB||!ROOM)return;
+  fetch(fbUrl('presence/'+ROLE),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({ts:Date.now(),by:CLIENT_ID})}).catch(()=>{});
+}
+function fbWatchSlot(slot){
+  try{
+    const es=new EventSource(fbUrl(slot));
+    const handle=e=>{
+      fbConnected=true;updateConnUi();
+      try{
+        const msg=JSON.parse(e.data);
+        if(msg&&msg.path==='/'&&msg.data!==undefined){
+          if(slot.startsWith('presence/'))dispatchSlot('presence',msg.data);
+          else if(msg.data)dispatchSlot(slot,msg.data);
+        }else if(msg&&msg.path&&msg.path!=='/'){
+          // Partial patch: refetch whole slot cleanly
+          fetch(fbUrl(slot),{cache:'no-store'}).then(r=>r.json()).then(d=>{
+            if(slot.startsWith('presence/'))dispatchSlot('presence',d);
+            else if(d)dispatchSlot(slot,d);
+          }).catch(()=>{});
+        }
+      }catch{}
+    };
+    es.addEventListener('put',handle);
+    es.addEventListener('patch',handle);
+    fbSources.push(es);
+  }catch{}
+}
+function initFirebaseCloud(){
+  const other=ROLE==='H'?'S':'H';
+  const slots=ROLE==='H'?['hider','pub','seeker','photos','presence/'+other]:['pub','seeker','photos','presence/'+other];
+  fbFetchAll().then(()=>{
+    fbPublishPresence();
+    slots.forEach(fbWatchSlot);
+  });
+  fbPollTimer=setInterval(()=>fbFetchAll(),12000);
+  presenceTimer=setInterval(fbPublishPresence,35000);
+}
+
+// =========================================================================
+// Public Init & Wake-Up Handling
+// =========================================================================
+function wakeCloud(){
+  if(!ROOM)return;
+  if(CLOUD_DB){
+    fbFetchAll();
+  }else if(mqttClient){
+    if(!mqttClient.connected){try{mqttClient.reconnect()}catch{}}
+    else{mqttPublishPresence();mqttFlush()}
+  }
+  if(typeof tick==='function')tick();
 }
 
 function initNet(){
   if($('roomCode'))$('roomCode').textContent=ROOM||'—';
   if($('copyLink'))$('copyLink').onclick=()=>{
-    const url=new URL('seeker.html?room='+encodeURIComponent(ROOM),location.href).href;
+    const qsOut=new URLSearchParams({room:ROOM});
+    if(CLOUD_DB&&CLOUD_DB!==DEFAULT_CLOUD_DB)qsOut.set('db',CLOUD_DB);
+    const url=new URL('seeker.html?'+qsOut.toString(),location.href).href;
     navigator.clipboard?.writeText(url).then(()=>{
       const b=$('copyLink');b.textContent='Copied!';setTimeout(()=>b.textContent='Copy link',1800);
     }).catch(()=>window.prompt('Share this Seeker link:',url));
@@ -268,47 +551,42 @@ function initNet(){
         try{const saved=localStorage.getItem('hideseek6_name');if(saved)roomMeta.host=saved}catch{}
       }
       try{if(META_KEY)localStorage.setItem(META_KEY,JSON.stringify(roomMeta))}catch{}
-      updatePubBtn();updateHostConn();syncLobby();
+      updatePubBtn();updateConnUi();syncLobby();
     };
   }
-  if(!ROOM){setConn('No room','wait');return}
+  if(!ROOM){setConn('No room','wait');markCloudChecked();return}
+  if(ROLE==='H'){try{localStorage.setItem('hideseek6_last_room',ROOM)}catch{}}
+  else{try{localStorage.setItem('hideseek6_last_seeker_room',ROOM)}catch{}}
+
+  // Same-PC instant tab sync
   if(typeof BroadcastChannel==='function'){
-    bc=new BroadcastChannel('hsgb-v6-'+ROOM);
+    bc=new BroadcastChannel('hsgb-v13-'+ROOM);
     bc.onmessage=e=>{
       const d=e.data;
-      if(!d||d._from===ROLE)return;
-      onPeerMessage({...d,_via:'local'});
+      if(!d||d.from===CLIENT_ID)return;
+      if(d.type==='slot')dispatchSlot(d.slot,d.data);
     };
   }
-  if(ROLE==='H'){
-    try{localStorage.setItem('hideseek6_last_room',ROOM)}catch{}
-    setConn('Starting room…','wait');
-    if(bc)try{bc.postMessage({type:'host-ready',_from:'H'})}catch{}
-    if(typeof hostLobby==='function'){
-      lobbyHost=hostLobby(ROOM,()=>({
-        open:!!roomMeta.pub&&!isSeekerConnected()&&!G?.over&&!G?.paused&&!G?.pausing,
-        host:roomMeta.host||'Hider',
-        note:roomMeta.note||'',
-        phase:G?(G.phase==='hide'?'hide':'seek'):'waiting',
-        hideEnd:G&&G.phase==='hide'?G.hideStart+HIDE:0,
-        createdAt:roomMeta.createdAt
-      }));
-    }
-    initPeerHost();
-    setInterval(updateHostConn,5000);
-    document.addEventListener('visibilitychange',()=>{if(!document.hidden&&typeof tick==='function')tick()});
-  }else{
-    try{localStorage.setItem('hideseek6_last_seeker_room',ROOM)}catch{}
-    setConn('Connecting to room…','wait');
-    if(bc)try{bc.postMessage({type:'hello',_from:'S'})}catch{}
-    // If no same-PC Hider tab answers within 450 ms, also connect online via PeerJS
-    peerStartTimer=setTimeout(()=>initPeerSeeker(),450);
-    // Periodic heartbeat keeps local/online Hider updated & wakes background tabs during same-PC testing
-    heartbeatTimer=setInterval(()=>{
-      if(!ROOM||roomFull)return;
-      if(localLinked&&bc){try{bc.postMessage({type:'ping',_from:'S'})}catch{}}
-      else if(peerConn?.open){try{peerConn.send({type:'ping'})}catch{}}
-      else if(bc){try{bc.postMessage({type:'hello',_from:'S'})}catch{}}
-    },4000);
+
+  // Public lobby listing (Hider)
+  if(ROLE==='H'&&typeof hostLobby==='function'){
+    lobbyHost=hostLobby(ROOM,()=>({
+      open:!!roomMeta.pub&&!isPartnerLive()&&!G?.over&&!G?.paused&&!G?.pausing,
+      host:roomMeta.host||'Hider',
+      note:roomMeta.note||'',
+      phase:G?(G.phase==='hide'?'hide':'seek'):'waiting',
+      hideEnd:G&&G.phase==='hide'?G.hideStart+HIDE:0,
+      createdAt:roomMeta.createdAt
+    }));
   }
+
+  setConn(CLOUD_DB?'Connecting to Firebase…':'Connecting to cloud…','wait');
+  cloudCheckTimer=setTimeout(markCloudChecked,2200);
+  if(CLOUD_DB)initFirebaseCloud();
+  else initMqttCloud();
+
+  setInterval(updateConnUi,10000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)wakeCloud()});
+  window.addEventListener('online',wakeCloud);
+  window.addEventListener('pageshow',wakeCloud);
 }
