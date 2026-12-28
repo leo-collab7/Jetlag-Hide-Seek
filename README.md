@@ -13,6 +13,9 @@ Game state is split into separate cloud documents (`pub`, `hider`, `seeker`, `ph
 3. **Play with others without sharing a code:** Click **Host public game** (or **Quick Match**) on the lobby page.
 4. **Private games / switching devices:** Enter any room code under **Host or resume as Hider** or **Join or resume as Seeker** to start or resume from the cloud on any device.
 
+## Network UTC clock
+All game timers, timetables, deadlines, and logs run on **network-synced UTC** (`timeapi.io` / `worldtimeapi.org` + server HTTP `Date` header) rather than relying on your phone or PC clock, keeping both players and real UK timetables aligned even if a device clock is skewed.
+
 ## Hiding stations
 Hiders must stay within 2 km of a **National Rail** or **Metro/Tube** station during the hiding period (bus stops do not count as hiding stations). The 2 km hiding zone centers on that rail or metro/tube station.
 

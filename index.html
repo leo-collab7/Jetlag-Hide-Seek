@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Hide + Seek: Great Britain</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&family=Overpass+Mono:wght@400;700&display=swap">
-<link rel="stylesheet" href="css/style.css?v=14">
+<link rel="stylesheet" href="css/style.css?v=17">
 </head>
 <body class="lobby-page">
 <header>
@@ -74,12 +74,12 @@
 </div>
 <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.2/dist/mqtt.min.js"></script>
 <script>if(!window.mqtt)document.write('<script src="https://unpkg.com/mqtt@5.10.2/dist/mqtt.min.js"><\/script>');</script>
-<script src="js/lobby.js?v=14"></script>
+<script src="js/core.js?v=17"></script>
+<script src="js/lobby.js?v=17"></script>
 <script>
 const chars='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const genCode=()=>Array.from({length:6},()=>chars[Math.random()*chars.length|0]).join('');
 const clean=s=>(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,10);
-const esc=t=>String(t).replace(/[&<>"]/g,c=>`&#${c.charCodeAt(0)};`);
 const hostInput=document.getElementById('hostCode'), joinInput=document.getElementById('joinCode');
 const nameInput=document.getElementById('hostName'), noteInput=document.getElementById('hostNote');
 const openList=document.getElementById('openList'), statusEl=document.getElementById('lobbyStatus');
@@ -102,7 +102,7 @@ document.getElementById('saveCloudDb').onclick=async()=>{
   if(!url){dbMsg.textContent='Enter a valid https:// Firebase Realtime Database URL.';return}
   dbMsg.textContent='Testing connection…';
   try{
-    const r=await fetch(url+'/hsgb13/_ping.json',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({ts:Date.now()})});
+    const r=await fetch(url+'/hsgb13/_ping.json',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({ts:utcNow()})});
     if(!r.ok)throw Error('HTTP '+r.status);
     localStorage.setItem('hideseek_cloud_db',url);
     refreshDbUi();
@@ -118,15 +118,15 @@ document.getElementById('clearCloudDb').onclick=()=>{
 };
 
 const ago=ms=>{
-  const s=Math.max(0,Math.floor((Date.now()-ms)/1000));
+  const s=Math.max(0,Math.floor((utcNow()-ms)/1000));
   if(s<15)return'just now';
   if(s<60)return s+'s ago';
   const m=Math.floor(s/60);
   return m<60?m+'m ago':Math.floor(m/60)+'h ago';
 };
 const phaseLabel=r=>{
-  if(r.phase==='hide'&&r.hideEnd>Date.now()){
-    const m=Math.ceil((r.hideEnd-Date.now())/60000);
+  if(r.phase==='hide'&&r.hideEnd>utcNow()){
+    const m=Math.ceil((r.hideEnd-utcNow())/60000);
     const h=Math.floor(m/60), rem=m%60;
     return`Hiding (${h?h+'h ':''}${rem}m left)`;
   }
