@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Hide + Seek: Great Britain</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&family=Overpass+Mono:wght@400;700&display=swap">
-<link rel="stylesheet" href="css/style.css?v=13">
+<link rel="stylesheet" href="css/style.css?v=14">
 </head>
 <body class="lobby-page">
 <header>
@@ -72,8 +72,9 @@
 
   <p class="mut lobby-foot">Cloud sync runs asynchronously via MQTT-over-WSS retained storage (or your optional Firebase Realtime Database), with instant same-PC tab sync and real UK timetables from Transitous.</p>
 </div>
-<script src="https://unpkg.com/mqtt@5.10.2/dist/mqtt.min.js"></script>
-<script src="js/lobby.js?v=13"></script>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.2/dist/mqtt.min.js"></script>
+<script>if(!window.mqtt)document.write('<script src="https://unpkg.com/mqtt@5.10.2/dist/mqtt.min.js"><\/script>');</script>
+<script src="js/lobby.js?v=14"></script>
 <script>
 const chars='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const genCode=()=>Array.from({length:6},()=>chars[Math.random()*chars.length|0]).join('');
