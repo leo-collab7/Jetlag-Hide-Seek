@@ -3,7 +3,7 @@
 Plain HTML, CSS and JavaScript with no build step.
 
 ## Cloud Sync & Async Multiplayer
-Game state is split into separate cloud documents (`pub`, `hider`, `seeker`, `photos`) so **Hider and Seeker can play asynchronously even when the other player switches tabs, locks their phone, or goes offline**, and **both players can switch devices freely** simply by opening the same room code.
+Game state is split into separate cloud documents (`pub`, `hider`, `seeker`, `photos`, `shade`) so **Hider and Seeker can play asynchronously even when the other player switches tabs, locks their phone, or goes offline**, and **both players can switch devices freely** simply by opening the same room code.
 - **Built-in Cloud (zero setup):** Uses retained MQTT-over-WSS cloud storage (`broker.emqx.io` with `broker.hivemq.com` fallback) plus instant same-PC `BroadcastChannel` sync and local offline caching.
 - **Optional Permanent Cloud DB:** Open **Cloud storage** at the bottom of `index.html` (or set `DEFAULT_CLOUD_DB` in `js/net.js`) to connect any free **Firebase Realtime Database** URL for permanent multi-week cloud persistence.
 
