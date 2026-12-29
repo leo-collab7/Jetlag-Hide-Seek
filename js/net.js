@@ -7,6 +7,7 @@
 //     * hider  : Hider writes, Hider ONLY reads (private spot, zone, hand, deck, secret Hangman words)
 //     * seeker : Seeker writes, both read (Seeker pos, trips, bookings, questions, curse progress, pause intent)
 //     * photos : Hider writes when photo answered, both read (kept separate so state syncs stay tiny)
+//     * shade  : Either player writes per-clue cached shading specs, both read (instant load on any device)
 
 const DEFAULT_CLOUD_DB=''; // Optional: paste your Firebase RTDB URL here, e.g. 'https://my-game-default-rtdb.europe-west1.firebasedatabase.app'
 
@@ -53,7 +54,7 @@ if(ROLE==='H'&&META_KEY){
 let bc=null, brokers=[], fbConnected=false, fbSources=[], fbPollTimer=null;
 let cloudChecked=false, cloudCheckTimer=null, lobbyHost=null, roomFull=false;
 let partnerOnline=false, partnerSeenAt=0, localPartnerSeenAt=0, presenceTimer=null;
-const pendingWrites={}, lastSentJson={};
+const pendingWrites={}, lastSentJson={}, knownShadeIds=new Set(); let lastShadeBulkPush=0;
 
 function setConn(text,state,tip){
   const el=$('conn');
@@ -329,6 +330,30 @@ function cloudPushSeeker(sdoc,force){
   if(ROLE!=='S'||!ROOM)return;
   writeSlot('seeker',buildSeekerDocPayload(sdoc),force);
 }
+function cloudPushShade(sid,item,force){
+  if(!ROOM||!sid||!item)return;
+  knownShadeIds.add(sid);
+  const slot='shade/'+sid;
+  const payload={...item,sid,ts:item.ts||utcNow(),by:CLIENT_ID};
+  const str=JSON.stringify(payload);
+  if(!force&&lastSentJson[slot]===str)return;
+  lastSentJson[slot]=str;
+  if(bc)try{bc.postMessage({type:'slot',slot,data:payload,role:ROLE,from:CLIENT_ID})}catch{}
+  if(CLOUD_DB){
+    fbWrite(slot,payload);
+  }else{
+    mqttWriteAll(slot,str);
+  }
+}
+function cloudPushAllShades(force){
+  if(!ROOM||typeof getLocalShadeItems!=='function')return;
+  const now=Date.now();
+  if(!force&&now-lastShadeBulkPush<10000)return;
+  lastShadeBulkPush=now;
+  for(const{sid,item}of getLocalShadeItems()){
+    cloudPushShade(sid,item,!!force);
+  }
+}
 function cloudClearRoom(){
   if(ROLE!=='H'||!ROOM)return;
   const clr={cleared:true,ts:utcNow(),by:CLIENT_ID};
@@ -336,6 +361,20 @@ function cloudClearRoom(){
   writeSlot('hider',clr,true);
   writeSlot('seeker',clr,true);
   writeSlot('photos',clr,true);
+  if(typeof clearShadeStorage==='function')clearShadeStorage();
+  for(const slot of Object.keys(pendingWrites)){
+    if(slot.startsWith('shade/'))delete pendingWrites[slot];
+  }
+  if(CLOUD_DB){
+    fbWrite('shade',null);
+  }else{
+    for(const sid of knownShadeIds){
+      const slot='shade/'+sid;
+      delete lastSentJson[slot];
+      for(const b of brokers)mqttWriteTo(b,slot,'');
+    }
+  }
+  knownShadeIds.clear();
 }
 
 function notePartnerSeen(ts){
@@ -376,6 +415,11 @@ function dispatchSlot(slot,data,meta){
   else if(slot==='hider'&&ROLE==='H'&&typeof onCloudHider==='function')onCloudHider(data);
   else if(slot==='seeker'&&typeof onCloudSeeker==='function')onCloudSeeker(data);
   else if(slot==='photos'&&typeof onCloudPhotos==='function')onCloudPhotos(data);
+  else if(slot==='shade'||slot.startsWith('shade/')){
+    if(slot.startsWith('shade/'))knownShadeIds.add(slot.slice(6));
+    else if(data?.sid)knownShadeIds.add(data.sid);
+    if(typeof onCloudShade==='function')onCloudShade(data);
+  }
 }
 
 function markCloudChecked(){
@@ -383,6 +427,7 @@ function markCloudChecked(){
   cloudChecked=true;
   clearTimeout(cloudCheckTimer);
   updateConnUi();
+  if(typeof onShadeCloudChecked==='function')onShadeCloudChecked();
   if(typeof render==='function')render();
 }
 
@@ -439,8 +484,8 @@ function initMqttCloud(){
   }
   const other=ROLE==='H'?'S':'H';
   const subTopics=ROLE==='H'
-    ?[topicOf('hider'),topicOf('pub'),topicOf('seeker'),topicOf('photos'),topicOf('presence/'+other),topicOf('ping')]
-    :[topicOf('pub'),topicOf('seeker'),topicOf('photos'),topicOf('presence/'+other),topicOf('ping')];
+    ?[topicOf('hider'),topicOf('pub'),topicOf('seeker'),topicOf('photos'),topicOf('shade/+'),topicOf('presence/'+other),topicOf('ping')]
+    :[topicOf('pub'),topicOf('seeker'),topicOf('photos'),topicOf('shade/+'),topicOf('presence/'+other),topicOf('ping')];
 
   brokers=CLOUD_BROKERS.map((cfg,idx)=>{
     const b={name:cfg.name,url:cfg.url,client:null,connected:false,syncTimer:null};
@@ -518,7 +563,7 @@ async function fbFlush(){
 }
 async function fbFetchAll(){
   const other=ROLE==='H'?'S':'H';
-  const slots=ROLE==='H'?['hider','pub','seeker','photos','presence/'+other]:['pub','seeker','photos','presence/'+other];
+  const slots=ROLE==='H'?['hider','pub','seeker','photos','shade','presence/'+other]:['pub','seeker','photos','shade','presence/'+other];
   let anyOk=false;
   await Promise.all(slots.map(async s=>{
     try{
@@ -527,7 +572,11 @@ async function fbFetchAll(){
       anyOk=true;
       const d=await r.json();
       if(s.startsWith('presence/'))dispatchSlot('presence',d);
-      else if(d)dispatchSlot(s,d);
+      else if(s==='shade'&&d&&typeof d==='object'){
+        for(const[sid,item]of Object.entries(d)){
+          if(item&&typeof item==='object')dispatchSlot('shade/'+sid,item);
+        }
+      }else if(d)dispatchSlot(s,d);
     }catch{}
   }));
   fbConnected=anyOk;
@@ -550,12 +599,22 @@ function fbWatchSlot(slot){
         const msg=JSON.parse(e.data);
         if(msg&&msg.path==='/'&&msg.data!==undefined){
           if(slot.startsWith('presence/'))dispatchSlot('presence',msg.data,{live:true});
-          else if(msg.data)dispatchSlot(slot,msg.data,{live:true});
+          else if(slot==='shade'&&msg.data&&typeof msg.data==='object'){
+            for(const[sid,item]of Object.entries(msg.data)){
+              if(item&&typeof item==='object')dispatchSlot('shade/'+sid,item,{live:true});
+            }
+          }else if(msg.data)dispatchSlot(slot,msg.data,{live:true});
         }else if(msg&&msg.path&&msg.path!=='/'){
-          fetch(fbUrl(slot),{cache:'no-store'}).then(r=>r.json()).then(d=>{
-            if(slot.startsWith('presence/'))dispatchSlot('presence',d,{live:true});
-            else if(d)dispatchSlot(slot,d,{live:true});
-          }).catch(()=>{});
+          if(slot==='shade'&&msg.data&&typeof msg.data==='object'){
+            const sid=msg.path.replace(/^\/+/,'').split('/')[0];
+            if(sid&&msg.data.k)dispatchSlot('shade/'+sid,msg.data,{live:true});
+            else fetch(fbUrl('shade/'+sid),{cache:'no-store'}).then(r=>r.json()).then(d=>{if(d)dispatchSlot('shade/'+sid,d,{live:true})}).catch(()=>{});
+          }else{
+            fetch(fbUrl(slot),{cache:'no-store'}).then(r=>r.json()).then(d=>{
+              if(slot.startsWith('presence/'))dispatchSlot('presence',d,{live:true});
+              else if(d)dispatchSlot(slot,d,{live:true});
+            }).catch(()=>{});
+          }
         }
       }catch{}
     };
@@ -566,7 +625,7 @@ function fbWatchSlot(slot){
 }
 function initFirebaseCloud(){
   const other=ROLE==='H'?'S':'H';
-  const slots=ROLE==='H'?['hider','pub','seeker','photos','presence/'+other]:['pub','seeker','photos','presence/'+other];
+  const slots=ROLE==='H'?['hider','pub','seeker','photos','shade','presence/'+other]:['pub','seeker','photos','shade','presence/'+other];
   fbFetchAll().then(()=>{
     fbPublishPresence();
     slots.forEach(fbWatchSlot);

@@ -41,14 +41,55 @@ const BUILTIN_LINES={
     [[60.62,-1.35],[60.15,-1.12],[59.85,-1.28],[60.25,-1.55],[60.62,-1.35]]
   ]
 };
+// Shared internal borders between England's 9 Regions (ITL1 / admin_level=5)
+const REG_BORDERS={
+  NE_NW:[[55.185,-2.735],[55.025,-2.575],[54.885,-2.485],[54.785,-2.35],[54.64,-2.32],[54.52,-2.235],[54.475,-2.17]],
+  NE_YH:[[54.475,-2.17],[54.52,-1.965],[54.535,-1.765],[54.48,-1.565],[54.505,-1.385],[54.515,-1.205],[54.555,-0.985],[54.56,-0.805]],
+  NW_YH:[[54.475,-2.17],[54.37,-2.28],[54.27,-2.475],[54.17,-2.525],[54.02,-2.525],[53.95,-2.305],[53.88,-2.185],[53.775,-2.125],[53.68,-2.14],[53.575,-2.015],[53.495,-1.835]],
+  YH_EM:[[53.495,-1.835],[53.4,-1.685],[53.325,-1.555],[53.315,-1.335],[53.375,-1.175],[53.455,-0.96],[53.505,-0.785],[53.485,-0.54],[53.505,-0.32],[53.48,-0.02],[53.505,0.12]],
+  NW_EM:[[53.495,-1.835],[53.465,-1.985],[53.42,-2.015],[53.36,-2.025],[53.315,-2.01],[53.26,-2.005],[53.218,-1.995]],
+  NW_WM:[[53.218,-1.995],[53.155,-2.12],[53.105,-2.23],[53.055,-2.35],[52.985,-2.495],[52.99,-2.655],[53.005,-2.765],[53.03,-2.872]],
+  EM_WM:[[53.218,-1.995],[53.115,-1.835],[52.975,-1.765],[52.87,-1.675],[52.8,-1.595],[52.715,-1.645],[52.625,-1.595],[52.555,-1.475],[52.475,-1.365],[52.385,-1.205],[52.275,-1.225],[52.195,-1.275],[52.14,-1.365]],
+  EM_EO:[[52.95,0.32],[52.79,0.175],[52.665,-0.015],[52.655,-0.255],[52.6,-0.46],[52.49,-0.415],[52.345,-0.435],[52.255,-0.545],[52.185,-0.62]],
+  EM_SE:[[52.185,-0.62],[52.125,-0.785],[52.085,-0.925],[52.035,-1.095],[52.015,-1.245],[52.09,-1.32],[52.14,-1.365]],
+  WM_SE:[[52.14,-1.365],[52.075,-1.445],[52.005,-1.545],[51.985,-1.645]],
+  WM_SW:[[51.985,-1.645],[52.065,-1.775],[52.045,-1.955],[52.015,-2.135],[52.015,-2.315],[51.985,-2.455],[51.915,-2.595],[51.855,-2.765]],
+  SW_SE:[[51.985,-1.645],[51.845,-1.665],[51.705,-1.685],[51.595,-1.645],[51.495,-1.565],[51.375,-1.54],[51.255,-1.615],[51.135,-1.645],[50.985,-1.675],[50.855,-1.765],[50.735,-1.715],[50.65,-1.715]],
+  EO_SE_W:[[52.185,-0.62],[52.065,-0.64],[51.965,-0.7],[51.87,-0.71],[51.795,-0.695],[51.735,-0.595],[51.675,-0.515],[51.615,-0.495]],
+  EO_SE_E:[[51.482,0.22],[51.455,0.38],[51.495,0.58],[51.5,0.86],[51.52,1.25]],
+  LON_EO:[[51.615,-0.495],[51.64,-0.415],[51.645,-0.32],[51.665,-0.22],[51.69,-0.125],[51.685,-0.015],[51.63,0.055],[51.625,0.18],[51.595,0.295],[51.54,0.32],[51.482,0.22]],
+  LON_SE:[[51.482,0.22],[51.43,0.195],[51.375,0.135],[51.31,0.065],[51.29,-0.065],[51.315,-0.155],[51.35,-0.23],[51.345,-0.32],[51.39,-0.345],[51.435,-0.465],[51.48,-0.505],[51.545,-0.495],[51.615,-0.495]]
+};
+BUILTIN_LINES['2nd administrative border']=[
+  ...Object.values(REG_BORDERS),
+  ...BUILTIN_LINES['1st administrative border']
+];
+// Precompute per-polyline bounding boxes so distToLines() skips distant polylines fast during tile shading
+const BUILTIN_BBOX=new WeakMap();
+function lineBBox(line){
+  let b=BUILTIN_BBOX.get(line);
+  if(b)return b;
+  let minLat=Infinity,maxLat=-Infinity,minLon=Infinity,maxLon=-Infinity;
+  for(const[lat,lon]of line){
+    if(lat<minLat)minLat=lat;if(lat>maxLat)maxLat=lat;
+    if(lon<minLon)minLon=lon;if(lon>maxLon)maxLon=lon;
+  }
+  b=[minLat,maxLat,minLon,maxLon];
+  BUILTIN_BBOX.set(line,b);
+  return b;
+}
 function distToLines(ll,lines){
-  const k=Math.cos(ll[0]*Math.PI/180);
+  const k=Math.cos(ll[0]*Math.PI/180), kx=111.32*k;
   let best=Infinity;
   for(const line of lines){
+    const[minLat,maxLat,minLon,maxLon]=lineBBox(line);
+    const dy0=ll[0]<minLat?(minLat-ll[0])*111.32:ll[0]>maxLat?(ll[0]-maxLat)*111.32:0;
+    const dx0=ll[1]<minLon?(minLon-ll[1])*kx:ll[1]>maxLon?(ll[1]-maxLon)*kx:0;
+    if(dy0*dy0+dx0*dx0>=best*best)continue;
     for(let i=0;i<line.length-1;i++){
       const a=line[i], b=line[i+1];
-      const ax=(a[1]-ll[1])*111.32*k, ay=(a[0]-ll[0])*111.32;
-      const bx=(b[1]-ll[1])*111.32*k, by=(b[0]-ll[0])*111.32;
+      const ax=(a[1]-ll[1])*kx, ay=(a[0]-ll[0])*111.32;
+      const bx=(b[1]-ll[1])*kx, by=(b[0]-ll[0])*111.32;
       const dx=bx-ax, dy=by-ay;
       const t=Math.max(0,Math.min(1,-(ax*dx+ay*dy)/(dx*dx+dy*dy||1)));
       const d=Math.hypot(ax+t*dx,ay+t*dy);
@@ -65,10 +106,37 @@ function pointInPoly(p,ring){
   }
   return hit;
 }
-const SCOT_POLY=[...BUILTIN_LINES['1st administrative border'][0].map(([lat,lon])=>[lon,lat]),[2.5,55.812],[2.5,61.5],[-9,61.5],[-9,54.6],[-4.8,54.6],[-3.12,54.97]];
-const WALES_POLY=[...BUILTIN_LINES['1st administrative border'][1].map(([lat,lon])=>[lon,lat]),[-2.75,51.53],[-3.1,51.32],[-5.6,51.32],[-5.6,53.55],[-3.35,53.55],[-3.06,53.235]];
+const _stitchReg=(...segs)=>{
+  const out=[];
+  for(const s of segs){
+    for(const[lat,lon]of s){
+      if(out.length&&Math.abs(out.at(-1)[0]-lon)<1e-6&&Math.abs(out.at(-1)[1]-lat)<1e-6)continue;
+      out.push([lon,lat]);
+    }
+  }
+  return out;
+};
+const _es=BUILTIN_LINES['1st administrative border'][0], _ew=BUILTIN_LINES['1st administrative border'][1];
+const SCOT_POLY=[..._es.map(([lat,lon])=>[lon,lat]),[2.5,55.812],[2.5,61.5],[-9,61.5],[-9,54.6],[-4.8,54.6],[-3.12,54.97]];
+const WALES_POLY=[..._ew.map(([lat,lon])=>[lon,lat]),[-2.75,51.53],[-3.1,51.32],[-5.6,51.32],[-5.6,53.55],[-3.35,53.55],[-3.06,53.235]];
 const GB_MAINLAND_POLY=BUILTIN_LINES['Coastline'][0].map(([lat,lon])=>[lon,lat]);
 const gbCountry=ll=>pointInPoly(ll,SCOT_POLY)?'Scotland':pointInPoly(ll,WALES_POLY)?'Wales':'England';
+const GB_REGIONS=[
+  ['London',_stitchReg(REG_BORDERS.LON_EO,REG_BORDERS.LON_SE)],
+  ['North East England',_stitchReg(_es.slice(6),[[55.812,0.5],[54.56,0.5]],[...REG_BORDERS.NE_YH].reverse(),[...REG_BORDERS.NE_NW].reverse())],
+  ['North West England',_stitchReg(_es.slice(0,7),REG_BORDERS.NE_NW,REG_BORDERS.NW_YH,REG_BORDERS.NW_EM,REG_BORDERS.NW_WM,[..._ew.slice(0,8)].reverse(),[[53.35,-3.35],[54.8,-4.5],[54.97,-3.12]])],
+  ['Yorkshire and the Humber',_stitchReg(REG_BORDERS.NE_YH,[[54.56,0.8],[53.505,0.8]],[...REG_BORDERS.YH_EM].reverse(),[...REG_BORDERS.NW_YH].reverse())],
+  ['East Midlands',_stitchReg(REG_BORDERS.YH_EM,[[53.505,0.8],[52.95,0.8]],REG_BORDERS.EM_EO,REG_BORDERS.EM_SE,[...REG_BORDERS.EM_WM].reverse(),[...REG_BORDERS.NW_EM].reverse())],
+  ['West Midlands',_stitchReg(REG_BORDERS.NW_WM,_ew.slice(7,32),[...REG_BORDERS.WM_SW].reverse(),[...REG_BORDERS.WM_SE].reverse(),[...REG_BORDERS.EM_WM].reverse())],
+  ['East of England',_stitchReg([...REG_BORDERS.EM_EO].reverse(),[[52.95,2.2],[51.52,2.2]],[...REG_BORDERS.EO_SE_E].reverse(),[...REG_BORDERS.LON_EO].reverse(),[...REG_BORDERS.EO_SE_W].reverse())],
+  ['South West England',_stitchReg(REG_BORDERS.WM_SW,_ew.slice(31),[[51.4,-3.2],[51.2,-4.8],[49.8,-6.5],[49.8,-1.715]],[...REG_BORDERS.SW_SE].reverse())],
+  ['South East England',_stitchReg(REG_BORDERS.WM_SE,[...REG_BORDERS.EM_SE].reverse(),REG_BORDERS.EO_SE_W,[...REG_BORDERS.LON_SE].reverse(),REG_BORDERS.EO_SE_E,[[51.52,2.0],[50.4,2.0],[50.4,-1.715]],[...REG_BORDERS.SW_SE].reverse())]
+];
+function gbRegion(ll){
+  if(pointInPoly(ll,SCOT_POLY)||pointInPoly(ll,WALES_POLY))return'none';
+  for(const[name,poly]of GB_REGIONS)if(pointInPoly(ll,poly))return name;
+  return'none';
+}
 
 // Multi-mirror Overpass pool (private.coffee primary — 4 servers, no rate limits; overpass-api.de mirrors fallback)
 const OVERPASS_MIRRORS=[
@@ -221,7 +289,8 @@ add('Matching','Station name’s length','Nearest National Rail station; charact
 add('Matching','Street or path','Ends when its name changes, or at an intersection if unnamed.',
   same(async ll=>{const x=closest(ll,await osm(`way(around:300,${ll})["highway"];out geom;`));return x?x.el.tags?.name||x.el.id:'none'}));
 add('Matching','1st administrative division','Country (England, Scotland, or Wales).',same(async ll=>gbCountry(ll)));
-[['2nd',5,'Region'],['3rd',6,'County or municipality'],['4th',8,'Borough or district']]
+add('Matching','2nd administrative division','Region (Regions of England; none in Scotland/Wales).',same(async ll=>gbRegion(ll)));
+[['3rd',6,'County or municipality'],['4th',8,'Borough or district']]
   .forEach(([n,level,note])=>add('Matching',n+' administrative division',note,admin(level)));
 add('Matching','Landmass','One piece of land unbroken by water.',
   same(async ll=>(await areas(ll,'["place"~"^(island|islet)$"]')).map(a=>a.tags?.name).find(n=>n&&n!=='Great Britain')||'Great Britain'));
@@ -233,7 +302,7 @@ add('Measuring','Rail station','Heavy rail, light rail, metro or subway.',closer
 }));
 add('Measuring','International border','Enclaves count.',builtinCloser('International border'));
 add('Measuring','1st administrative border','Country borders (England–Scotland & England–Wales).',builtinCloser('1st administrative border'));
-add('Measuring','2nd administrative border','Region borders.',border(5));
+add('Measuring','2nd administrative border','Region borders (England’s 9 regions & country borders).',builtinCloser('2nd administrative border'));
 add('Measuring','Sea level','Compares altitude.',async({h,s})=>{const j=await json(`https://api.open-meteo.com/v1/elevation?latitude=${h[0]},${s[0]}&longitude=${h[1]},${s[1]}`);return Math.abs(j.elevation[0])<Math.abs(j.elevation[1])?'Closer':'Further'});
 add('Measuring','Body of water','Any named water except pools.',closer(async ll=>(await nearest(ll,'[~"^(natural|waterway)$"~"^(water|river|canal)$"]["name"]','geom','way')).d));
 add('Measuring','Coastline','Land meeting the sea or a wide tidal waterway.',builtinCloser('Coastline'));

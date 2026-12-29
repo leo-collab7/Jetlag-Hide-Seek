@@ -1,5 +1,7 @@
 // Shades everywhere the answers have ruled out; what is left clear is where the hider can be.
 // Uses a dedicated shadePane (zIndex 350, above MapLibre GL basePane 150 & rail tilePane 200, below markers 400+).
+// Computed shading specs are persisted to BOTH localStorage and the cloud (MQTT retained + Firebase RTDB + BroadcastChannel)
+// so reopening or switching devices retrieves shading instantaneously without recalculating Overpass/Nominatim queries.
 const LINES={'High-speed train line':'["railway"="rail"]["highspeed"="yes"]','Coastline':'["natural"="coastline"]',
  'International border':'["boundary"="administrative"]["admin_level"="2"]["maritime"!="yes"]',
  '1st administrative border':'["boundary"="administrative"]["admin_level"="4"]["maritime"!="yes"]',
@@ -8,8 +10,23 @@ const LINES={'High-speed train line':'["railway"="rail"]["highspeed"="yes"]','Co
 const SINGULAR={Museums:'Museum',Libraries:'Library','Movie theatres':'Movie theatre',Hospitals:'Hospital',Zoos:'Zoo',Aquariums:'Aquarium','Amusement parks':'Amusement park'};
 const placeFilter=label=>PLACES.find(x=>x[0]===label)?.[1];
 const validLL=p=>Array.isArray(p)&&Number.isFinite(p[0])&&Number.isFinite(p[1]);
+const r4=n=>+Number(n).toFixed(4);
+const r5=n=>+Number(n).toFixed(5);
 const centre=e=>e?.lat!=null&&e?.lon!=null?[e.lat,e.lon]:e?.center?.lat!=null?[e.center.lat,e.center.lon]:null;
 const inside=(p,rings)=>{let hit=false;for(const r of rings)if(Array.isArray(r)&&r.length>=3)for(let i=0,j=r.length-1;i<r.length;j=i++){const[x1,y1]=r[i],[x2,y2]=r[j];if((y1>p[0])!==(y2>p[0])&&p[1]<(x2-x1)*(p[0]-y1)/(y2-y1)+x1)hit=!hit}return hit};
+
+// Deterministic URL/topic/Firebase-safe ID for a clueKey
+function shadeId(k){
+  let h1=2166136261, h2=0x9e3779b9;
+  for(let i=0;i<k.length;i++){
+    const ch=k.charCodeAt(i);
+    h1=Math.imul(h1^ch,16777619);
+    h2=Math.imul(h2^(ch+i),2246822519);
+  }
+  return 's'+(h1>>>0).toString(36)+'_'+(h2>>>0).toString(36);
+}
+const currentGid=()=>G?(G.gid||G.hideStart):0;
+const shadeStoreKey=()=>typeof ROOM!=='undefined'&&ROOM?`${SAVE}_v13_shade_${ROOM}`:'';
 
 // Rate-limited, retrying Nominatim lookup + sessionStorage cache + Overpass polygon fallback
 const nomCache=new Map();
@@ -22,12 +39,19 @@ function extractGeoRings(g){
   if(g.type==='GeometryCollection')return(g.geometries||[]).flatMap(extractGeoRings);
   return[];
 }
-function simplifyRing(ring,maxPts=350){
-  if(ring.length<=maxPts)return ring;
+function simplifyRing(ring,maxPts=260){
+  if(ring.length<=maxPts)return ring.map(([x,y])=>[r4(x),r4(y)]);
   const step=Math.ceil(ring.length/maxPts), out=[];
-  for(let i=0;i<ring.length-1;i+=step)out.push(ring[i]);
-  out.push(ring.at(-1));
+  for(let i=0;i<ring.length-1;i+=step)out.push([r4(ring[i][0]),r4(ring[i][1])]);
+  const last=ring.at(-1);
+  out.push([r4(last[0]),r4(last[1])]);
   return out;
+}
+function compactRings(rings,maxTotal=1200){
+  if(!rings?.length)return[];
+  const sorted=[...rings].sort((a,b)=>b.length-a.length).slice(0,24);
+  const perRing=Math.max(40,Math.floor(maxTotal/Math.max(1,sorted.length)));
+  return sorted.map(r=>simplifyRing(r,Math.min(260,perRing)));
 }
 function stitchOsmRings(el){
   const segs=[];
@@ -91,7 +115,7 @@ function nomRings(id){
       nomLastAt=Date.now();
       try{
         const res=await json(`https://nominatim.openstreetmap.org/lookup?osm_ids=${id}&format=json&polygon_geojson=1&polygon_threshold=0.003`);
-        const rings=extractGeoRings(res?.[0]?.geojson);
+        const rings=compactRings(extractGeoRings(res?.[0]?.geojson));
         if(rings.length){
           nomWriteStore(id,rings);
           if(typeof shareCacheBC==='function')shareCacheBC('nom',id,rings);
@@ -108,7 +132,7 @@ function nomRings(id){
       const osmType=id[0]==='R'?'rel':'way', numId=id.slice(1);
       const els=await osm(`${osmType}(${numId});out geom;`);
       if(els?.[0]){
-        const rings=stitchOsmRings(els[0]);
+        const rings=compactRings(stitchOsmRings(els[0]));
         if(rings.length){
           nomWriteStore(id,rings);
           if(typeof shareCacheBC==='function')shareCacheBC('nom',id,rings);
@@ -144,7 +168,116 @@ function fastStation(ll){
   return best||station(ll);
 }
 
-// Instant (zero-network) clue test: Radar, Thermometer, Station length, Country, International/Country borders & Coastline
+// Compact base64 bitmask helpers for ultra-dense Measuring queries (>1,200 OSM elements)
+function encodeMask(box,withinFn,w=224,h=224){
+  const bytes=new Uint8Array(Math.ceil((w*h)/8));
+  const [minLat,minLon,maxLat,maxLon]=box;
+  const dLat=(maxLat-minLat)/h, dLon=(maxLon-minLon)/w;
+  for(let y=0;y<h;y++){
+    const lat=minLat+(y+0.5)*dLat;
+    for(let x=0;x<w;x++){
+      if(withinFn([lat,minLon+(x+0.5)*dLon])){
+        const idx=y*w+x;
+        bytes[idx>>3]|=(1<<(idx&7));
+      }
+    }
+  }
+  let bin='';
+  for(let i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+function decodeMask(b64){
+  const bin=atob(b64), bytes=new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+  return bytes;
+}
+
+// Build fast spatial-grid distance tester from points or polylines
+function buildWithinGrid(ds,ptsList,linesList){
+  const cell=Math.max(ds,1), dy=cell/111, dx=cell/55, grid=new Map();
+  const addSeg=(a,b)=>{
+    const seg=[a,b], ys=[a.lat/dy,b.lat/dy], xs=[a.lon/dx,b.lon/dx];
+    for(let y=Math.floor(Math.min(...ys));y<=Math.floor(Math.max(...ys));y++)for(let x=Math.floor(Math.min(...xs));x<=Math.floor(Math.max(...xs));x++){
+      const k=y+','+x;if(!grid.has(k))grid.set(k,[]);grid.get(k).push(seg);
+    }
+  };
+  if(ptsList){
+    for(const p of ptsList){const pt={lat:p[0],lon:p[1]};addSeg(pt,pt)}
+  }
+  if(linesList){
+    for(const ln of linesList){
+      for(let i=0;i<Math.max(1,ln.length-1);i++){
+        const a=ln[i], b=ln[i+1]||ln[i];
+        addSeg({lat:a[0],lon:a[1]},{lat:b[0],lon:b[1]});
+      }
+    }
+  }
+  return p=>{
+    const y=Math.floor(p[0]/dy), x=Math.floor(p[1]/dx);
+    for(let a=-1;a<2;a++)for(let b=-1;b<2;b++){
+      const segs=grid.get((y+a)+','+(x+b));if(!segs)continue;
+      for(let i=0;i<segs.length;i++)if(far(p,{geometry:segs[i]})<=ds)return true;
+    }
+    return false;
+  };
+}
+
+// Compile any cloud-saved shadeSpec into a fast synchronous test function (< 1 ms, zero network!)
+function compileShadeSpec(spec){
+  if(!spec||spec.t==='none')return null;
+  if(spec.t==='tent'){
+    const{s,r,ans,pts}=spec;
+    if(!pts?.length)return p=>km(p,s)<=r;
+    return p=>{if(km(p,s)>r)return false;let best,d=Infinity;for(let i=0;i<pts.length;i++){const x=km(p,pts[i]);if(x<d){d=x;best=pts[i][2]}}return best===ans};
+  }
+  if(spec.t==='mplace'){
+    const{F,R,yes,o}=spec;
+    return p=>{const d=km(p,F);if(d>R/2)return!yes;for(let i=0;i<o.length;i++)if(km(p,o[i])<d)return!yes;return yes};
+  }
+  if(spec.t==='tline'){
+    const{yes,pts}=spec;
+    return p=>{for(let i=0;i<pts.length;i++)if(km(p,pts[i])<=2)return yes;return!yes};
+  }
+  if(spec.t==='poly'){
+    const{yes,rings}=spec;
+    if(!rings?.length)return null;
+    return p=>inside(p,rings)===yes;
+  }
+  if(spec.t==='gbland'){
+    const{yes}=spec;
+    return p=>pointInPoly(p,GB_MAINLAND_POLY)===yes;
+  }
+  if(spec.t==='railst'){
+    const{ds,cl}=spec;
+    return p=>(km(p,fastStation(p).ll)<=ds)===cl;
+  }
+  if(spec.t==='mpts'){
+    const{box,ds,cl,pts}=spec;
+    const within=buildWithinGrid(ds,pts,null);
+    return p=>p[0]<box[0]||p[0]>box[2]||p[1]<box[1]||p[1]>box[3]||within(p)===cl;
+  }
+  if(spec.t==='mlines'){
+    const{box,ds,cl,lines}=spec;
+    const within=buildWithinGrid(ds,null,lines);
+    return p=>p[0]<box[0]||p[0]>box[2]||p[1]<box[1]||p[1]>box[3]||within(p)===cl;
+  }
+  if(spec.t==='mask'){
+    const{box,w,h,cl,b64}=spec;
+    const bytes=decodeMask(b64);
+    const [minLat,minLon,maxLat,maxLon]=box;
+    const invLat=h/(maxLat-minLat||1), invLon=w/(maxLon-minLon||1);
+    return p=>{
+      if(p[0]<minLat||p[0]>maxLat||p[1]<minLon||p[1]>maxLon)return true;
+      const y=Math.min(h-1,Math.max(0,((p[0]-minLat)*invLat)|0));
+      const x=Math.min(w-1,Math.max(0,((p[1]-minLon)*invLon)|0));
+      const idx=y*w+x;
+      return(((bytes[idx>>3]>>(idx&7))&1)===1)===cl;
+    };
+  }
+  return null;
+}
+
+// Instant (zero-network) clue test: Radar, Thermometer, Station length, Country, Region, Borders & Coastline
 function instantRegion(c){
   const q=RULE[c?.id];
   if(!q||!validLL(c.from))return null;
@@ -166,6 +299,10 @@ function instantRegion(c){
     const k=gbCountry(s);
     return p=>(gbCountry(p)===k)===yes;
   }
+  if(q.cat==='Matching'&&q.label==='2nd administrative division'){
+    const r=gbRegion(s);
+    return p=>(gbRegion(p)===r)===yes;
+  }
   if(q.cat==='Measuring'&&BUILTIN_LINES[q.label]){
     const lines=BUILTIN_LINES[q.label];
     const ds=distToLines(s,lines);
@@ -182,27 +319,24 @@ function instantRegion(c){
   }
   if(q.cat==='Measuring'&&q.label==='Sea level')return null;
   if(q.cat==='Matching'&&q.label==='Street or path')return null;
-  return undefined; // needs async network fetch
+  return undefined; // needs cached cloud spec or async network fetch
 }
 
-// returns a test for "could the hider be here?", or null if the answer cannot be mapped
-async function region(c){
-  const quick=instantRegion(c);
-  if(quick!==undefined)return quick;
+// Compute a serializable, cloud-storable shadeSpec for any network-dependent clue
+async function computeShadeSpec(c){
   const q=RULE[c.id], s=c.from, yes=c.label==='Yes';
   if(q.cat==='Tentacle'){
     const[,name,range]=q.label.match(/^(.*) within (\d+)/), f=placeFilter(SINGULAR[name]);
     const list=(await osm(`nwr(around:${Math.round(+range*1000)},${s})${f};out center;`))
-      .map(e=>[centre(e),(e.tags?.name||'an unnamed one').split(':')[0]])
-      .filter(x=>x[0]);
-    if(!list.length)return p=>km(p,s)<=+range;
-    return p=>{if(km(p,s)>+range)return false;let best,d=Infinity;for(const[ll,n]of list){const x=km(p,ll);if(x<d){d=x;best=n}}return best===c.label};
+      .map(e=>{const pt=centre(e);return pt?[r5(pt[0]),r5(pt[1]),(e.tags?.name||'an unnamed one').split(':')[0]]:null})
+      .filter(Boolean);
+    return{t:'tent',s:[r5(s[0]),r5(s[1])],r:+range,ans:c.label,pts:list.slice(0,800)};
   }
   if(q.cat==='Matching'){
     const f=placeFilter(q.label);
     if(f){
       const near=await nearest(s,f), F=centre(near.el);
-      if(!F)return null;
+      if(!F)return{t:'none'};
       const rare=/airport|zoo|aquarium|amusement|consulate/i.test(q.label);
       let R=Math.max(rare?60:12,Math.ceil(near.d*3)), els;
       while(true){
@@ -210,78 +344,177 @@ async function region(c){
         if(els.length>=8||R>=300)break;
         R=Math.min(300,R*3);
       }
-      const others=els.filter(e=>e.type+e.id!==key(near)).map(centre).filter(Boolean);
-      return p=>{const d=km(p,F);return(d<=R/2&&others.every(o=>km(p,o)>=d))===yes};
+      const others=els.filter(e=>e.type+e.id!==key(near)).map(centre).filter(Boolean)
+        .sort((a,b)=>km(a,F)-km(b,F)).slice(0,1200).map(pt=>[r4(pt[0]),r4(pt[1])]);
+      return{t:'mplace',F:[r5(F[0]),r5(F[1])],R,yes,o:others};
     }
     if(q.label==='Transit line'){
-      const stops=(await trip(c.ride)).flatMap(l=>[l.from,...(l.intermediateStops||[]),l.to]).map(x=>[x.lat,x.lon]);
-      return p=>stops.some(x=>km(p,x)<=2)===yes;
+      const stops=(await trip(c.ride)).flatMap(l=>[l.from,...(l.intermediateStops||[]),l.to]).map(x=>[r4(x.lat),r4(x.lon)]);
+      return{t:'tline',yes,pts:stops};
     }
     const level={'1st':4,'2nd':5,'3rd':6,'4th':8}[q.label.slice(0,3)], land=q.label==='Landmass';
-    if(!level&&!land)return null;
+    if(!level&&!land)return{t:'none'};
     const found=await areas(s,land?'["place"~"^(island|islet)$"]':'["boundary"="administrative"]');
     const a=land?found.find(x=>x.tags?.name&&x.tags.name!=='Great Britain'):found.find(x=>x.tags?.admin_level==level);
-    if(land&&!a){
-      // Seeker is on Great Britain mainland — shade instantly using built-in GB mainland polygon!
-      return p=>pointInPoly(p,GB_MAINLAND_POLY)===yes;
-    }
-    if(!a)return null;
+    if(land&&!a)return{t:'gbland',yes};
+    if(!a)return{t:'none'};
     const id=a.id>=3600000000?'R'+(a.id-3600000000):'W'+(a.id-2400000000);
-    const rings=await nomRings(id);
-    if(!rings?.length)return null;
-    return p=>inside(p,rings)===yes;
+    const rings=compactRings(await nomRings(id));
+    if(!rings?.length)return{t:'none'};
+    return{t:'poly',yes,rings};
   }
   const line=LINES[q.label], f=line||placeFilter(q.label);
-  if(!f)return null;
+  if(!f)return{t:'none'};
   const isHS=q.label==='High-speed train line', isWater=q.label==='Body of water', isReg2=q.label==='2nd administrative border', isRailSt=q.label==='Rail station';
-  // Use lightweight 'center' output for dense/large queries so Overpass never times out on huge geometry payloads
   const type=(isHS||isWater||isReg2)?'way':'nwr';
   const nearShape=isHS?'geom':'center';
+  const cl=c.label==='Closer';
   let ds;
   try{
     ds=(await nearest(s,f,nearShape,type)).d;
   }catch(e){
-    if(isRailSt){
-      const d0=km(s,station(s).ll);
-      return p=>(km(p,fastStation(p).ll)<=d0)===(c.label==='Closer');
-    }
+    if(isRailSt)return{t:'railst',ds:+km(s,station(s).ll).toFixed(4),cl};
     throw e;
   }
   const rare=/airport|zoo|aquarium|amusement|consulate|high-speed/i.test(q.label);
-  const maxW=isWater?55:isRailSt?75:90;
-  const w=Math.min(maxW,Math.max(22,ds*3));
-  const box=isReg2?[49.8,-6.5,56.0,1.9]:isHS?[49.8,-6.5,57.5,1.9]:rare?[49.8,-8.7,61,1.9]:[s[0]-w/111,s[1]-w/65,s[0]+w/111,s[1]+w/65];
+  const isDense=isWater||q.label==='Park'||q.label==='Mountain';
+  const maxW=isWater?45:isDense?55:isRailSt?75:90;
+  const minW=isDense?12:22;
+  let w=Math.min(maxW,Math.max(minW,ds*3));
+  let box=isHS?[49.8,-6.5,57.5,1.9]:rare?[49.8,-8.7,61,1.9]:[s[0]-w/111,s[1]-w/65,s[0]+w/111,s[1]+w/65];
+  box=box.map(r4);
   const boxShape=isHS?'geom':'center';
   let els;
   try{
     els=await osm(`${type}${f}(${box});out ${boxShape};`);
   }catch(e){
-    if(isHS)els=await osm(`${type}${f}(${box});out center;`);
-    else if(isRailSt){
-      const d0=km(s,station(s).ll);
-      return p=>(km(p,fastStation(p).ll)<=d0)===(c.label==='Closer');
+    if(isHS){
+      els=await osm(`${type}${f}(${box});out center;`);
+    }else if(isRailSt){
+      return{t:'railst',ds:+km(s,station(s).ll).toFixed(4),cl};
+    }else if(!rare&&w>14){
+      w=Math.max(8,Math.min(w/2,Math.max(10,ds*2.5)));
+      box=[s[0]-w/111,s[1]-w/65,s[0]+w/111,s[1]+w/65].map(r4);
+      els=await osm(`${type}${f}(${box});out center;`);
     }else throw e;
   }
-  const cell=Math.max(ds,1), dy=cell/111, dx=cell/55, grid=new Map();
-  for(const e of els){
-    const pts=e.geometry||[e.center||e];
-    for(let i=0;i<Math.max(1,pts.length-1);i++){
-      const a=pts[i], b=pts[i+1]||pts[i];
-      if(a?.lat==null||b?.lat==null)continue;
-      const seg=[a,b], ys=[a.lat/dy,b.lat/dy], xs=[a.lon/dx,b.lon/dx];
-      for(let y=Math.floor(Math.min(...ys));y<=Math.floor(Math.max(...ys));y++)for(let x=Math.floor(Math.min(...xs));x<=Math.floor(Math.max(...xs));x++){
-        const k=y+','+x;if(!grid.has(k))grid.set(k,[]);grid.get(k).push(seg);
-      }
+  const hasGeom=els.some(e=>e.geometry?.length>1);
+  if(hasGeom){
+    const rawLines=[];
+    let totalPts=0;
+    for(const e of els){
+      const pts=e.geometry||[e.center||e];
+      const clean=[];
+      for(const pt of pts)if(pt?.lat!=null&&pt?.lon!=null)clean.push([r4(pt.lat),r4(pt.lon)]);
+      if(clean.length){rawLines.push(clean);totalPts+=clean.length}
     }
+    if(totalPts<=1100){
+      return{t:'mlines',box,ds:+ds.toFixed(4),cl,lines:rawLines};
+    }
+    // Simplify polylines or rasterize to compact 9 KB bitmask
+    const within=buildWithinGrid(ds,null,rawLines);
+    return{t:'mask',box,w:224,h:224,cl,b64:encodeMask(box,within,224,224)};
   }
-  const within=p=>{const y=Math.floor(p[0]/dy),x=Math.floor(p[1]/dx);for(let a=-1;a<2;a++)for(let b=-1;b<2;b++)for(const seg of grid.get((y+a)+','+(x+b))||[])if(far(p,{geometry:seg})<=ds)return true;return false};
-  return p=>p[0]<box[0]||p[0]>box[2]||p[1]<box[1]||p[1]>box[3]||within(p)===(c.label==='Closer');
+  const pts=[];
+  for(const e of els){
+    const pt=centre(e);
+    if(pt)pts.push([r4(pt[0]),r4(pt[1])]);
+  }
+  if(pts.length<=1200){
+    return{t:'mpts',box,ds:+ds.toFixed(4),cl,pts};
+  }
+  // Too many raw points for compact JSON — encode exact spatial grid into a tiny 224x224 bitmask (~8.4 KB)
+  const within=buildWithinGrid(ds,pts,null);
+  return{t:'mask',box,w:224,h:224,cl,b64:encodeMask(box,within,224,224)};
 }
 
+// =========================================================================
+// Cloud + LocalStorage Shade Spec Cache & Rendering Engine
+// =========================================================================
 const clueKey=c=>[c.id,c.from?.join(','),c.to?.join(','),c.r||'',c.ride||'',c.label].join('|');
-const readyRegions=new Map(), queuedKeys=new Set(), failedReasons=new Map();
+const readyRegions=new Map(), queuedKeys=new Set(), failedReasons=new Map(), savedSpecs=new Map(), shadeSource=new Map();
 const workQueue=[];
 let tests=[], shadeKey='', shadeLayer=null, shadeWorking=false, autoRetryTimer=null, autoRetriedKey='', shadeOpen=false;
+let shadeCloudWaiters=[];
+
+function persistLocalShades(){
+  const sk=shadeStoreKey();if(!sk)return;
+  const gid=currentGid();if(!gid)return;
+  const items={};
+  for(const[gk,item]of savedSpecs){
+    if(item&&item.gid===gid)items[item.k]=item;
+  }
+  try{localStorage.setItem(sk,JSON.stringify({gid,items}))}catch{}
+}
+function initShadeCache(){
+  const sk=shadeStoreKey();if(!sk)return;
+  try{
+    const raw=localStorage.getItem(sk);
+    if(!raw)return;
+    const parsed=JSON.parse(raw);
+    if(!parsed?.items||typeof parsed.items!=='object')return;
+    for(const item of Object.values(parsed.items)){
+      if(item?.gid&&item?.k&&item?.spec){
+        savedSpecs.set(item.gid+'|'+item.k,item);
+      }
+    }
+  }catch{}
+}
+function clearShadeStorage(){
+  savedSpecs.clear();readyRegions.clear();queuedKeys.clear();failedReasons.clear();shadeSource.clear();
+  workQueue.length=0;shadeKey='';
+  const sk=shadeStoreKey();
+  if(sk)try{localStorage.removeItem(sk)}catch{}
+  applyShade();updateShadeStatus();
+}
+function getLocalShadeItems(){
+  const gid=currentGid();if(!gid)return[];
+  const out=[];
+  for(const item of savedSpecs.values()){
+    if(item&&item.gid===gid&&item.k&&item.spec){
+      out.push({sid:shadeId(item.k),item});
+    }
+  }
+  return out;
+}
+function onCloudShade(item){
+  if(!item||item.cleared||!item.gid||!item.k||!item.spec)return;
+  const gk=item.gid+'|'+item.k;
+  const had=savedSpecs.has(gk);
+  savedSpecs.set(gk,item);
+  const gid=currentGid();
+  if(gid&&item.gid===gid){
+    persistLocalShades();
+    if(!readyRegions.has(item.k)){
+      try{
+        const fn=compileShadeSpec(item.spec);
+        readyRegions.set(item.k,fn||null);
+        shadeSource.set(item.k,'cloud');
+        failedReasons.delete(item.k);
+        queuedKeys.delete(item.k);
+        for(let i=workQueue.length-1;i>=0;i--)if(workQueue[i].k===item.k)workQueue.splice(i,1);
+        applyShade();
+        updateShadeStatus();
+      }catch(e){console.warn('Bad cloud shade spec',e)}
+    }
+  }else if(!had&&!gid){
+    // Pub hasn't arrived yet on a fresh device; once pub arrives, shade() will compile this instantly!
+  }
+}
+function onShadeCloudChecked(){
+  const list=shadeCloudWaiters.splice(0);
+  list.forEach(fn=>fn());
+  updateShadeStatus();
+}
+function waitForCloudCheck(maxMs=2600){
+  if(typeof cloudChecked==='undefined'||cloudChecked)return Promise.resolve();
+  return new Promise(resolve=>{
+    let done=false;
+    const fin=()=>{if(done)return;done=true;clearTimeout(t);resolve()};
+    const t=setTimeout(fin,maxMs);
+    shadeCloudWaiters.push(fin);
+  });
+}
 
 const shadeStatus=L.control({position:'bottomleft'});
 let shadeEl=null;
@@ -309,8 +542,12 @@ function updateShadeStatus(){
     const k=clueKey(c);
     if(readyRegions.has(k)){
       const fn=readyRegions.get(k);
-      if(fn){shaded++;rows.push(`<li><b>✓</b> ${esc(clueShortName(c))}</li>`)}
-      else rows.push(`<li class="mut"><b>—</b> ${esc(clueShortName(c))} (not mappable)</li>`);
+      if(fn){
+        shaded++;
+        const src=shadeSource.get(k);
+        const tag=src==='cloud'?' <span class="mut">(cloud)</span>':src==='local'?' <span class="mut">(saved)</span>':'';
+        rows.push(`<li><b>✓</b> ${esc(clueShortName(c))}${tag}</li>`);
+      }else rows.push(`<li class="mut"><b>—</b> ${esc(clueShortName(c))} (not mappable)</li>`);
     }else if(queuedKeys.has(k)){
       pending++;
       rows.push(`<li><b>…</b> ${esc(clueShortName(c))}</li>`);
@@ -325,8 +562,10 @@ function updateShadeStatus(){
   shadeEl.hidden=false;
   shadeEl.className='shade-status'+(failed?' shade-has-err':pending?' shade-loading':' shade-ok');
   let head='';
-  if(pending>0)head=`<span>Shading: ${shaded} active · ${pending} loading…</span>`;
-  else if(failed>0)head=`<span>Shading: ${shaded} active · ${failed} failed</span><button id="retryShade">Retry</button>`;
+  if(pending>0){
+    const waitingCloud=typeof cloudChecked!=='undefined'&&!cloudChecked;
+    head=waitingCloud?`<span>Loading saved shading from cloud…</span>`:`<span>Shading: ${shaded} active · ${pending} loading…</span>`;
+  }else if(failed>0)head=`<span>Shading: ${shaded} active · ${failed} failed</span><button id="retryShade">Retry</button>`;
   else head=`<span>Shading: ${shaded} clue${shaded===1?'':'s'} active</span>`;
   head+=`<button id="toggleShadeList">${shadeOpen?'Hide':'Details'}</button>`;
   shadeEl.innerHTML=`<div class="shade-head">${head}</div>`+(shadeOpen?`<ul class="shade-list">${rows.join('')}</ul>`:'');
@@ -379,15 +618,34 @@ async function pumpShadeQueue(){
   if(shadeWorking)return;
   shadeWorking=true;
   try{
-    // On Hider, pause briefly before hitting Overpass/Nominatim so Seeker gets priority on shared Wi-Fi IPs
-    if(typeof ROLE!=='undefined'&&ROLE==='H'&&workQueue.length)await sleep(1800);
+    // Wait briefly for cloud retained shade specs on fresh opens so we don't recalculate what's already in the cloud!
+    await waitForCloudCheck();
+    // On Hider, pause briefly so Seeker gets priority on shared Wi-Fi IPs & can share its cloud spec first
+    if(typeof ROLE!=='undefined'&&ROLE==='H'&&workQueue.length)await sleep(1600);
     while(workQueue.length){
-      const{c,k}=workQueue.shift();
+      const{c,k,gid}=workQueue.shift();
       if(readyRegions.has(k)){queuedKeys.delete(k);continue}
+      // Re-check cloud/local spec cache right before hitting Overpass!
+      const cached=savedSpecs.get(gid+'|'+k);
+      if(cached?.spec){
+        readyRegions.set(k,compileShadeSpec(cached.spec));
+        shadeSource.set(k,'cloud');
+        queuedKeys.delete(k);
+        applyShade();updateShadeStatus();
+        continue;
+      }
       try{
-        const fn=await region(c);
+        const spec=await computeShadeSpec(c);
+        const fn=compileShadeSpec(spec);
         readyRegions.set(k,fn||null);
+        shadeSource.set(k,'computed');
         failedReasons.delete(k);
+        if(gid){
+          const item={gid,k,spec,ts:typeof utcNow==='function'?utcNow():Date.now()};
+          savedSpecs.set(gid+'|'+k,item);
+          persistLocalShades();
+          if(typeof cloudPushShade==='function')cloudPushShade(shadeId(k),item,true);
+        }
       }catch(e){
         console.warn('Shading failed for '+c.id,e);
         failedReasons.set(k,e?.message||'network error');
@@ -413,22 +671,35 @@ async function pumpShadeQueue(){
 }
 
 function shade(){
-  const clues=G?.clues||[], now=G?(G.gid||G.hideStart)+':'+clues.map(clueKey).join(';'):'';
+  const clues=G?.clues||[], gid=currentGid(), now=G?gid+':'+clues.map(clueKey).join(';'):'';
   if(now===shadeKey)return;
   shadeKey=now;
   let queuedAny=false;
   for(const c of clues){
     const k=clueKey(c);
     if(readyRegions.has(k)||queuedKeys.has(k))continue;
+    // 1. Zero-network instant clues (Radar, Thermometer, Borders, Coastline, Country, Region, Station length)
     const quick=instantRegion(c);
     if(quick!==undefined){
       readyRegions.set(k,quick||null);
+      shadeSource.set(k,'instant');
       failedReasons.delete(k);
       continue;
     }
+    // 2. Cloud / localStorage saved shading spec (instant retrieval, zero Overpass!)
+    const cached=gid?savedSpecs.get(gid+'|'+k):null;
+    if(cached?.spec){
+      try{
+        readyRegions.set(k,compileShadeSpec(cached.spec));
+        shadeSource.set(k,'local');
+        failedReasons.delete(k);
+        continue;
+      }catch(e){console.warn('Bad cached shade spec',e)}
+    }
+    // 3. Queue for cloud arrival check -> Overpass calculation (and save to cloud once computed)
     failedReasons.delete(k);
     queuedKeys.add(k);
-    workQueue.push({c,k});
+    workQueue.push({c,k,gid});
     queuedAny=true;
   }
   applyShade();

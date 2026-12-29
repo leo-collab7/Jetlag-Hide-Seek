@@ -411,6 +411,7 @@ function onCloudReady(force){
   }else if(ROLE==='S'&&SDOC&&PUB){
     cloudPushSeeker(SDOC,!!force);
   }
+  if(G&&typeof cloudPushAllShades==='function')cloudPushAllShades(!!force);
 }
 
 // Hider merges Seeker's authoritative state into G (handles offline Seeker rides, questions, traps, curses, pause)
@@ -1991,6 +1992,7 @@ if(ROLE==='H'){
     if(PUB&&!PUB.cleared)G=buildSeekerG();
   }catch{}
 }
+if(typeof initShadeCache==='function')initShadeCache();
 try{mapLayers()}catch(e){console.error(e);warn.addTo(map)}
 initNet();
 render(true);if(G?.over)summary();setInterval(tick,1000);
