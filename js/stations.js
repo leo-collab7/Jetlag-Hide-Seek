@@ -7,3 +7,144 @@ const PORTS="CAIR|Cairnryan Ferry Terminal|54.9695|-5.0195|Scotland\nSTRN|Stranr
 const port=ll=>{const x=Math.cos(ll[0]*Math.PI/180),d=s=>(s.ll[0]-ll[0])**2+((s.ll[1]-ll[1])*x)**2;return PORTS.reduce((a,b)=>d(b)<d(a)?b:a)};
 const TRANSIT_HUBS="IECO|Dublin Connolly|53.3512|-6.2499|Ireland\nIEHE|Dublin Heuston|53.3464|-6.2943|Ireland\nIERO|Rosslare Europort|52.2533|-6.3350|Ireland\nIEWX|Wexford|52.3432|-6.4633|Ireland\nIEBR|Bray (Daly)|53.2044|-6.1005|Ireland\nIEDR|Drogheda|53.7119|-6.3350|Ireland\nIEDK|Dundalk Clarke|54.0008|-6.4139|Ireland\nFRPN|Paris Gare du Nord|48.8809|2.3553|France\nFRLE|Lille Europe|50.6392|3.0757|France\nFRCF|Calais-Fréthun|50.9016|1.8117|France\nFRCV|Calais-Ville|50.9535|1.8508|France\nBEBM|Brussels-Midi|50.8357|4.3365|Belgium\nNLAM|Amsterdam Centraal|52.3791|4.9003|Netherlands".split("\n").map(r=>{const[c,n,a,o,k]=r.split("|");return{c,n,ll:[+a,+o],k,abroadHub:true}});
 const transitHub=ll=>{const x=Math.cos(ll[0]*Math.PI/180),d=s=>(s.ll[0]-ll[0])**2+((s.ll[1]-ll[1])*x)**2;return TRANSIT_HUBS.reduce((a,b)=>d(b)<d(a)?b:a)};
+const PORT_MAP=Object.fromEntries(PORTS.map(p=>[p.c,p]));
+// Real published operator ferry timetables (all times in UTC; French CET sailings converted to UTC = local - 1h).
+// Format: {f:fromCode, t:toCode, op:operator, dur:mins, times:['HH:MM',...], days:[0..6] (0=Sun, default all), via:[[lat,lon],...], note:''}
+const FERRY_TIMETABLES=[
+  // Cairnryan <-> Belfast (Stena Line, daily)
+  {f:'CAIR',t:'BELP',op:'Stena Line',dur:135,times:['03:30','07:15','11:15','15:30','19:30','23:30'],via:[[55.02,-5.06],[54.82,-5.48],[54.71,-5.73]]},
+  {f:'BELP',t:'CAIR',op:'Stena Line',dur:142,times:['03:20','07:15','11:15','15:30','19:30','23:30'],via:[[54.71,-5.73],[54.82,-5.48],[55.02,-5.06]]},
+  // Cairnryan <-> Larne (P&O Ferries)
+  {f:'CAIR',t:'LARP',op:'P&O Ferries',dur:120,days:[1,2,3,4,5,6],times:['04:00'],via:[[55.02,-5.06],[54.96,-5.45]]},
+  {f:'CAIR',t:'LARP',op:'P&O Ferries',dur:120,times:['08:00','12:00','16:00','20:00','23:59'],via:[[55.02,-5.06],[54.96,-5.45]]},
+  {f:'LARP',t:'CAIR',op:'P&O Ferries',dur:120,days:[1,2,3,4,5,6],times:['04:00'],via:[[54.96,-5.45],[55.02,-5.06]]},
+  {f:'LARP',t:'CAIR',op:'P&O Ferries',dur:120,times:['08:00','12:00','16:00','20:00','23:59'],via:[[54.96,-5.45],[55.02,-5.06]]},
+  // Birkenhead Twelve Quays (Liverpool) <-> Belfast (Stena Line, daily)
+  {f:'LV12',t:'BELP',op:'Stena Line',dur:480,times:['11:00','22:30'],via:[[53.50,-3.12],[53.95,-4.05],[54.45,-5.05],[54.71,-5.73]]},
+  {f:'BELP',t:'LV12',op:'Stena Line',dur:480,times:['10:30'],via:[[54.71,-5.73],[54.45,-5.05],[53.95,-4.05],[53.50,-3.12]]},
+  {f:'BELP',t:'LV12',op:'Stena Line',dur:495,times:['22:45'],via:[[54.71,-5.73],[54.45,-5.05],[53.95,-4.05],[53.50,-3.12]]},
+  // Holyhead <-> Dublin Port (Stena Line & Irish Ferries)
+  {f:'HOLY',t:'DUBL',op:'Stena Line',dur:210,days:[1,2,3,4,5,6],times:['01:30']},
+  {f:'HOLY',t:'DUBL',op:'Stena Line',dur:210,times:['07:30','13:15','19:30']},
+  {f:'DUBL',t:'HOLY',op:'Stena Line',dur:210,days:[1,2,3,4,5,6],times:['01:15']},
+  {f:'DUBL',t:'HOLY',op:'Stena Line',dur:210,times:['07:30','13:45','19:45']},
+  {f:'HOLY',t:'DUBL',op:'Irish Ferries',dur:210,times:['04:00','10:00','16:00','22:15']},
+  {f:'DUBL',t:'HOLY',op:'Irish Ferries',dur:210,times:['04:30','10:15','16:30','22:30']},
+  // Fishguard <-> Rosslare (Stena Line, daily)
+  {f:'FISH',t:'ROSS',op:'Stena Line',dur:240,times:['01:30']},
+  {f:'FISH',t:'ROSS',op:'Stena Line',dur:210,times:['14:00']},
+  {f:'ROSS',t:'FISH',op:'Stena Line',dur:210,times:['08:15','19:30']},
+  // Pembroke Dock <-> Rosslare (Irish Ferries, daily)
+  {f:'PEMB',t:'ROSS',op:'Irish Ferries',dur:241,times:['02:45','14:45'],via:[[51.68,-5.18],[51.95,-5.75]]},
+  {f:'ROSS',t:'PEMB',op:'Irish Ferries',dur:241,times:['08:45','20:45'],via:[[51.95,-5.75],[51.68,-5.18]]},
+  // Portsmouth Harbour <-> Ryde Pier Head (Wightlink FastCat, 22m)
+  {f:'PMHP',t:'RYDP',op:'Wightlink FastCat',dur:22,days:[1,2,3,4,5],times:['05:15','06:15','10:45','11:45','12:45','13:45','14:45','15:45','16:45','17:45']},
+  {f:'PMHP',t:'RYDP',op:'Wightlink FastCat',dur:22,times:['07:15','08:15','09:15','10:15','11:15','12:15','13:15','14:15','15:15','16:15','17:15','18:15','19:20','20:20','21:20','22:45']},
+  {f:'RYDP',t:'PMHP',op:'Wightlink FastCat',dur:22,days:[1,2,3,4,5],times:['05:40','06:45','11:15','12:15','13:15','14:15','15:15','16:15','17:15','18:15']},
+  {f:'RYDP',t:'PMHP',op:'Wightlink FastCat',dur:22,times:['07:45','08:45','09:45','10:45','11:45','12:45','13:45','14:45','15:45','16:45','17:45','18:45','19:47','20:52','21:55','23:10']},
+  // Portsmouth International <-> Fishbourne IoW (Wightlink, 45m)
+  {f:'PMIP',t:'FSBI',op:'Wightlink',dur:45,times:['03:00','05:00','06:00','07:20','08:20','09:20','10:20','11:20','12:20','13:20','14:20','15:20','16:20','17:20','18:20','19:20','20:20','22:15','23:59'],via:[[50.79,-1.11],[50.76,-1.17]]},
+  {f:'FSBI',t:'PMIP',op:'Wightlink',dur:45,times:['01:00','04:00','06:00','07:00','08:20','09:20','10:20','11:20','12:20','13:20','14:20','15:20','16:20','17:20','18:20','19:20','20:20','23:05'],via:[[50.76,-1.17],[50.79,-1.11]]},
+  // Southampton Town Quay <-> East Cowes (Red Funnel, 60m)
+  {f:'SOTQ',t:'ECOW',op:'Red Funnel',dur:60,times:['03:00','05:00','06:00','07:00','08:00','09:00','10:00','11:00','12:00','13:00','14:00','15:00','16:00','17:00','18:00','19:00','20:00','21:00','22:00','23:59'],via:[[50.84,-1.35],[50.79,-1.30]]},
+  {f:'ECOW',t:'SOTQ',op:'Red Funnel',dur:60,times:['01:30','04:30','06:30','07:30','08:30','09:30','10:30','11:30','12:30','13:30','14:30','15:30','16:30','17:30','18:30','19:30','20:30','21:30','22:30','23:30'],via:[[50.79,-1.30],[50.84,-1.35]]},
+  // Lymington Pier <-> Yarmouth IoW (Wightlink, 40m)
+  {f:'LYMP',t:'YARM',op:'Wightlink',dur:40,days:[1,2,3,4,5],times:['06:50']},
+  {f:'LYMP',t:'YARM',op:'Wightlink',dur:40,days:[0,1,5,6],times:['15:00']},
+  {f:'LYMP',t:'YARM',op:'Wightlink',dur:40,days:[1,5],times:['17:00']},
+  {f:'LYMP',t:'YARM',op:'Wightlink',dur:40,times:['06:05','07:50','09:00','10:00','11:00','12:00','13:00','14:00','16:00','18:00','20:00']},
+  {f:'YARM',t:'LYMP',op:'Wightlink',dur:40,times:['06:55','07:55','09:05','10:05','11:05','12:05','13:05','14:05','15:05','17:05','19:05','21:05']},
+  // Penzance <-> St Mary's, Isles of Scilly (Scillonian, Mon-Sat, seasonal Mar-Nov)
+  {f:'PENZ',t:'STMR',op:'Isles of Scilly Travel',dur:165,days:[1,2,3,4,5,6],times:['09:15'],note:'Seasonal Mar–Nov',via:[[50.03,-5.72]]},
+  {f:'STMR',t:'PENZ',op:'Isles of Scilly Travel',dur:165,days:[1,2,3,4,5,6],times:['16:30'],note:'Seasonal Mar–Nov',via:[[50.03,-5.72]]},
+  // Oban <-> Craignure, Mull (CalMac, 50-55m)
+  {f:'OBAN',t:'CRAI',op:'CalMac',dur:50,days:[1,2,3,4,5,6],times:['07:20','08:25','09:50','12:25','14:05','15:50','17:45']},
+  {f:'OBAN',t:'CRAI',op:'CalMac',dur:50,days:[5,6],times:['19:35','21:50']},
+  {f:'OBAN',t:'CRAI',op:'CalMac',dur:55,days:[0],times:['09:45','11:30','14:25','15:50','17:40']},
+  {f:'CRAI',t:'OBAN',op:'CalMac',dur:50,days:[1,2,3,4,5,6],times:['06:30','08:40','11:00','12:40','13:35','15:35','17:00']},
+  {f:'CRAI',t:'OBAN',op:'CalMac',dur:50,days:[5,6],times:['19:15','21:10']},
+  {f:'CRAI',t:'OBAN',op:'CalMac',dur:55,days:[0],times:['09:00','11:05','13:00','15:50','17:00']},
+  // Ardrossan <-> Brodick, Arran (CalMac, 55m)
+  {f:'ARDR',t:'BROD',op:'CalMac',dur:55,days:[1,2,3,4,5,6],times:['07:00']},
+  {f:'ARDR',t:'BROD',op:'CalMac',dur:55,times:['09:45','12:30','15:20','18:00']},
+  {f:'BROD',t:'ARDR',op:'CalMac',dur:55,days:[1,2,3,4,5,6],times:['08:20']},
+  {f:'BROD',t:'ARDR',op:'CalMac',dur:55,times:['11:05','13:55','16:40','19:20']},
+  // Troon <-> Brodick, Arran (CalMac, 75m)
+  {f:'TROO',t:'BROD',op:'CalMac',dur:75,times:['10:20','16:10','20:15']},
+  {f:'BROD',t:'TROO',op:'CalMac',dur:75,times:['07:15','12:30','18:20']},
+  // Wemyss Bay <-> Rothesay, Bute (CalMac, 35m)
+  {f:'WEMY',t:'ROTH',op:'CalMac',dur:35,times:['07:15','08:05','09:05','10:05','11:15','12:15','13:05','14:05','15:05','16:05','17:05','18:05','19:05','20:05']},
+  {f:'ROTH',t:'WEMY',op:'CalMac',dur:35,times:['06:25','07:05','08:05','09:05','10:00','11:00','12:15','13:05','14:00','15:00','16:00','17:00','18:00','19:00']},
+  // Gourock <-> Dunoon (CalMac, 25m)
+  {f:'GOUR',t:'DUNO',op:'CalMac',dur:25,days:[1,2,3,4,5],times:['06:10','07:15','08:15','09:15','11:15','12:15','13:15','14:30','16:00','17:00','18:15','19:15','20:15','21:40','22:40']},
+  {f:'GOUR',t:'DUNO',op:'CalMac',dur:25,days:[0,6],times:['08:20','09:20','10:20','11:20','12:20','13:20','14:20','15:20','16:20','17:20','18:20','19:20','20:20']},
+  {f:'DUNO',t:'GOUR',op:'CalMac',dur:25,times:['06:35','07:45','08:45','09:45','11:45','12:45','13:45','15:00','16:30','17:30','18:45','19:45','20:45','22:10','23:10']},
+  // Mallaig <-> Armadale, Skye (CalMac, 30m)
+  {f:'MALL',t:'ARMA',op:'CalMac',dur:30,days:[1,6],times:['08:40','16:15','17:45']},
+  {f:'MALL',t:'ARMA',op:'CalMac',dur:30,days:[2,4],times:['08:15','16:10','17:40']},
+  {f:'MALL',t:'ARMA',op:'CalMac',dur:30,days:[3,5],times:['08:40','16:00','17:30']},
+  {f:'MALL',t:'ARMA',op:'CalMac',dur:30,days:[0],times:['16:00']},
+  {f:'ARMA',t:'MALL',op:'CalMac',dur:30,days:[1,6],times:['09:25','17:00','18:30']},
+  {f:'ARMA',t:'MALL',op:'CalMac',dur:30,days:[2,4],times:['09:00','16:55','18:25']},
+  {f:'ARMA',t:'MALL',op:'CalMac',dur:30,days:[3,5],times:['09:25','16:45','18:15']},
+  {f:'ARMA',t:'MALL',op:'CalMac',dur:30,days:[0],times:['16:45']},
+  // Mallaig <-> Lochboisdale, South Uist (CalMac, 3h30m)
+  {f:'MALL',t:'LOCB',op:'CalMac',dur:210,days:[1],times:['11:10']},
+  {f:'MALL',t:'LOCB',op:'CalMac',dur:210,days:[0,3,5,6],times:['14:30']},
+  {f:'LOCB',t:'MALL',op:'CalMac',dur:210,days:[1],times:['07:00']},
+  {f:'LOCB',t:'MALL',op:'CalMac',dur:210,days:[3,5,6],times:['10:10']},
+  {f:'LOCB',t:'MALL',op:'CalMac',dur:215,days:[0],times:['10:20']},
+  // Ullapool <-> Stornoway, Lewis (CalMac, 2h40m)
+  {f:'ULLP',t:'STOR',op:'CalMac',dur:160,days:[1,2,3,4,5],times:['10:30','17:30'],via:[[57.96,-5.45]]},
+  {f:'ULLP',t:'STOR',op:'CalMac',dur:160,days:[6],times:['10:30','18:30'],via:[[57.96,-5.45]]},
+  {f:'ULLP',t:'STOR',op:'CalMac',dur:160,days:[0],times:['18:30'],via:[[57.96,-5.45]]},
+  {f:'STOR',t:'ULLP',op:'CalMac',dur:160,days:[1,2,3,4,5],times:['07:00','14:00'],via:[[57.96,-5.45]]},
+  {f:'STOR',t:'ULLP',op:'CalMac',dur:160,days:[6],times:['07:00','14:30'],via:[[57.96,-5.45]]},
+  {f:'STOR',t:'ULLP',op:'CalMac',dur:160,days:[0],times:['14:30'],via:[[57.96,-5.45]]},
+  // Uig (Skye) <-> Lochmaddy (North Uist) & Tarbert (Harris) (CalMac, 1h45m)
+  {f:'UIGS',t:'LOCM',op:'CalMac',dur:105,days:[1,3],times:['09:40','18:15']},
+  {f:'UIGS',t:'LOCM',op:'CalMac',dur:105,days:[4,6],times:['09:40']},
+  {f:'UIGS',t:'LOCM',op:'CalMac',dur:105,days:[0,2,5],times:['14:00']},
+  {f:'LOCM',t:'UIGS',op:'CalMac',dur:105,days:[1,2,3,4,5,6],times:['07:30','16:00']},
+  {f:'LOCM',t:'UIGS',op:'CalMac',dur:105,days:[0],times:['11:45']},
+  {f:'UIGS',t:'TARB',op:'CalMac',dur:105,days:[1,2,3,4,5,6],times:['11:00']},
+  {f:'UIGS',t:'TARB',op:'CalMac',dur:105,days:[0],times:['10:00']},
+  {f:'TARB',t:'UIGS',op:'CalMac',dur:105,days:[1,2,3,4,5,6],times:['13:50']},
+  {f:'TARB',t:'UIGS',op:'CalMac',dur:105,days:[0],times:['12:50']},
+  // Oban <-> Castlebay, Barra (CalMac, 4h45m)
+  {f:'OBAN',t:'CABA',op:'CalMac',dur:285,days:[0,1,2,3,5],times:['13:00'],via:[[56.57,-5.85],[56.70,-6.40]]},
+  {f:'CABA',t:'OBAN',op:'CalMac',dur:285,days:[0,1,2,3,5],times:['06:55'],via:[[56.70,-6.40],[56.57,-5.85]]},
+  // Kennacraig <-> Port Askaig, Islay (CalMac, 1h55m; Port Ellen closed 2026-2029)
+  {f:'KENN',t:'PASK',op:'CalMac',dur:115,times:['10:00','13:00','15:30','18:10'],via:[[55.70,-5.70]]},
+  {f:'PASK',t:'KENN',op:'CalMac',dur:115,times:['07:00','09:35','12:35','15:30'],via:[[55.70,-5.70]]},
+  // Scrabster <-> Stromness, Orkney (NorthLink, 1h30m)
+  {f:'SCRA',t:'STRM',op:'NorthLink Ferries',dur:90,days:[1,2,3,4,5],times:['08:45','19:00']},
+  {f:'SCRA',t:'STRM',op:'NorthLink Ferries',dur:90,days:[0,6],times:['12:00','19:00']},
+  {f:'STRM',t:'SCRA',op:'NorthLink Ferries',dur:90,days:[1,2,3,4,5],times:['06:30','16:45']},
+  {f:'STRM',t:'SCRA',op:'NorthLink Ferries',dur:90,days:[0,6],times:['09:00','16:45']},
+  // Gills Bay <-> St Margaret's Hope, Orkney (Pentland Ferries, 1h10m, daily)
+  {f:'GILL',t:'STMH',op:'Pentland Ferries',dur:70,times:['09:30','13:30','18:45']},
+  {f:'STMH',t:'GILL',op:'Pentland Ferries',dur:70,times:['07:45','11:30','17:00']},
+  // Aberdeen <-> Kirkwall <-> Lerwick (NorthLink overnight)
+  {f:'ABER',t:'LERW',op:'NorthLink Ferries',dur:750,days:[1,3,5],times:['19:00'],via:[[57.70,-1.70],[59.10,-1.50]]},
+  {f:'ABER',t:'LERW',op:'NorthLink Ferries',dur:870,days:[0,2,4,6],times:['17:00'],note:'via Kirkwall',via:[[57.75,-1.75],[58.999,-2.9875],[59.55,-1.95]]},
+  {f:'ABER',t:'KIRK',op:'NorthLink Ferries',dur:360,days:[0,2,4,6],times:['17:00'],via:[[57.75,-1.75],[58.65,-2.45]]},
+  {f:'KIRK',t:'LERW',op:'NorthLink Ferries',dur:465,days:[0,2,4,6],times:['23:45'],via:[[59.55,-1.95]]},
+  {f:'LERW',t:'ABER',op:'NorthLink Ferries',dur:720,days:[0,2,4,6],times:['19:00'],via:[[59.10,-1.50],[57.70,-1.70]]},
+  {f:'LERW',t:'ABER',op:'NorthLink Ferries',dur:810,days:[1,3,5],times:['17:30'],note:'via Kirkwall',via:[[59.55,-1.95],[58.999,-2.9875],[57.75,-1.75]]},
+  {f:'LERW',t:'KIRK',op:'NorthLink Ferries',dur:330,days:[1,3,5],times:['17:30'],via:[[59.55,-1.95]]},
+  {f:'KIRK',t:'ABER',op:'NorthLink Ferries',dur:435,days:[1,3,5],times:['23:45'],via:[[58.65,-2.45],[57.75,-1.75]]},
+  // Dover <-> Calais (Irish Ferries, 1h30m; Calais CET converted to UTC = local - 1h)
+  {f:'DOVR',t:'CALA',op:'Irish Ferries',dur:90,times:['00:20','03:00','05:20','07:50','10:15','12:35','14:55','17:20','19:40','22:00']},
+  {f:'CALA',t:'DOVR',op:'Irish Ferries',dur:90,times:['02:50','05:30','07:50','10:10','12:35','14:55','17:20','19:40','22:00']},
+  // Newhaven <-> Dieppe (DFDS, 4h; Dieppe CET converted to UTC)
+  {f:'NEWH',t:'DIEP',op:'DFDS',dur:240,times:['11:30','23:00']},
+  {f:'DIEP',t:'NEWH',op:'DFDS',dur:240,times:['04:30','17:00']},
+  // Portsmouth International <-> Cherbourg (Brittany Ferries; Cherbourg CET converted to UTC)
+  {f:'PMIP',t:'CHER',op:'Brittany Ferries',dur:465,days:[3],times:['23:15'],via:[[50.65,-1.05]]},
+  {f:'PMIP',t:'CHER',op:'Brittany Ferries',dur:510,days:[0,4],times:['22:30'],via:[[50.65,-1.05]]},
+  {f:'PMIP',t:'CHER',op:'Brittany Ferries',dur:330,days:[2],times:['08:45'],via:[[50.65,-1.05]]},
+  {f:'CHER',t:'PMIP',op:'Brittany Ferries',dur:315,days:[4,5],times:['11:00'],via:[[50.65,-1.05]]},
+  {f:'CHER',t:'PMIP',op:'Brittany Ferries',dur:540,days:[1],times:['20:00'],via:[[50.65,-1.05]]},
+  {f:'CHER',t:'PMIP',op:'Brittany Ferries',dur:330,days:[2],times:['14:30'],via:[[50.65,-1.05]]}
+];

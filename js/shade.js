@@ -349,6 +349,12 @@ async function computeShadeSpec(c){
       return{t:'mplace',F:[r5(F[0]),r5(F[1])],R,yes,o:others};
     }
     if(q.label==='Transit line'){
+      if(String(c.ride||'').startsWith('osm:'))return{t:'none'};
+      if(String(c.ride||'').startsWith('pub:')){
+        const[,fc,tc]=String(c.ride).split(':');
+        const pts=[PORT_MAP[fc],PORT_MAP[tc]].filter(Boolean).map(x=>[r4(x.ll[0]),r4(x.ll[1])]);
+        return pts.length?{t:'tline',yes,pts}:{t:'none'};
+      }
       const stops=(await trip(c.ride)).flatMap(l=>[l.from,...(l.intermediateStops||[]),l.to]).map(x=>[r4(x.lat),r4(x.lon)]);
       return{t:'tline',yes,pts:stops};
     }

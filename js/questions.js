@@ -286,7 +286,14 @@ for(const[label,filter,note='Measured to the map icon.']of PLACES){
 add('Matching','Transit line','Ask only while riding. Yes only if your train, metro or ferry stops at the hider’s station/port.',
   async({h,ride})=>{
     const z=G?.zone;
-    if(/^(osm|gmaps):/.test(String(ride||'')))return'No';
+    if(String(ride||'').startsWith('osm:'))return'No';
+    if(String(ride||'').startsWith('pub:')){
+      const[,fc,tc]=String(ride).split(':');
+      const pts=[PORT_MAP[fc],PORT_MAP[tc]].filter(Boolean);
+      if(!pts.length)return'No';
+      if(z?.kind==='ferry')return pts.some(x=>km(x.ll,z.ll)<=.6)?'Yes':'No';
+      return pts.some(x=>km(x.ll,h)<=.6)?'Yes':'No';
+    }
     const stops=(await trip(ride)).flatMap(l=>[l.from,...(l.intermediateStops||[]),l.to]);
     if(z?.kind==='tube')return stops.some(x=>km([x.lat,x.lon],z.ll)<=.35)?'Yes':'No';
     if(z?.kind==='ferry')return stops.some(x=>km([x.lat,x.lon],z.ll)<=.6)?'Yes':'No';
