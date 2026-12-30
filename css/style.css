@@ -149,3 +149,11 @@ figure{margin:12px 0}figure img{max-width:100%}
 .pin-code-box{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--line);margin:10px 0;background:var(--bg)}
 .pin-code-box button{padding:2px 8px;font-size:12px}
 .pin-lock-s{border-color:var(--teal)}
+.osm-ferry-box{margin-top:10px;border-top:1px solid var(--line)}
+.osm-ferry-card{border:1px solid var(--line);border-left:4px solid #1d6fa5;padding:8px 10px;margin:8px 0;background:var(--bg)}
+.osm-ferry-title{font-size:13px;margin-bottom:2px}
+.osm-gmaps{align-self:center;font-size:12px}
+.osm-links{margin:4px 0 0;font-size:12px}
+.osm-ferry-head{display:flex;align-items:center;gap:8px;margin:10px 0 6px}
+.osm-slots{display:flex;flex-wrap:wrap;gap:5px;width:100%}
+.osm-slots button{padding:3px 7px;font-size:12px;font-family:"Overpass Mono",monospace}
