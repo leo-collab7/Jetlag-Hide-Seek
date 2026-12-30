@@ -5,23 +5,43 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Hide + Seek: Great Britain</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&family=Overpass+Mono:wght@400;700&display=swap">
-<link rel="stylesheet" href="css/style.css?v=6">
+<link rel="stylesheet" href="css/style.css?v=21">
 </head>
 <body class="lobby-page">
 <header>
   <h1>Hide + Seek: Great Britain</h1>
-  <span class="tag">2-SCREEN ONLINE</span>
+  <span id="lobbyStatus" class="conn conn-wait">Connecting to lobby…</span>
 </header>
 <div class="lobby-wrap">
-  <div class="lobby-intro">
-    <p>Two separate screens: the <b>Hider</b> hosts the room and holds the private hiding spot, hand and deck; the <b>Seeker</b> joins with the room code and sees only public clues, shading and curses.</p>
-  </div>
-  <div class="lobby-grid">
+  <section class="lobby-card lobby-open">
+    <div class="open-head">
+      <div>
+        <div class="badge badge-s">PUBLIC LOBBY</div>
+        <h2>Open games — join without a code</h2>
+      </div>
+      <div class="lobby-actions">
+        <button id="quickMatch" class="btn-fill-s">Quick Match</button>
+        <button id="refreshLobby" title="Refresh open games">Refresh</button>
+      </div>
+    </div>
+    <p class="mut" style="margin:6px 0 12px">Anyone hosting a public game appears below in real time. Click <b>Join as Seeker</b> on any room, or click <b>Quick Match</b> to jump into an open game (or host one if none are open).</p>
+    <div id="openList" class="open-list">
+      <p class="mut">Scanning for open games…</p>
+    </div>
+    <div class="pub-host-bar">
+      <input id="hostName" maxlength="24" placeholder="Your name (e.g. Alex)" autocomplete="nickname">
+      <input id="hostNote" maxlength="60" placeholder="Optional note (e.g. 4h run, quick test)" autocomplete="off">
+      <button id="hostPublic" class="btn-h">Host public game</button>
+    </div>
+  </section>
+
+  <div class="lobby-grid" style="margin-top:18px">
     <section class="lobby-card lobby-h">
-      <div class="badge badge-h">HIDER SCREEN</div>
-      <h2>Host a game</h2>
-      <p class="mut">Creates a room code you can share with the Seeker. Your hiding spot, zone and cards stay private to this screen.</p>
+      <div class="badge badge-h">HIDER · CLOUD SYNC</div>
+      <h2>Host or resume as Hider</h2>
+      <p class="mut">Game state saves automatically to the cloud. Enter a new code to host, or type an existing room code on <b>any device</b> to resume your Hider game from the cloud.</p>
       <label class="lobby-field">Room code <input id="hostCode" class="mono" maxlength="10" autocomplete="off" spellcheck="false"></label>
+      <label class="lobby-field">Hider PIN <span class="mut">(auto-generated for new rooms; enter PIN to resume on another device)</span> <input id="hostPin" class="mono" maxlength="32" placeholder="Auto (or enter PIN)" autocomplete="off" spellcheck="false"></label>
       <div class="lobby-actions">
         <button id="goHider" class="btn-h">Open Hider screen</button>
         <button id="goBoth" title="Opens Hider here and Seeker in a second tab on this PC">Test both on this PC</button>
@@ -29,47 +49,179 @@
       <div id="resumeBox" hidden></div>
     </section>
     <section class="lobby-card lobby-s">
-      <div class="badge badge-s">SEEKER SCREEN</div>
-      <h2>Join a game</h2>
-      <p class="mut">Enter the room code from the Hider to open the Seeker map, timetable, questions and active curses.</p>
+      <div class="badge badge-s">SEEKER · CLOUD SYNC</div>
+      <h2>Join or resume as Seeker</h2>
+      <p class="mut">Enter the room code on <b>any device</b> to join or continue seeking — you can travel, book trains, clear curses and send questions even while the Hider is offline.</p>
       <label class="lobby-field">Room code <input id="joinCode" class="mono" maxlength="10" placeholder="e.g. K7M2P9" autocomplete="off" spellcheck="false"></label>
+      <label class="lobby-field">Seeker PIN <span class="mut">(blank for new game; enter PIN to resume on another device)</span> <input id="joinPin" class="mono" maxlength="32" placeholder="Optional (for switching devices)" autocomplete="off" spellcheck="false"></label>
       <div class="lobby-actions">
         <button id="goSeeker" class="btn-s">Open Seeker screen</button>
       </div>
+      <div id="rejoinSeekerBox" hidden></div>
     </section>
   </div>
-  <p class="mut lobby-foot">Same-PC testing links tabs instantly over local browser channels. Online play across two devices connects peer-to-peer via WebRTC (PeerJS) using the same room code. Serve with <code>python -m http.server</code> or any static host.</p>
+
+  <details class="cloud-box">
+    <summary>Cloud storage: <b id="cloudModeLabel">Built-in Cloud (MQTT Retained)</b></summary>
+    <p class="mut" style="margin:8px 0">By default, games sync asynchronously via built-in MQTT retained cloud topics (zero setup, works across devices even when the other player is offline). For permanent multi-week storage, you can optionally paste any free <b>Firebase Realtime Database</b> URL below:</p>
+    <div class="pub-host-bar" style="border:0;padding-top:4px">
+      <input id="cloudDbInput" class="mono" placeholder="https://your-project-default-rtdb.europe-west1.firebasedatabase.app" autocomplete="off" spellcheck="false">
+      <button id="saveCloudDb" class="btn-s">Save &amp; Test</button>
+      <button id="clearCloudDb">Use Built-in</button>
+    </div>
+    <p id="cloudDbMsg" class="mut" style="margin:6px 0 0"></p>
+  </details>
+
+  <p class="mut lobby-foot">Cloud sync runs asynchronously via MQTT-over-WSS retained storage (or your optional Firebase Realtime Database), with instant same-PC tab sync and real UK timetables from Transitous.</p>
 </div>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.2/dist/mqtt.min.js"></script>
+<script>if(!window.mqtt)document.write('<script src="https://unpkg.com/mqtt@5.10.2/dist/mqtt.min.js"><\/script>');</script>
+<script src="js/core.js?v=21"></script>
+<script src="js/lobby.js?v=21"></script>
 <script>
 const chars='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const genCode=()=>Array.from({length:6},()=>chars[Math.random()*chars.length|0]).join('');
 const clean=s=>(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,10);
 const hostInput=document.getElementById('hostCode'), joinInput=document.getElementById('joinCode');
+const nameInput=document.getElementById('hostName'), noteInput=document.getElementById('hostNote');
+const openList=document.getElementById('openList'), statusEl=document.getElementById('lobbyStatus');
+const qmBtn=document.getElementById('quickMatch');
 hostInput.value=genCode();
+try{nameInput.value=localStorage.getItem('hideseek6_name')||''}catch{}
+nameInput.oninput=()=>{try{localStorage.setItem('hideseek6_name',nameInput.value.trim())}catch{}};
+
+// Optional Firebase RTDB setting
+const dbInput=document.getElementById('cloudDbInput'), dbLabel=document.getElementById('cloudModeLabel'), dbMsg=document.getElementById('cloudDbMsg');
+const cleanDb=u=>{const s=(u||'').trim().replace(/\/+$/,'');return /^https:\/\/[a-z0-9.-]+(\/[a-z0-9._~/-]*)?$/i.test(s)?s:''};
+function refreshDbUi(){
+  let cur='';try{cur=cleanDb(localStorage.getItem('hideseek_cloud_db'))}catch{}
+  dbInput.value=cur;
+  dbLabel.textContent=cur?`Firebase RTDB (${cur.replace(/^https:\/\//,'').split('/')[0]})`:'Built-in Cloud (MQTT Retained)';
+}
+refreshDbUi();
+document.getElementById('saveCloudDb').onclick=async()=>{
+  const url=cleanDb(dbInput.value);
+  if(!url){dbMsg.textContent='Enter a valid https:// Firebase Realtime Database URL.';return}
+  dbMsg.textContent='Testing connection…';
+  try{
+    const r=await fetch(url+'/hsgb13/_ping.json',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({ts:utcNow()})});
+    if(!r.ok)throw Error('HTTP '+r.status);
+    localStorage.setItem('hideseek_cloud_db',url);
+    refreshDbUi();
+    dbMsg.textContent='Connected! Games will now persist permanently in your Firebase Realtime Database.';
+  }catch(e){
+    dbMsg.textContent=`Could not write to that URL (${e.message}). Check your database URL and read/write rules.`;
+  }
+};
+document.getElementById('clearCloudDb').onclick=()=>{
+  try{localStorage.removeItem('hideseek_cloud_db')}catch{}
+  refreshDbUi();
+  dbMsg.textContent='Switched back to Built-in Cloud (MQTT Retained).';
+};
+
+const ago=ms=>{
+  const s=Math.max(0,Math.floor((utcNow()-ms)/1000));
+  if(s<15)return'just now';
+  if(s<60)return s+'s ago';
+  const m=Math.floor(s/60);
+  return m<60?m+'m ago':Math.floor(m/60)+'h ago';
+};
+const phaseLabel=r=>{
+  if(r.phase==='hide'&&r.hideEnd>utcNow()){
+    const m=Math.ceil((r.hideEnd-utcNow())/60000);
+    const h=Math.floor(m/60), rem=m%60;
+    return`Hiding (${h?h+'h ':''}${rem}m left)`;
+  }
+  if(r.phase==='hide')return'Hiding';
+  if(r.phase==='seek')return'Seeking (rejoin)';
+  return'Waiting to start';
+};
+
+let currentRooms=[];
+function renderRooms(list){
+  currentRooms=list;
+  qmBtn.textContent=list.length?`Quick Match (${list.length} open)`:'Quick Match (Host public)';
+  if(!list.length){
+    openList.innerHTML='<p class="mut open-empty">No public games waiting right now. Click <b>Host public game</b> or <b>Quick Match</b> to open one — anyone who visits this page can join with one click.</p>';
+    return;
+  }
+  openList.innerHTML=list.map(r=>`<div class="open-row">
+    <div class="open-info">
+      <div class="open-title"><b>${esc(r.host)}</b>${r.note?` <span class="mut">— ${esc(r.note)}</span>`:''}</div>
+      <div class="open-meta mono"><span>${esc(phaseLabel(r))}</span> · <span>${r.via==='local'?'Same PC':'Online'}</span> · <span>${ago(r.createdAt||r.ts)}</span> · <span>#${esc(r.room)}</span></div>
+    </div>
+    <button class="btn-s" data-join="${esc(r.room)}">Join as Seeker</button>
+  </div>`).join('');
+}
+openList.onclick=e=>{
+  const b=e.target.closest('[data-join]');
+  if(b)location.href='seeker.html?room='+encodeURIComponent(b.dataset.join);
+};
+
+const lobby=watchLobby(renderRooms,(text,state)=>{
+  statusEl.textContent=text;
+  statusEl.className='conn'+(state?' conn-'+state:'');
+});
+document.getElementById('refreshLobby').onclick=()=>lobby.refresh();
+setInterval(()=>renderRooms(currentRooms),15000);
+
+function openPublicHost(){
+  const code=genCode();
+  const host=(nameInput.value||'').trim()||'Hider';
+  const note=(noteInput.value||'').trim();
+  const qs=new URLSearchParams({room:code,pub:'1',host});
+  if(note)qs.set('note',note);
+  location.href='hider.html?'+qs.toString();
+}
+document.getElementById('hostPublic').onclick=openPublicHost;
+qmBtn.onclick=()=>{
+  if(currentRooms.length){
+    location.href='seeker.html?room='+encodeURIComponent(currentRooms[0].room);
+  }else{
+    openPublicHost();
+  }
+};
+
 const last=localStorage.getItem('hideseek6_last_room');
-if(last&&localStorage.getItem('hideseek6_H_'+last)){
+const savedRaw=last&&(localStorage.getItem('hideseek6_v13_H_'+last)||localStorage.getItem('hideseek6_H_'+last));
+if(last&&savedRaw){
+  let saved=null;
+  try{saved=JSON.parse(savedRaw)}catch{}
+  const tag=saved?.paused?' · <b class="pause-tag">PAUSED</b>':saved?.pausing?' · <b class="pause-tag">PAUSING AT NEXT STOP</b>':saved?.phase==='seek'?' · Seeking':saved?.phase==='hide'?' · Hiding':'';
   const box=document.getElementById('resumeBox');
   box.hidden=false;
-  box.innerHTML=`<p class="mut" style="margin:12px 0 6px">Saved game found in room <b class="mono">${last}</b>:</p><div class="lobby-actions"><button id="resH">Resume Hider (${last})</button><button id="resS">Open Seeker tab</button></div>`;
+  box.innerHTML=`<p class="mut" style="margin:12px 0 6px">Recent Hider room <b class="mono">${esc(last)}</b>${tag}:</p><div class="lobby-actions"><button id="resH">Resume Hider (${esc(last)})</button><button id="resS">Open Seeker tab</button></div>`;
   document.getElementById('resH').onclick=()=>location.href='hider.html?room='+encodeURIComponent(last);
   document.getElementById('resS').onclick=()=>window.open('seeker.html?room='+encodeURIComponent(last),'_blank');
 }
+const lastS=localStorage.getItem('hideseek6_last_seeker_room');
+if(lastS){
+  const sbox=document.getElementById('rejoinSeekerBox');
+  sbox.hidden=false;
+  sbox.innerHTML=`<p class="mut" style="margin:12px 0 6px">Recent Seeker room <b class="mono">${esc(lastS)}</b>:</p><div class="lobby-actions"><button id="rejoinS" class="btn-s">Rejoin Seeker (${esc(lastS)})</button><button id="forgetS">Forget</button></div>`;
+  document.getElementById('rejoinS').onclick=()=>location.href='seeker.html?room='+encodeURIComponent(lastS);
+  document.getElementById('forgetS').onclick=()=>{try{localStorage.removeItem('hideseek6_last_seeker_room')}catch{};sbox.hidden=true};
+}
+const pinHash=()=>{const p=(document.getElementById('hostPin')?.value||'').trim();return p?'#pin='+encodeURIComponent(p):''};
 document.getElementById('goHider').onclick=()=>{
   const code=clean(hostInput.value)||genCode();
-  location.href='hider.html?room='+encodeURIComponent(code);
+  location.href='hider.html?room='+encodeURIComponent(code)+pinHash();
 };
 document.getElementById('goBoth').onclick=()=>{
   const code=clean(hostInput.value)||genCode();
   window.open('seeker.html?room='+encodeURIComponent(code),'_blank');
-  location.href='hider.html?room='+encodeURIComponent(code);
+  location.href='hider.html?room='+encodeURIComponent(code)+pinHash();
 };
+const joinPinInput=document.getElementById('joinPin');
 const join=()=>{
   const code=clean(joinInput.value);
   if(!code){joinInput.focus();return}
-  location.href='seeker.html?room='+encodeURIComponent(code);
+  const jp=(joinPinInput?.value||'').trim();
+  location.href='seeker.html?room='+encodeURIComponent(code)+(jp?'#pin='+encodeURIComponent(jp):'');
 };
 document.getElementById('goSeeker').onclick=join;
 joinInput.onkeydown=e=>{if(e.key==='Enter')join()};
+if(joinPinInput)joinPinInput.onkeydown=e=>{if(e.key==='Enter')join()};
 </script>
 </body>
 </html>
