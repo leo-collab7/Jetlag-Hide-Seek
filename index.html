@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Hide + Seek: Great Britain</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&family=Overpass+Mono:wght@400;700&display=swap">
-<link rel="stylesheet" href="css/style.css?v=25">
+<link rel="stylesheet" href="css/style.css?v=27">
 </head>
 <body class="lobby-page">
 <header>
@@ -72,23 +72,13 @@
     <p id="cloudDbMsg" class="mut" style="margin:6px 0 0"></p>
   </details>
 
-  <details class="cloud-box">
-    <summary>Google Maps Ferry Routing (optional): <b id="gmapsModeLabel">Not configured (using OSM + Transitous)</b></summary>
-    <p class="mut" style="margin:8px 0">OpenStreetMap (<code>route=ferry</code>) and Transitous work out of the box with no key. If you want Google Maps scheduled ferry timetables directly inside the game, paste your own <b>Google Cloud API key</b> below (stored <b>only in this browser’s localStorage</b> — never uploaded to GitHub or shared to the cloud). Enable <b>Maps JavaScript API</b> and <b>Routes API</b> in Google Cloud Console and restrict the key to your GitHub Pages URL.</p>
-    <div class="pub-host-bar" style="border:0;padding-top:4px">
-      <input id="gmapsKeyInput" class="mono" type="password" placeholder="AIza..." autocomplete="off" spellcheck="false">
-      <button id="saveGmapsKey" class="btn-s">Save &amp; Test</button>
-      <button id="clearGmapsKey">Remove key</button>
-    </div>
-    <p id="gmapsKeyMsg" class="mut" style="margin:6px 0 0"></p>
-  </details>
 
   <p class="mut lobby-foot">Cloud sync runs asynchronously via MQTT-over-WSS retained storage (or your optional Firebase Realtime Database), with instant same-PC tab sync and real UK timetables from Transitous.</p>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.2/dist/mqtt.min.js"></script>
 <script>if(!window.mqtt)document.write('<script src="https://unpkg.com/mqtt@5.10.2/dist/mqtt.min.js"><\/script>');</script>
-<script src="js/core.js?v=25"></script>
-<script src="js/lobby.js?v=25"></script>
+<script src="js/core.js?v=27"></script>
+<script src="js/lobby.js?v=27"></script>
 <script>
 const chars='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const genCode=()=>Array.from({length:6},()=>chars[Math.random()*chars.length|0]).join('');
@@ -128,43 +118,6 @@ document.getElementById('clearCloudDb').onclick=()=>{
   try{localStorage.removeItem('hideseek_cloud_db')}catch{}
   refreshDbUi();
   dbMsg.textContent='Switched back to Built-in Cloud (MQTT Retained).';
-};
-// Optional Google Maps Routes API key (stored locally only — never sent to cloud)
-const gmInput=document.getElementById('gmapsKeyInput'), gmLabel=document.getElementById('gmapsModeLabel'), gmMsg=document.getElementById('gmapsKeyMsg');
-function refreshGmUi(){
-  let cur='';try{cur=(localStorage.getItem('hideseek_gmaps_key')||'').trim()}catch{}
-  gmInput.value=cur;
-  gmLabel.textContent=cur?`Enabled (${cur.slice(0,6)}…${cur.slice(-4)})`:'Not configured (using OSM + Transitous)';
-}
-refreshGmUi();
-document.getElementById('saveGmapsKey').onclick=async()=>{
-  const key=(gmInput.value||'').trim();
-  if(!key||key.length<20){gmMsg.textContent='Enter a valid Google Cloud API key.';return}
-  gmMsg.textContent='Loading Google Maps Routes library…';
-  try{
-    await new Promise((resolve,reject)=>{
-      if(window.google?.maps?.importLibrary)return resolve();
-      const cb='__hsgbGmTest_'+Date.now();
-      window[cb]=()=>{delete window[cb];resolve()};
-      const s=document.createElement('script');
-      s.src=`https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&v=weekly&loading=async&callback=${cb}`;
-      s.async=true;s.onerror=()=>reject(Error('Failed to load Google Maps JS SDK'));
-      document.head.appendChild(s);
-      setTimeout(()=>reject(Error('Timed out loading Google Maps JS SDK')),10000);
-    });
-    const lib=await window.google.maps.importLibrary('routes');
-    if(!lib?.Route?.computeRoutes)throw Error('Routes library unavailable — enable Routes API in Google Cloud Console');
-    localStorage.setItem('hideseek_gmaps_key',key);
-    refreshGmUi();
-    gmMsg.textContent='Saved & verified! Google Maps ferry routing is now enabled in this browser.';
-  }catch(e){
-    gmMsg.textContent=`Could not verify key (${e.message}). Make sure Maps JavaScript API & Routes API are enabled and HTTP referrer allows this site.`;
-  }
-};
-document.getElementById('clearGmapsKey').onclick=()=>{
-  try{localStorage.removeItem('hideseek_gmaps_key')}catch{}
-  refreshGmUi();
-  gmMsg.textContent='Removed Google Cloud API key from this browser.';
 };
 
 
