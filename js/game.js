@@ -74,7 +74,7 @@ function persistSeekerCache(){
   }catch{}
 }
 function seekerMutate(fn,logMsg,opts={}){
-  if(ROLE!=='S'||!SDOC)return;
+  if(ROLE!=='S'||!SDOC||seekerBlocked())return;
   if(fn)fn(SDOC);
   if(logMsg){
     (SDOC.logS||=[]).unshift(logEntry(logMsg,false));
@@ -304,8 +304,10 @@ function onCloudHider(doc){
     free:!!doc.free,
     pay:doc.pay||null,
     last:doc.last||null,
+    seekerKey:doc.seekerKey||null,
     patches:doc.patches||[]
   };
+  repairHidingZone();
   try{localStorage.setItem(SAVE_KEY,JSON.stringify(G))}catch{}
   if(latestSeekerDoc&&latestSeekerDoc.gid===G.gid)mergeSeekerIntoHider(latestSeekerDoc);
   syncLobby();
@@ -314,9 +316,20 @@ function onCloudHider(doc){
 }
 
 function onCloudPub(doc){
-  if(ROLE!=='S'||!doc)return;
+  if(!doc)return;
+  if(ROLE==='H'){
+    const active=!doc.cleared&&!!doc.gid;
+    if(active!==seenActivePub){
+      seenActivePub=active;
+      if(!G&&active)hiderLocked=true;
+      updatePinBtn();
+      if(!G)render(true);
+    }
+    return;
+  }
   if(doc.cleared){
     PUB=null;SDOC=null;G=null;PHOTOS=[];sel=null;
+    resetSeekerAuthState();
     persistSeekerCache();
     marks.clearLayers();route.clearLayers();live.clearLayers();preview.clearLayers();drawn=0;
     dots.H.remove();dots.S.remove();map.closePopup();
@@ -326,31 +339,46 @@ function onCloudPub(doc){
   const sameGame=PUB&&PUB.gid===doc.gid;
   if(sameGame&&((doc.rev||0)<(PUB.rev||0)||((doc.rev||0)===(PUB.rev||0)&&(doc.updatedAt||0)<=(PUB.updatedAt||0))))return;
   const wasOver=!!G?.over, wasPaused=!!G?.paused, wasPausing=!!G?.pausing;
+  const prevGid=G?.gid||0;
   PUB=doc;
+  if(!sameGame&&prevGid&&prevGid!==PUB.gid){
+    resetSeekerAuthState();
+    hadLocalSdoc=false;
+  }
+  // If Hider already anchored a Seeker public key and this device doesn't hold its private key, lock immediately!
+  if(PUB.seekerPubJwk&&hasWebCrypto&&(!seekerClaimed||!samePubJwk(seekerPubJwk,PUB.seekerPubJwk))){
+    seekerClaimed=false;seekerPrivKey=null;seekerLocked=true;
+    updatePinBtn();
+    if(SEEKER_PIN&&pendingSeekerAuth&&samePubJwk(pendingSeekerAuth.pubJwk,PUB.seekerPubJwk)){
+      unlockSeekerWithPin(SEEKER_PIN,pendingSeekerAuth,{silent:true});
+      return;
+    }
+    G=buildSeekerG();
+    render(true);
+    return;
+  }
   let sChanged=false;
   if(!SDOC||SDOC.gid!==PUB.gid){
     SDOC=makeSeekerDoc(PUB.gid);
-    sChanged=true;
+    if(seekerClaimed&&!seekerLocked)sChanged=true;
   }
-  if(applyPatchesToSeekerDoc(SDOC,PUB.patches))sChanged=true;
-  // Clear local pendingReq once Hider has processed it
-  if(SDOC.pendingReq&&(PUB.handledReqs||[]).includes(SDOC.pendingReq.reqId)){
-    SDOC.pendingReq=null;sChanged=true;
-  }
-  // Reconcile pause intents once official pause/resume settles or Hider declines
-  if(PUB.paused&&SDOC.pauseIntent?.kind==='pause'){SDOC.pauseIntent=null;SDOC.agreedPausing=0;SDOC.agreedPauseAt=0;sChanged=true}
-  if(!PUB.paused&&!PUB.pausing&&SDOC.pauseIntent?.kind==='resume'){SDOC.pauseIntent=null;SDOC.agreedPauseAt=0;sChanged=true}
-  if(PUB.pauseDeclineTs&&SDOC.pauseIntent&&PUB.pauseDeclineTs>(SDOC.pauseIntent.ts||0)){
-    SDOC.pauseIntent=null;SDOC.agreedPauseAt=0;SDOC.agreedPausing=0;sChanged=true;
-  }
-  // Prune curseOps for curses no longer active
-  const activeCids=new Set((PUB.curses||[]).map(c=>c.cid||c.name));
-  if(SDOC.curseOps){
-    for(const cid of Object.keys(SDOC.curseOps)){
-      if(!activeCids.has(cid)){delete SDOC.curseOps[cid];sChanged=true}
+  if(seekerClaimed&&!seekerLocked){
+    if(applyPatchesToSeekerDoc(SDOC,PUB.patches))sChanged=true;
+    if(SDOC.pendingReq&&(PUB.handledReqs||[]).includes(SDOC.pendingReq.reqId)){
+      SDOC.pendingReq=null;sChanged=true;
+    }
+    if(PUB.paused&&SDOC.pauseIntent?.kind==='pause'){SDOC.pauseIntent=null;SDOC.agreedPausing=0;SDOC.agreedPauseAt=0;sChanged=true}
+    if(!PUB.paused&&!PUB.pausing&&SDOC.pauseIntent?.kind==='resume'){SDOC.pauseIntent=null;SDOC.agreedPauseAt=0;sChanged=true}
+    if(PUB.pauseDeclineTs&&SDOC.pauseIntent&&PUB.pauseDeclineTs>(SDOC.pauseIntent.ts||0)){
+      SDOC.pauseIntent=null;SDOC.agreedPauseAt=0;SDOC.agreedPausing=0;sChanged=true;
+    }
+    const activeCids=new Set((PUB.curses||[]).map(c=>c.cid||c.name));
+    if(SDOC.curseOps){
+      for(const cid of Object.keys(SDOC.curseOps)){
+        if(!activeCids.has(cid)){delete SDOC.curseOps[cid];sChanged=true}
+      }
     }
   }
-  const prevGid=G?.gid||0;
   G=buildSeekerG();
   if(!sameGame||prevGid!==G.gid||G.clues.length<drawn){
     marks.clearLayers();drawn=0;sel=null;
@@ -358,11 +386,15 @@ function onCloudPub(doc){
   }
   if((G.paused&&!wasPaused)||(G.pausing&&!wasPausing)){sel=board=null;map.closePopup();highlight();preview.clearLayers()}
   if(!G.paused&&wasPaused){board=sel=boardAt=null}
-  persistSeekerCache();
-  if(sChanged){
-    SDOC.rev=(SDOC.rev||0)+1;SDOC.updatedAt=utcNow();
+  if(seekerClaimed&&!seekerLocked){
     persistSeekerCache();
-    cloudPushSeeker(SDOC);
+    if(sChanged){
+      SDOC.rev=(SDOC.rev||0)+1;SDOC.updatedAt=utcNow();
+      persistSeekerCache();
+      cloudPushSeeker(SDOC);
+    }
+  }else if(cloudChecked){
+    checkSeekerCloudUpgrade();
   }
   render();
   if(G.over&&!wasOver)summary();
@@ -406,9 +438,9 @@ function onCloudPhotos(pdoc){
   }
 }
 function onCloudReady(force){
-  if(ROLE==='H'&&G){
+  if(ROLE==='H'&&G&&!hiderLocked){
     cloudPushHider(G,!!force);
-  }else if(ROLE==='S'&&SDOC&&PUB){
+  }else if(ROLE==='S'&&SDOC&&PUB&&!seekerBlocked()){
     cloudPushSeeker(SDOC,!!force);
   }
   if(G&&typeof cloudPushAllShades==='function')cloudPushAllShades(!!force);
@@ -418,6 +450,10 @@ function onCloudReady(force){
 function mergeSeekerIntoHider(sdoc){
   if(ROLE!=='H'||!G||!sdoc||sdoc.gid!==(G.gid||G.hideStart))return;
   let hChanged=false;
+  if(sdoc.sAuth?.pubJwk&&!G.seekerKey){
+    G.seekerKey={pubJwk:minimalPubJwk(sdoc.sAuth.pubJwk)};
+    hChanged=true;
+  }
   const appliedSet=new Set(sdoc.appliedPatches||[]);
   const view=applyPendingPatchesPreview(sdoc,appliedSet,G.patches||[]);
 
@@ -526,10 +562,13 @@ function mergeSeekerIntoHider(sdoc){
 
 const json=async url=>{const r=await fetch(url);if(!r.ok)throw Error('HTTP '+r.status);return r.json()};
 function start(){
-  if(ROLE!=='H')return;
+  if(ROLE!=='H'||hiderLocked||seenActivePub)return;
+  const pinInput=cleanPin($('startPinInput')?.value);
+  if(pinInput&&pinInput.length>=4){hiderEncSalt='';hiderKeyCache.clear();saveHiderPin(pinInput)}
+  else ensureHiderPin(true);
   const p=()=>({pos:S.KGX.ll,trip:null,res:[],metros:[]}), now=utcNow();
   latestSeekerDoc=null;
-  G={gid:now,rev:0,updatedAt:now,phase:'hide',hideStart:now,paused:0,pausing:0,pauseReq:null,hPauseIntent:null,pauseDeclineTs:0,pausedTotal:0,p:{H:p(),S:p()},pending:null,handledReqs:[],checkedTrapTrips:[],count:{},penalty:0,hand:[],deck:newDeck(),discard:[],max:6,curses:[],banned:[],vetoed:[],traps:[],trapMins:0,curseMins:0,jam:0,draw:null,drawQueue:[],therm:null,photos:[],clues:[],log:[],asked:0,trains:0,bonus:0,curse:0,over:0,patches:[]};
+  G={gid:now,rev:0,updatedAt:now,phase:'hide',hideStart:now,paused:0,pausing:0,pauseReq:null,hPauseIntent:null,pauseDeclineTs:0,pausedTotal:0,p:{H:p(),S:p()},pending:null,handledReqs:[],checkedTrapTrips:[],count:{},penalty:0,hand:[],deck:newDeck(),discard:[],max:6,curses:[],banned:[],vetoed:[],traps:[],trapMins:0,curseMins:0,jam:0,draw:null,drawQueue:[],therm:null,photos:[],clues:[],log:[],asked:0,trains:0,bonus:0,curse:0,over:0,seekerKey:null,patches:[]};
   board=sel=peek=boardAt=null;marks.clearLayers();drawn=0;
   log('Hiding period started at London King’s Cross.');
   save(true);render();syncLobby();
@@ -544,11 +583,48 @@ function settleHideStation(ll){
     G.hide={ll,name:rs.n+' station',hub:near(ll),k:rs.k};
   }
 }
-function beginSeek(early){
-  if(ROLE!=='H'||!canHideHere(G.p.H.pos,G.p.H))return;
+// Repair any legacy/stale game whose zone centered on a far National Rail station instead of the Hider's Metro station
+function repairHidingZone(){
+  if(ROLE!=='H'||!G||G.phase!=='seek'||G.over||G.moveUntil||!G.hide?.ll||!G.zone?.ll)return false;
+  const zR=G.zoneR||2;
+  const distToZone=km(G.hide.ll,G.zone.ll);
+  const hs=hideStationFor(G.hide.ll,G.p.H);
+  if(!hs)return false;
+  const wrongZone=distToZone>zR;
+  const muchCloserMetro=hs.kind==='tube'&&G.zone.kind!=='tube'&&hs.d<0.35&&distToZone>0.8;
+  if(!wrongZone&&!muchCloserMetro)return false;
+  G.zone={ll:hs.ll,c:hs.c||null,name:hs.name,kind:hs.kind};
+  G.hide.name=hs.name;
+  G.log.unshift(logEntry(`Hiding zone corrected to ${hs.name}.`,true));
+  const wasManual=!!G.manualLock||(G.log||[]).some(l=>logText(l).includes('The hider has chosen a hiding spot.'));
+  if(G.locked&&!wasManual){
+    const sp=G.p.S?where(G.p.S):null;
+    if(!sp||km(sp,G.zone.ll)>zR){
+      G.locked=false;
+      G.log.unshift(logEntry(`Endgame unlocked (was triggered by the old National Rail zone).`,false));
+    }
+  }
+  save();
+  return true;
+}
+let settlingSeek=false;
+async function beginSeek(early){
+  if(ROLE!=='H'||settlingSeek||!G||G.phase!=='hide')return;
   const ll=G.p.H.pos;
+  // Ensure any nearby metro/tube stop not in our static list is discovered before locking the zone
+  const curHs=hideStationFor(ll,G.p.H);
+  if(!curHs||curHs.d>0.25){
+    settlingSeek=true;
+    try{
+      const m=await Promise.race([findMetroNear(ll),new Promise(ok=>setTimeout(()=>ok(null),2500))]);
+      if(m&&G)rememberMetro(G.p.H,m.ll,m.name);
+    }catch{}
+    settlingSeek=false;
+  }
+  if(!G||G.phase!=='hide'||!canHideHere(G.p.H.pos,G.p.H))return;
+  const finalLL=G.p.H.pos;
   G.seekStart=early?utcNow():Math.max(G.hideStart+HIDE,G.p.H.arrived||0);
-  G.phase='seek';G.p.H.res=[];settleHideStation(ll);
+  G.phase='seek';G.p.H.res=[];settleHideStation(finalLL);
   sel=board=null;map.closePopup();log('Hiding is over. The seeker’s clock is running.');syncLobby();render();
 }
 
@@ -603,7 +679,8 @@ function hideStationFor(ll,p){
   if(!ll)return null;
   const rs=station(ll), rd=km(ll,rs.ll);
   let bestM=null, md=Infinity;
-  for(const list of [p?.metros,metroCache]){
+  const staticList=typeof METROS!=='undefined'?METROS:null;
+  for(const list of [p?.metros,metroCache,staticList]){
     if(!list)continue;
     for(const m of list){
       const d=km(ll,m.ll);
@@ -615,18 +692,19 @@ function hideStationFor(ll,p){
   return null;
 }
 async function findMetroNear(ll){
-  const existing=hideStationFor(ll,G?.p?.H);
-  if(existing)return existing;
+  // Always probe Transitous for nearby metro/tram/suburban stops even when a National Rail station is within 2 km
   const k=`${ll[0].toFixed(3)},${ll[1].toFixed(3)}`;
   if(metroProbes.has(k))return metroProbes.get(k);
   const prom=(async()=>{
     try{
       const dLat=2.05/111.32, dLon=2.05/(111.32*Math.max(.2,Math.cos(ll[0]*Math.PI/180)));
-      const found=await json(`${API}/map/stops?min=${ll[0]-dLat},${ll[1]+dLon}&max=${ll[0]+dLat},${ll[1]-dLon}&modes=SUBWAY,TRAM`);
+      const found=await json(`${API}/map/stops?min=${ll[0]-dLat},${ll[1]-dLon}&max=${ll[0]+dLat},${ll[1]+dLon}&modes=SUBWAY,TRAM,SUBURBAN`);
       let best=null, bd=Infinity;
       for(const s of (found||[])){
         if(!Number.isFinite(s.lat)||!Number.isFinite(s.lon))continue;
         const mll=[s.lat,s.lon], d=km(ll,mll);
+        // Skip National Rail stations returned under SUBURBAN (already in STATIONS)
+        if(km(mll,station(mll).ll)<=0.15)continue;
         if(d<=2){
           addMetro(metroCache,mll,s.name);
           if(d<bd){bd=d;best={ll:mll,name:s.name||'Metro/Tube station',c:null,kind:'tube',d}}
@@ -651,9 +729,10 @@ async function discoverMetrosForBus(s){
     const dLat=2.05/111.32, dLon=2.05/(111.32*Math.max(.2,Math.cos(midLat*Math.PI/180)));
     const minLat=Math.min(...lats)-dLat, maxLat=Math.max(...lats)+dLat;
     const minLon=Math.min(...lons)-dLon, maxLon=Math.max(...lons)+dLon;
-    const found=await json(`${API}/map/stops?min=${minLat},${maxLon}&max=${maxLat},${minLon}&modes=SUBWAY,TRAM`);
+    const found=await json(`${API}/map/stops?min=${minLat},${minLon}&max=${maxLat},${maxLon}&modes=SUBWAY,TRAM,SUBURBAN`);
     for(const st of (found||[])){
-      if(Number.isFinite(st.lat)&&Number.isFinite(st.lon))addMetro(metroCache,[st.lat,st.lon],st.name);
+      if(Number.isFinite(st.lat)&&Number.isFinite(st.lon)&&km([st.lat,st.lon],station([st.lat,st.lon]).ll)>0.15)
+        addMetro(metroCache,[st.lat,st.lon],st.name);
     }
   }catch{}
   s.checkingMetros=false;
@@ -668,7 +747,7 @@ const pick=i=>{choose(board.list[i],tab);render()};
 const atStart=(ll,p)=>{const hs=hideStationFor(ll,p);return km(hs?hs.ll:ll,S.KGX.ll)<=2}; // the zone must not include the start
 const canHideHere=(ll,p)=>{const hs=hideStationFor(ll,p);return!!hs&&km(hs.ll,S.KGX.ll)>2};
 const WALK=4.5, FOUND_KM=.25;
-const canAct=who=>!G?.paused&&!G?.pausing&&(hiding()?who==='H':who==='S'||!G.locked);
+const canAct=who=>!G?.paused&&!G?.pausing&&!(who==='S'&&seekerBlocked())&&(hiding()?who==='H':who==='S'||!G.locked);
 const newZone=st=>{G.zone={ll:st.ll,c:st.c||null,name:st.name||st.n,kind:st.kind||'rail'};G.zoneR=2;G.locked=false};
 function lockHider(why,manual){
   if(ROLE!=='H')return;
@@ -677,7 +756,7 @@ function lockHider(why,manual){
     window.alert(`You are outside your ${G.zoneR} km hiding zone (${G.zone.name||'station'}). Move back inside the red circle before locking.`);
     return;
   }
-  p.pos=pos;p.trip=null;p.res=[];G.hide.ll=p.pos;G.locked=true;log(why);
+  p.pos=pos;p.trip=null;p.res=[];G.hide.ll=p.pos;G.locked=true;if(manual)G.manualLock=true;log(why);
 }
 // earlier stops where this traveller may leave the ride
 function stopsAhead(who,tr){
@@ -701,6 +780,7 @@ function getOff(t){
   const tr=G.p.H?.trip, a=tr&&stopsAhead('H',tr).find(x=>x.t===t);if(!a)return;
   tr.anchors=tr.anchors.slice(0,tr.anchors.indexOf(a)+1);
   tr.path=[...tr.path.filter(x=>x.t<a.t),{ll:a.ll,t:a.t}];tr.label=a.name;
+  if(tr.kind==='tube'||(tr.kind==='rail'&&km(a.ll,station(a.ll).ll)>0.35))rememberMetro(G.p.H,a.ll,a.name);
   log(`Hider getting off early at ${a.name}.`,true);render();
 }
 function cancelRide(){
@@ -740,7 +820,7 @@ function highlight(t){
 }
 
 function stationMenu(x){
-  if(!G||G.paused||G.pausing)return;
+  if(!G||G.paused||G.pausing||(ROLE==='S'&&seekerBlocked()))return;
   const box=document.createElement('div'), title=box.appendChild(document.createElement('b'));
   box.className='pop';title.textContent=x.n;
   const list=box.appendChild(document.createElement('div'));list.className='pop-list';
@@ -791,7 +871,7 @@ async function ride(i){
       const hs=hideStationFor(endLL,p);
       if(!hs){window.alert('During hiding, buses can only end within 2 km of a National Rail or metro/tube station.');return render()}
       if(hs.kind==='tube')rememberMetro(p,hs.ll,hs.name);
-    }else if(kind==='tube'){
+    }else if(kind==='tube'||(kind==='rail'&&km(endLL,station(endLL).ll)>0.35)){
       rememberMetro(p,endLL,stops[i].name);
     }
   }
@@ -865,7 +945,7 @@ async function reserve(i){
       const hs=hideStationFor(destLL,p);
       if(!hs){window.alert('During hiding, buses can only end within 2 km of a National Rail or metro/tube station.');return}
       if(hs.kind==='tube')rememberMetro(p,hs.ll,hs.name);
-    }else if(kind==='tube'){
+    }else if(kind==='tube'||(kind==='rail'&&km(destLL,station(destLL).ll)>0.35)){
       rememberMetro(p,destLL,stops[i].name);
     }
   }
@@ -1265,8 +1345,9 @@ function summary(){
   if(!d.open)d.showModal();
 }
 function reset(){
-  if(ROLE!=='H')return;
+  if(ROLE!=='H'||hiderLocked)return;
   highlight();G=board=sel=peek=boardAt=jamPromptedRid=latestSeekerDoc=null;
+  seenActivePub=false;pendingEncHider=null;hiderLocked=false;hiderPinErr='';
   try{localStorage.removeItem(SAVE_KEY)}catch{}
   marks.clearLayers();route.clearLayers();live.clearLayers();preview.clearLayers();drawn=0;
   dots.H.remove();dots.S.remove();map.closePopup();
@@ -1447,7 +1528,7 @@ function sendPauseIntent(kind){
 }
 function updatePauseBtn(){
   const b=$('pauseBtn');if(!b)return;
-  if(!G||G.over){b.hidden=true;return}
+  if(!G||G.over||(ROLE==='S'&&seekerBlocked())){b.hidden=true;return}
   b.hidden=false;
   b.disabled=!!G.pausing;
   if(G.pausing){b.textContent='Pausing at stop…';b.className='pause-btn pause-wait';return}
@@ -1610,10 +1691,21 @@ function render(forceDom){
     shade();
     let h='';
     if(ROLE==='H'){
-      if(!cloudChecked){
+      if(hiderLocked||pendingEncHider||seenActivePub){
+        h=`<div class="pin-lock"><h2>Hider screen locked · <span class="mono">${esc(ROOM)}</span></h2>
+          <p>This room is already active and its Hider data is <b>AES-256 encrypted</b>. Enter the Hider PIN to unlock and resume on this device.</p>
+          <div class="q" style="margin:10px 0"><input id="unlockPinInput" class="mono" type="password" inputmode="numeric" maxlength="32" placeholder="Enter Hider PIN" autocomplete="off" spellcheck="false" style="flex:1;min-width:140px"><button class="btn-h" data-do="unlockpin">Unlock Hider</button></div>
+          ${hiderPinErr?`<p class="alert" style="margin-top:8px">${esc(hiderPinErr)}</p>`:''}
+          <p class="mut" style="margin-top:12px">Are you the Seeker? <a href="seeker.html?room=${encodeURIComponent(ROOM)}">Open Seeker screen for ${esc(ROOM)} →</a></p>
+          <p class="mut"><a href="index.html">Back to lobby</a></p></div>`;
+      }else if(!cloudChecked){
         h=`<h2>Room <span class="mono">${esc(ROOM)}</span></h2><p>Checking cloud for an existing saved game in room <b class="mono">${esc(ROOM)}</b>…</p><p class="mut">If you started this game on another device, it will resume automatically in a moment.</p>`;
       }else{
-        h=`<h2>Host room <span class="mono">${esc(ROOM)}</span></h2><p>Share the Seeker link or room code <b class="mono">${esc(ROOM)}</b> with the Seeker.</p><p class="mut">Both players start at London King’s Cross. Game state saves automatically to the cloud so you and the Seeker can switch tabs, go offline, or switch devices freely.</p><button data-do="start">Start the 4-hour hiding period</button>`;
+        const defPin=HIDER_PIN||genPin();
+        if(!HIDER_PIN)saveHiderPin(defPin);
+        h=`<h2>Host room <span class="mono">${esc(ROOM)}</span></h2><p>Share the Seeker link or room code <b class="mono">${esc(ROOM)}</b> with the Seeker.</p><p class="mut">Both players start at London King’s Cross. Your Hider state is encrypted in the cloud with the PIN below so the Seeker cannot open the Hider screen.</p>
+          <label class="lobby-field" style="margin:10px 0">Hider PIN (private — saved on this device) <input id="startPinInput" class="mono" maxlength="32" value="${esc(defPin)}" autocomplete="off" spellcheck="false"></label>
+          <button class="btn-h" data-do="start">Start the 4-hour hiding period</button>`;
       }
     }else if(!ROOM){
       h=`<h2>Join as Seeker</h2><p>Enter the room code from the Hider screen.</p><p><input id="joinRoomInput" class="mono" placeholder="Room code" maxlength="10" autocomplete="off"> <button data-do="joinroom">Join</button></p><p class="mut"><a href="index.html">Back to lobby</a></p>`;
@@ -1646,8 +1738,34 @@ function render(forceDom){
     const zc=hiding()?hideStationFor(where(me),me)?.ll:G.zone?.ll;
     if(zc)L.circle(zc,{radius:hiding()?2000:G.zoneR*1000,color:'#c8102e',weight:1,fill:false,interactive:false}).addTo(route);
   }
+  if(ROLE==='S'&&seekerBlocked()){
+    let sh='';
+    if(seekerLocked){
+      sh=`<div class="pin-lock pin-lock-s"><h2>Seeker screen locked · <span class="mono">${esc(ROOM)}</span></h2>
+        <p>Seeker controls for this room are protected by a <b>Seeker PIN</b> (ECDSA-signed). Enter the Seeker PIN to unlock and continue seeking on this device.</p>
+        <div class="q" style="margin:10px 0"><input id="unlockPinInput" class="mono" type="password" inputmode="numeric" maxlength="32" placeholder="Enter Seeker PIN" autocomplete="off" spellcheck="false" style="flex:1;min-width:140px"><button class="btn-s" data-do="unlockpin">Unlock Seeker</button></div>
+        ${seekerPinErr?`<p class="alert" style="margin-top:8px">${esc(seekerPinErr)}</p>`:''}
+        <p class="mut" style="margin-top:12px">Are you the Hider? <a href="hider.html?room=${encodeURIComponent(ROOM)}">Open Hider screen for ${esc(ROOM)} →</a></p>
+        <p class="mut"><a href="index.html">Back to lobby</a></p></div>`;
+    }else if(!cloudChecked){
+      sh=`<h2>Room <span class="mono">${esc(ROOM)}</span></h2><p>Checking cloud for Seeker PIN &amp; saved state in room <b class="mono">${esc(ROOM)}</b>…</p><p class="mut">If you joined this game on another device, it will sync automatically in a moment.</p>`;
+    }else{
+      const defSPin=SEEKER_PIN||genPin();
+      sh=`<div class="pin-lock pin-lock-s"><h2>Join as Seeker · <span class="mono">${esc(ROOM)}</span></h2>
+        <p>Set a private <b>Seeker PIN</b> below to claim the Seeker role. Your moves and questions are cryptographically signed so the Hider cannot take control of the Seeker screen — and you can use this PIN to switch devices anytime.</p>
+        <label class="lobby-field" style="margin:10px 0">Seeker PIN (private — saved on this device) <input id="claimPinInput" class="mono" maxlength="32" value="${esc(defSPin)}" autocomplete="off" spellcheck="false"></label>
+        ${seekerPinErr?`<p class="alert" style="margin:8px 0">${esc(seekerPinErr)}</p>`:''}
+        <div class="q" style="margin:10px 0"><button class="btn-fill-s" data-do="claimseeker">Join as Seeker</button></div>
+        <p class="mut" style="margin-top:10px">Are you the Hider? <a href="hider.html?room=${encodeURIComponent(ROOM)}">Open Hider screen for ${esc(ROOM)} →</a></p>
+        <p class="mut"><a href="index.html">Back to lobby</a></p></div>`;
+    }
+    const logHtml=mergedLog().map(l=>`<li>${esc(logText(l))}</li>`).join('');
+    applyPanel(sh,logHtml);
+    return;
+  }
   const hider=ROLE==='H', p=me, mine=!G.paused&&!G.pausing&&ROLE===active(), q=G.pending, off=G.paused||G.pausing||q||p.trip?'disabled':'';
-  let h=`<p class="mut">UTC time <span id="ukTime" class="mono"></span><span id="utcSync"></span>${G.pausedTotal?` · Total paused ${durText(G.pausedTotal)}`:''}</p>`+pauseBanner()+`<h2>${hider?'Hider':'Seeker'}</h2>`;
+  const pinBox=pinBanner?`<div class="pin-banner"><p style="margin:0 0 6px">${pinBanner}</p><div class="q" style="margin:0"><button data-do="copypin">Copy PIN</button><button data-do="dismisspin">Dismiss</button></div></div>`:'';
+  let h=`<p class="mut">UTC time <span id="ukTime" class="mono"></span><span id="utcSync"></span>${G.pausedTotal?` · Total paused ${durText(G.pausedTotal)}`:''}</p>`+pinBox+pauseBanner()+`<h2>${hider?'Hider':'Seeker'}</h2>`;
   if(G.over)h+='<p>Game over.</p>';
   else if(p.trip){
     const endPt=p.trip.path.at(-1), destSt=p.trip.kind==='tube'?{ll:endPt.ll,n:p.trip.label,kind:'tube'}:station(endPt.ll), canPlanOnward=canAct(ROLE)&&(p.trip.kind==='tube'||km(endPt.ll,destSt.ll)<=1.5)&&(p.res||[]).length<MAX_RES;
@@ -1662,7 +1780,7 @@ function render(forceDom){
   if(G.phase==='hide'){
     if(hider){
       const hs=hideStationFor(p.pos,p), okHide=canHideHere(p.pos,p), pastEnd=nowMs()>G.hideStart+HIDE;
-      if(!hs&&!p.trip)findMetroNear(p.pos).then(m=>{if(m&&G){rememberMetro(G.p.H,m.ll,m.name);save();render()}});
+      if((!hs||hs.d>0.25)&&!p.trip)findMetroNear(p.pos).then(m=>{if(m&&G&&(!hs||m.d<hs.d)){rememberMetro(G.p.H,m.ll,m.name);save();render()}});
       const hideWarn=okHide?'':!hs?`<p class="alert">${pastEnd?'Time is up, but you':'You'} can’t hide here. Travel within 2 km of a National Rail or metro/tube station (bus stops don’t count)${pastEnd?'; seeking starts once you are in range':''}.</p>`:`<p class="alert">${pastEnd?'Time is up, but you':'You'} can’t hide here. Choose a rail or metro/tube station more than 2 km from King’s Cross${pastEnd?'; seeking starts when you arrive':''}.</p>`;
       h+=`<p>Board a train or metro/tube below, or click the map to walk or take a bus. Stay within 2 km of a National Rail or metro/tube station (buses don’t count as hiding stations).</p>${hs?`<p class="mut">Hiding station: <b>${esc(hs.name)}</b> (${hs.d.toFixed(2)} km away)</p>`:''}<button data-do="seek" ${off||(!okHide?'disabled':'')}>Finish hiding early</button>${hideWarn}`;
     }
@@ -1708,7 +1826,7 @@ function tick(){
       const last=tr.path.at(-1);
       if(effNow>=last.t){
         p.from=tr.path.at(-2)?.ll;p.pos=last.ll;p.arrived=last.t;p.trip=null;changed=true;
-        if(k==='H'&&tr.kind==='tube')rememberMetro(p,last.ll,tr.label);
+        if(k==='H'&&(tr.kind==='tube'||(tr.kind==='rail'&&km(last.ll,station(last.ll).ll)>0.35)))rememberMetro(p,last.ll,tr.label);
         if(k==='H'&&(G.phase==='hide'||G.moveUntil))log(`Arrived at ${tr.label}.`,true);
       }else if(k==='H'&&tr.id&&!pauseNow&&now-tr.checked>60000)refresh(tr,'H');
     }
@@ -1756,7 +1874,7 @@ function tick(){
     if(changed){save();render()}else clock();
   }else{
     // Seeker is 100% self-sufficient even when Hider is offline!
-    if(!SDOC)return clock();
+    if(!SDOC||seekerBlocked())return clock();
     let sDirty=false;
     const tr=SDOC.trip;
     if(SDOC.agreedPausing){
@@ -1850,6 +1968,10 @@ window.addEventListener('pointercancel',endTouch,{passive:true});
 $('panel').onclick=e=>{
   const b=e.target.closest('[data-do]');if(!b)return;
   const{do:act,v}=b.dataset;
+  if(act==='unlockpin')return ROLE==='H'?unlockHiderWithPin($('unlockPinInput')?.value):unlockSeekerWithPin($('unlockPinInput')?.value);
+  if(act==='claimseeker')return claimSeekerWithPin($('claimPinInput')?.value);
+  if(act==='copypin'){const p=activeRolePin()||'';return navigator.clipboard?.writeText(p).then(()=>{b.textContent='Copied!';setTimeout(()=>b.textContent='Copy PIN',1500)}).catch(()=>window.prompt(`${ROLE==='H'?'Hider':'Seeker'} PIN:`,p))}
+  if(act==='dismisspin'){pinBanner='';return render(true)}
   if(act==='start')return start();
   if(act==='reset')return window.confirm('End this game and start again?')&&reset();
   if(act==='leave')return window.confirm('Leave this room and return to the lobby?')&&(location.href='index.html');
@@ -1858,7 +1980,7 @@ $('panel').onclick=e=>{
     if(code)location.href='seeker.html?room='+encodeURIComponent(code);
     return;
   }
-  if(!G||G.over)return;
+  if(!G||G.over||(ROLE==='S'&&seekerBlocked()))return;
   if(act==='pausereq'||act==='pauseagree')return sendPauseIntent('req');
   if(act==='pausecancel')return sendPauseIntent('cancel');
   if(act==='pausedecline')return sendPauseIntent('decline');
@@ -1945,6 +2067,7 @@ $('panel').onclick=e=>{
 };
 $('panel').onmouseover=e=>{const b=e.target.closest('[data-do="pick"],[data-do="ride"],[data-do="reserve"]'), v=+b?.dataset.v;
   highlight(!b?null:b.dataset.do==='pick'?board?.list?.[v]:sel&&{tripId:sel.t.tripId,place:sel.t.place,nextStops:sel.stops.slice(0,v+1)});showPreview(e.target.closest('[data-q]')?.dataset.q);showCurseTip(e.target.closest('[data-curse]'))};
+$('panel').onkeydown=e=>{if(e.key==='Enter'&&e.target.id==='unlockPinInput'){if(ROLE==='H')unlockHiderWithPin(e.target.value);else unlockSeekerWithPin(e.target.value)}if(e.key==='Enter'&&e.target.id==='claimPinInput')claimSeekerWithPin(e.target.value)};
 $('panel').onchange=e=>{
   if(e.target.id==='gild'&&e.target.value&&ROLE==='H'&&!G.paused&&!G.pausing){G.gilded=e.target.value;G.gildPick=false;save();render(true)}
   if(e.target.id==='ban'&&e.target.value&&ROLE==='H'&&!G.paused&&!G.pausing){G.banned.push(e.target.value);G.banPick--;save();render(true)}
@@ -1978,6 +2101,8 @@ if(ROLE==='H'){
         if(!G.checkedTrapTrips)G.checkedTrapTrips=[];
         if(!G.drawQueue)G.drawQueue=[];
         if(!G.patches)G.patches=[];
+        if(!HIDER_PIN&&hasWebCrypto)ensureHiderPin(true);
+        repairHidingZone();
       }
     }
   }catch{}
@@ -1987,9 +2112,16 @@ if(ROLE==='H'){
     const rawS=localStorage.getItem(SAVE_KEY);
     const rawPh=localStorage.getItem(SAVE_KEY+'_photos');
     if(rawPub)PUB=JSON.parse(rawPub);
-    if(rawS)SDOC=JSON.parse(rawS);
+    if(rawS){SDOC=JSON.parse(rawS);if(SDOC&&SDOC.gid)hadLocalSdoc=true}
     if(rawPh)PHOTOS=JSON.parse(rawPh);
     if(PUB&&!PUB.cleared)G=buildSeekerG();
+    if(SDOC?.sAuth){
+      pendingSeekerAuth=SDOC.sAuth;
+      if(SEEKER_PIN&&hasWebCrypto)unlockSeekerWithPin(SEEKER_PIN,SDOC.sAuth,{silent:true,sdoc:SDOC});
+      else if(hasWebCrypto)seekerLocked=true;
+    }else if(PUB?.seekerPubJwk&&hasWebCrypto){
+      seekerLocked=true;
+    }
   }catch{}
 }
 if(typeof initShadeCache==='function')initShadeCache();

@@ -32,6 +32,574 @@ if(!CLOUD_DB){try{CLOUD_DB=cleanDbUrl(localStorage.getItem('hideseek_cloud_db'))
 const SAVE_KEY=ROOM?`${SAVE}_v13_${ROLE}_${ROOM}`:SAVE;
 const LEGACY_SAVE_KEY=ROOM?`${SAVE}_${ROLE}_${ROOM}`:SAVE;
 const META_KEY=ROOM?`${SAVE}_meta_${ROOM}`:'';
+const PIN_KEY=ROOM?`${SAVE}_pin_${ROLE}_${ROOM}`:'';
+const LEGACY_PIN_KEY=ROOM?`${SAVE}_pin_${ROOM}`:'';
+
+// =========================================================================
+// Role PIN Security (v21):
+// - Hider: AES-256-GCM encryption of private `hider` cloud doc using Hider PIN.
+// - Seeker: ECDSA P-256 signed `seeker` cloud updates + AES-256-GCM encrypted signing key
+//   in cloud so Seeker can switch devices freely while blocking Hider/strangers from taking control.
+// =========================================================================
+const hasWebCrypto=!!(typeof crypto!=='undefined'&&crypto.subtle&&typeof TextEncoder!=='undefined');
+const cleanPin=s=>String(s||'').trim().slice(0,32);
+function genPin(){
+  if(typeof crypto!=='undefined'&&crypto.getRandomValues){
+    return String(100000+(crypto.getRandomValues(new Uint32Array(1))[0]%900000));
+  }
+  return String(100000+Math.floor(Math.random()*900000));
+}
+let HIDER_PIN='', SEEKER_PIN='';
+if(ROOM){
+  // Accept private #pin=... hash (never sent to servers), save locally for this role, and strip from URL bar
+  try{
+    const hashParams=new URLSearchParams((location.hash||'').replace(/^#/,''));
+    const hp=cleanPin(hashParams.get('pin'));
+    if(hp){
+      if(ROLE==='H')HIDER_PIN=hp;
+      else SEEKER_PIN=hp;
+      try{localStorage.setItem(PIN_KEY,hp)}catch{}
+      try{history.replaceState(null,'',location.pathname+location.search)}catch{}
+    }
+  }catch{}
+  if(ROLE==='H'&&!HIDER_PIN){
+    try{HIDER_PIN=cleanPin(localStorage.getItem(PIN_KEY)||localStorage.getItem(LEGACY_PIN_KEY))}catch{}
+  }
+  if(ROLE==='S'&&!SEEKER_PIN){
+    try{SEEKER_PIN=cleanPin(localStorage.getItem(PIN_KEY))}catch{}
+  }
+}
+let hiderLocked=false, pendingEncHider=null, seenActivePub=false, hiderPinErr='', pinBanner='';
+let hiderEncSalt='', hiderPushSeq=0;
+const hiderKeyCache=new Map();
+
+// Seeker PIN + ECDSA P-256 state
+let seekerLocked=false, seekerClaimed=!hasWebCrypto, seekerPinErr='', seekerAuth=null;
+let seekerPrivKey=null, seekerPubJwk=null, pendingSeekerDoc=null, pendingSeekerAuth=null;
+let seekerPushSeq=0, hadLocalSdoc=false, seekerVerifyKeyCache=new Map();
+const seekerBlocked=()=>ROLE==='S'&&(seekerLocked||!seekerClaimed);
+const activeRolePin=()=>ROLE==='H'?HIDER_PIN:SEEKER_PIN;
+
+function b64Enc(bytes){
+  let bin='';
+  for(let i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+function b64Dec(str){
+  const bin=atob(str), out=new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++)out[i]=bin.charCodeAt(i);
+  return out;
+}
+function randBytes(n){
+  const b=new Uint8Array(n);
+  if(typeof crypto!=='undefined'&&crypto.getRandomValues)crypto.getRandomValues(b);
+  else for(let i=0;i<n;i++)b[i]=Math.random()*256|0;
+  return b;
+}
+async function deriveHiderKey(pin,saltB64){
+  const ck=`${ROOM}|${pin}|${saltB64}`;
+  if(hiderKeyCache.has(ck))return hiderKeyCache.get(ck);
+  const p=(async()=>{
+    const enc=new TextEncoder();
+    const baseKey=await crypto.subtle.importKey('raw',enc.encode(`${pin}|${ROOM}|hsgb-v20`),{name:'PBKDF2'},false,['deriveKey']);
+    return crypto.subtle.deriveKey(
+      {name:'PBKDF2',salt:b64Dec(saltB64),iterations:120000,hash:'SHA-256'},
+      baseKey,
+      {name:'AES-GCM',length:256},
+      false,
+      ['encrypt','decrypt']
+    );
+  })();
+  hiderKeyCache.set(ck,p);
+  return p.catch(e=>{hiderKeyCache.delete(ck);throw e});
+}
+async function encryptHiderDoc(doc,pin){
+  if(!hiderEncSalt)hiderEncSalt=b64Enc(randBytes(16));
+  const salt=hiderEncSalt, iv=randBytes(12);
+  const key=await deriveHiderKey(pin,salt);
+  const plain=new TextEncoder().encode(JSON.stringify(doc));
+  const buf=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,plain);
+  return{
+    enc:1,v:13,
+    gid:doc.gid||0,rev:doc.rev||1,updatedAt:doc.updatedAt||utcNow(),by:CLIENT_ID,
+    salt,iv:b64Enc(iv),ct:b64Enc(new Uint8Array(buf))
+  };
+}
+async function decryptHiderEnvelope(env,pin){
+  if(!env||env.enc!==1||!env.salt||!env.iv||!env.ct||!pin)throw Error('missing PIN');
+  const key=await deriveHiderKey(pin,env.salt);
+  const plainBuf=await crypto.subtle.decrypt({name:'AES-GCM',iv:b64Dec(env.iv)},key,b64Dec(env.ct));
+  return JSON.parse(new TextDecoder().decode(plainBuf));
+}
+function saveHiderPin(pin){
+  HIDER_PIN=cleanPin(pin);
+  if(PIN_KEY&&HIDER_PIN){try{localStorage.setItem(PIN_KEY,HIDER_PIN)}catch{}}
+  updatePinBtn();
+}
+function ensureHiderPin(showNotice){
+  if(ROLE!=='H'||!ROOM)return'';
+  if(!HIDER_PIN){
+    saveHiderPin(genPin());
+    if(showNotice)pinBanner=`This room is now encrypted with Hider PIN <b>${esc(HIDER_PIN)}</b> (saved on this device; note it down to resume on another device).`;
+  }
+  return HIDER_PIN;
+}
+// Canonical JSON serializer that omits null/undefined/empty objects & arrays and sorts keys
+// so ECDSA signatures verify identically over both MQTT and Firebase Realtime Database!
+function canonicalJson(v){
+  if(v===null||v===undefined)return undefined;
+  if(typeof v!=='object')return JSON.stringify(v);
+  if(Array.isArray(v)){
+    if(!v.length)return undefined;
+    const parts=[];
+    for(let i=0;i<v.length;i++){
+      const c=canonicalJson(v[i]);
+      parts.push(c===undefined?'null':c);
+    }
+    return '['+parts.join(',')+']';
+  }
+  const keys=Object.keys(v).sort(), parts=[];
+  for(let i=0;i<keys.length;i++){
+    const k=keys[i], c=canonicalJson(v[k]);
+    if(c!==undefined)parts.push(JSON.stringify(k)+':'+c);
+  }
+  return parts.length?'{'+parts.join(',')+'}':undefined;
+}
+function minimalPubJwk(jwk){
+  if(!jwk||!jwk.x||!jwk.y)return null;
+  return{kty:'EC',crv:'P-256',x:jwk.x,y:jwk.y};
+}
+const samePubJwk=(a,b)=>!!(a&&b&&a.x&&a.x===b.x&&a.y===b.y);
+
+async function deriveSeekerAesKey(pin,saltB64){
+  const ck=`S|${ROOM}|${pin}|${saltB64}`;
+  if(hiderKeyCache.has(ck))return hiderKeyCache.get(ck);
+  const p=(async()=>{
+    const enc=new TextEncoder();
+    const baseKey=await crypto.subtle.importKey('raw',enc.encode(`${pin}|${ROOM}|seeker-v21`),{name:'PBKDF2'},false,['deriveKey']);
+    return crypto.subtle.deriveKey(
+      {name:'PBKDF2',salt:b64Dec(saltB64),iterations:120000,hash:'SHA-256'},
+      baseKey,
+      {name:'AES-GCM',length:256},
+      false,
+      ['encrypt','decrypt']
+    );
+  })();
+  hiderKeyCache.set(ck,p);
+  return p.catch(e=>{hiderKeyCache.delete(ck);throw e});
+}
+async function wrapSeekerPrivKey(privKey,pubJwk,pin){
+  const salt=b64Enc(randBytes(16)), iv=randBytes(12);
+  const aes=await deriveSeekerAesKey(pin,salt);
+  const pkcs8=await crypto.subtle.exportKey('pkcs8',privKey);
+  const encBuf=await crypto.subtle.encrypt({name:'AES-GCM',iv},aes,pkcs8);
+  return{v:1,salt,iv:b64Enc(iv),encPriv:b64Enc(new Uint8Array(encBuf)),pubJwk:minimalPubJwk(pubJwk)};
+}
+async function unwrapSeekerPrivKey(sAuth,pin){
+  if(!sAuth||!sAuth.salt||!sAuth.iv||!sAuth.encPriv||!sAuth.pubJwk||!pin)throw Error('missing Seeker auth');
+  const aes=await deriveSeekerAesKey(pin,sAuth.salt);
+  const pkcs8=await crypto.subtle.decrypt({name:'AES-GCM',iv:b64Dec(sAuth.iv)},aes,b64Dec(sAuth.encPriv));
+  return crypto.subtle.importKey('pkcs8',pkcs8,{name:'ECDSA',namedCurve:'P-256'},true,['sign']);
+}
+function seekerSignString(payload){
+  const copy={...payload};
+  delete copy.sig;
+  return canonicalJson(copy)||'{}';
+}
+async function signSeekerPayload(payload,privKey){
+  const msg=new TextEncoder().encode(seekerSignString(payload));
+  const sigBuf=await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},privKey,msg);
+  return b64Enc(new Uint8Array(sigBuf));
+}
+async function getSeekerVerifyKey(pubJwk){
+  const m=minimalPubJwk(pubJwk);
+  if(!m)return null;
+  const k=m.x+'.'+m.y;
+  if(seekerVerifyKeyCache.has(k))return seekerVerifyKeyCache.get(k);
+  const p=crypto.subtle.importKey('jwk',{...m,ext:true},{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
+  seekerVerifyKeyCache.set(k,p);
+  return p.catch(e=>{seekerVerifyKeyCache.delete(k);throw e});
+}
+async function verifySeekerSig(sdoc,pubJwk){
+  if(!hasWebCrypto)return true;
+  if(!sdoc||!sdoc.sig||!pubJwk)return false;
+  try{
+    const vk=await getSeekerVerifyKey(pubJwk);
+    if(!vk)return false;
+    const msg=new TextEncoder().encode(seekerSignString(sdoc));
+    return await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},vk,b64Dec(sdoc.sig),msg);
+  }catch{return false}
+}
+function saveSeekerPin(pin){
+  SEEKER_PIN=cleanPin(pin);
+  if(PIN_KEY&&SEEKER_PIN){try{localStorage.setItem(PIN_KEY,SEEKER_PIN)}catch{}}
+  updatePinBtn();
+}
+function resetSeekerAuthState(){
+  seekerLocked=false;seekerClaimed=!hasWebCrypto;seekerPinErr='';
+  seekerAuth=null;seekerPrivKey=null;seekerPubJwk=null;
+  pendingSeekerDoc=null;pendingSeekerAuth=null;
+  updatePinBtn();
+}
+async function claimSeekerWithPin(pinInput,opts={}){
+  if(ROLE!=='S'||!ROOM)return;
+  if(seekerLocked||PUB?.seekerPubJwk||pendingSeekerAuth){
+    seekerLocked=true;seekerPinErr='This room already has a Seeker PIN. Enter it to unlock.';
+    updatePinBtn();if(typeof render==='function')render(true);return;
+  }
+  const p=cleanPin(pinInput)||genPin();
+  if(p.length<4){seekerPinErr='PIN must be at least 4 characters.';if(typeof render==='function')render(true);return}
+  seekerPinErr='';
+  if(hasWebCrypto){
+    try{
+      const kp=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+      const pubJwk=minimalPubJwk(await crypto.subtle.exportKey('jwk',kp.publicKey));
+      const auth=await wrapSeekerPrivKey(kp.privateKey,pubJwk,p);
+      seekerPrivKey=kp.privateKey;
+      seekerPubJwk=pubJwk;
+      seekerAuth=auth;
+    }catch(e){
+      seekerPinErr='Could not initialize encryption ('+e.message+').';
+      if(typeof render==='function')render(true);return;
+    }
+  }
+  saveSeekerPin(p);
+  seekerClaimed=true;seekerLocked=false;
+  if(opts.showBanner!==false){
+    pinBanner=`Seeker controls are protected with Seeker PIN <b>${esc(p)}</b> (saved on this device; note it down to switch devices).`;
+  }
+  if(PUB&&(!SDOC||SDOC.gid!==PUB.gid))SDOC=makeSeekerDoc(PUB.gid);
+  if(SDOC){
+    if(seekerAuth)SDOC.sAuth=seekerAuth;
+    if(PUB&&typeof applyPatchesToSeekerDoc==='function')applyPatchesToSeekerDoc(SDOC,PUB.patches);
+    SDOC.rev=(SDOC.rev||0)+1;
+    SDOC.updatedAt=utcNow();
+    if(typeof persistSeekerCache==='function')persistSeekerCache();
+    G=typeof buildSeekerG==='function'?buildSeekerG():G;
+    cloudPushSeeker(SDOC,true);
+  }
+  updatePinBtn();
+  if(typeof render==='function')render(true);
+}
+async function unlockSeekerWithPin(pinInput,authOverride,opts={}){
+  if(ROLE!=='S')return false;
+  const p=cleanPin(pinInput);
+  if(!p){
+    if(!opts.silent){seekerPinErr='Enter your Seeker PIN.';if(typeof render==='function')render(true)}
+    return false;
+  }
+  const auth=authOverride||pendingSeekerAuth||SDOC?.sAuth||null;
+  if(!auth){
+    saveSeekerPin(p);
+    if(!opts.silent){seekerPinErr='Checking cloud with that PIN…';if(typeof render==='function')render(true)}
+    wakeCloud(false);
+    return false;
+  }
+  if(PUB?.seekerPubJwk&&!samePubJwk(PUB.seekerPubJwk,auth.pubJwk)){
+    seekerPinErr='Seeker key mismatch with room state — refreshing from cloud.';
+    if(typeof render==='function')render(true);
+    wakeCloud(false);
+    return false;
+  }
+  try{
+    const priv=hasWebCrypto?await unwrapSeekerPrivKey(auth,p):null;
+    seekerPrivKey=priv;
+    seekerPubJwk=minimalPubJwk(auth.pubJwk);
+    seekerAuth=auth;
+    saveSeekerPin(p);
+    seekerClaimed=true;seekerLocked=false;seekerPinErr='';
+    const adopt=opts.sdoc||pendingSeekerDoc;
+    pendingSeekerDoc=null;pendingSeekerAuth=null;
+    if(adopt&&(!PUB||adopt.gid===PUB.gid)){
+      if(!SDOC||SDOC.gid!==adopt.gid||(adopt.rev||0)>=(SDOC.rev||0))SDOC=adopt;
+    }else if(PUB&&(!SDOC||SDOC.gid!==PUB.gid)){
+      SDOC=makeSeekerDoc(PUB.gid);
+    }
+    if(SDOC){
+      SDOC.sAuth=auth;
+      if(PUB&&typeof applyPatchesToSeekerDoc==='function')applyPatchesToSeekerDoc(SDOC,PUB.patches);
+      if(typeof persistSeekerCache==='function')persistSeekerCache();
+      G=typeof buildSeekerG==='function'?buildSeekerG():G;
+    }
+    updatePinBtn();
+    if(typeof render==='function')render(true);
+    return true;
+  }catch{
+    seekerLocked=true;seekerClaimed=false;seekerPrivKey=null;
+    seekerPinErr=opts.silent?'Stored Seeker PIN did not match — enter the Seeker PIN to unlock.':'Incorrect Seeker PIN — cannot unlock Seeker controls.';
+    updatePinBtn();
+    if(typeof render==='function')render(true);
+    return false;
+  }
+}
+function lockSeekerDevice(){
+  if(ROLE!=='S'||!ROOM)return;
+  if(!window.confirm('Lock this device? Your Seeker PIN and local cache will be cleared from this browser (your signed game stays safe in the cloud).'))return;
+  SEEKER_PIN='';pinBanner='';seekerPinErr='';hiderKeyCache.clear();
+  const keepAuth=seekerAuth||SDOC?.sAuth||null;
+  const keepDoc=SDOC||null;
+  try{
+    if(PIN_KEY)localStorage.removeItem(PIN_KEY);
+    localStorage.removeItem(SAVE_KEY);
+  }catch{}
+  seekerPrivKey=null;seekerClaimed=false;seekerLocked=true;
+  pendingSeekerAuth=keepAuth;pendingSeekerDoc=keepDoc;
+  if(typeof preview!=='undefined')preview.clearLayers();
+  if(typeof map!=='undefined')map.closePopup();
+  updatePinBtn();
+  if(typeof render==='function')render(true);
+  wakeCloud(false);
+}
+async function handleIncomingSeekerSlot(sdoc){
+  if(!sdoc)return;
+  if(sdoc.cleared){
+    if(ROLE==='S'){
+      resetSeekerAuthState();
+      if(typeof onCloudSeeker==='function')onCloudSeeker(sdoc);
+    }
+    return;
+  }
+  if(ROLE==='H'){
+    // Verify ECDSA signature whenever Hider has anchored Seeker's key OR incoming doc claims a key
+    const anchored=(G&&sdoc.gid===(G.gid||G.hideStart))?G.seekerKey?.pubJwk:null;
+    if(anchored){
+      if(sdoc.sAuth?.pubJwk&&!samePubJwk(anchored,sdoc.sAuth.pubJwk)){
+        console.warn('Rejected Seeker update: mismatched public key');return;
+      }
+      if(!(await verifySeekerSig(sdoc,anchored))){
+        console.warn('Rejected Seeker update: invalid signature');return;
+      }
+    }else if(sdoc.sAuth?.pubJwk||sdoc.sig){
+      const candidate=minimalPubJwk(sdoc.sAuth?.pubJwk);
+      if(!candidate||!(await verifySeekerSig(sdoc,candidate))){
+        console.warn('Rejected Seeker update: invalid initial signature');return;
+      }
+    }
+    if(typeof onCloudSeeker==='function')onCloudSeeker(sdoc);
+    return;
+  }
+  // ROLE === 'S'
+  if(PUB&&sdoc.gid!==PUB.gid)return;
+  const expectedPub=PUB?.seekerPubJwk||seekerPubJwk||sdoc.sAuth?.pubJwk||null;
+  if(expectedPub&&hasWebCrypto){
+    if(sdoc.sAuth?.pubJwk&&!samePubJwk(expectedPub,sdoc.sAuth.pubJwk)){
+      console.warn('Ignored Seeker update with wrong public key');return;
+    }
+    if(!(await verifySeekerSig(sdoc,expectedPub))){
+      console.warn('Ignored unsigned/invalid Seeker update');return;
+    }
+  }
+  if(sdoc.sAuth?.pubJwk){
+    pendingSeekerAuth=sdoc.sAuth;
+    pendingSeekerDoc=sdoc;
+    if(seekerClaimed&&seekerPrivKey&&samePubJwk(seekerPubJwk,sdoc.sAuth.pubJwk)){
+      // Check if PIN was rotated on another Seeker device
+      if(seekerAuth&&sdoc.sAuth.salt!==seekerAuth.salt){
+        try{
+          await unwrapSeekerPrivKey(sdoc.sAuth,SEEKER_PIN);
+          seekerAuth=sdoc.sAuth;
+        }catch{
+          seekerPrivKey=null;seekerClaimed=false;seekerLocked=true;
+          seekerPinErr='Seeker PIN was changed on another device — enter the new PIN to unlock.';
+          updatePinBtn();
+          if(typeof render==='function')render(true);
+          return;
+        }
+      }
+      pendingSeekerDoc=null;
+      if(typeof onCloudSeeker==='function')onCloudSeeker(sdoc);
+      return;
+    }
+    // Not yet unlocked on this device — auto-unlock if we have SEEKER_PIN, otherwise lock!
+    if(SEEKER_PIN){
+      await unlockSeekerWithPin(SEEKER_PIN,sdoc.sAuth,{silent:true,sdoc});
+      return;
+    }
+    seekerLocked=true;seekerClaimed=false;
+    updatePinBtn();
+    if(typeof render==='function')render(true);
+    return;
+  }
+  // Legacy unsigned cloud Seeker doc (before v21 upgrade): store locally so progress isn't lost
+  if(typeof onCloudSeeker==='function')onCloudSeeker(sdoc);
+}
+function checkSeekerCloudUpgrade(){
+  if(ROLE!=='S'||!PUB||PUB.cleared||!cloudChecked)return;
+  if(seekerClaimed||seekerLocked)return;
+  if(PUB.seekerPubJwk||pendingSeekerAuth){
+    seekerLocked=true;
+    if(SEEKER_PIN&&pendingSeekerAuth)unlockSeekerWithPin(SEEKER_PIN,pendingSeekerAuth,{silent:true});
+    else{updatePinBtn();if(typeof render==='function')render(true)}
+    return;
+  }
+  // Existing active Seeker session on this device upgrading from v20 -> v21: auto-protect with PIN!
+  if(hadLocalSdoc&&SDOC&&SDOC.gid===PUB.gid&&!SDOC.sAuth){
+    claimSeekerWithPin(SEEKER_PIN||genPin(),{showBanner:true});
+    return;
+  }
+  if(typeof render==='function')render(true);
+}
+
+function updatePinBtn(){
+  const b=$('pinBtn');if(!b)return;
+  if(!ROOM){b.hidden=true;return}
+  b.hidden=false;
+  if(ROLE==='H'){
+    b.textContent=hiderLocked?'Locked':(HIDER_PIN?'PIN ✓':'Set PIN');
+    b.className=hiderLocked?'pause-wait':(HIDER_PIN?'pub-on':'');
+  }else{
+    b.textContent=seekerLocked?'Locked':(seekerClaimed&&SEEKER_PIN?'PIN ✓':'Set PIN');
+    b.className=seekerLocked?'pause-wait':(seekerClaimed&&SEEKER_PIN?'pub-on':'');
+  }
+}
+async function handleIncomingHiderSlot(data){
+  if(ROLE!=='H'||!data)return;
+  if(data.cleared){
+    if(!hiderLocked){
+      pendingEncHider=null;seenActivePub=false;
+      if(typeof onCloudHider==='function')onCloudHider(data);
+    }
+    return;
+  }
+  if(data.enc===1){
+    pendingEncHider=data;
+    if(!HIDER_PIN||!hasWebCrypto){
+      hiderLocked=true;
+      updatePinBtn();
+      if(typeof render==='function')render(true);
+      return;
+    }
+    try{
+      const plain=await decryptHiderEnvelope(data,HIDER_PIN);
+      hiderEncSalt=data.salt;
+      hiderLocked=false;pendingEncHider=null;hiderPinErr='';
+      updatePinBtn();
+      if(typeof onCloudHider==='function')onCloudHider(plain);
+    }catch{
+      hiderLocked=true;
+      hiderPinErr='Stored PIN did not match — enter the room’s Hider PIN to unlock.';
+      updatePinBtn();
+      if(typeof render==='function')render(true);
+    }
+    return;
+  }
+  // Legacy unencrypted hider doc (e.g. upgrading an existing v19 game): adopt & upgrade to encrypted!
+  if(typeof onCloudHider==='function')onCloudHider(data);
+  if(G&&hasWebCrypto){
+    const hadPin=!!HIDER_PIN;
+    ensureHiderPin(!hadPin);
+    cloudPushHider(G,true);
+    if(typeof render==='function')render(true);
+  }
+}
+async function unlockHiderWithPin(pinInput){
+  if(ROLE!=='H')return;
+  const p=cleanPin(pinInput);
+  if(!p){hiderPinErr='Enter your Hider PIN.';if(typeof render==='function')render(true);return}
+  hiderPinErr='';
+  if(pendingEncHider){
+    try{
+      const plain=await decryptHiderEnvelope(pendingEncHider,p);
+      hiderEncSalt=pendingEncHider.salt;
+      saveHiderPin(p);
+      hiderLocked=false;pendingEncHider=null;hiderPinErr='';
+      if(typeof onCloudHider==='function')onCloudHider(plain);
+      if(typeof render==='function')render(true);
+    }catch{
+      hiderPinErr='Incorrect Hider PIN — cannot decrypt this room.';
+      if(typeof render==='function')render(true);
+    }
+    return;
+  }
+  saveHiderPin(p);
+  hiderPinErr='Checking cloud with that PIN…';
+  if(typeof render==='function')render(true);
+  wakeCloud(false);
+}
+function lockHiderDevice(){
+  if(ROLE!=='H'||!ROOM)return;
+  if(!window.confirm('Lock this device? Your Hider PIN and local cache will be cleared from this browser (your encrypted game stays safe in the cloud).'))return;
+  HIDER_PIN='';hiderEncSalt='';hiderKeyCache.clear();pinBanner='';hiderPinErr='';
+  try{if(PIN_KEY)localStorage.removeItem(PIN_KEY);if(LEGACY_PIN_KEY)localStorage.removeItem(LEGACY_PIN_KEY);localStorage.removeItem(SAVE_KEY)}catch{}
+  G=null;hiderLocked=true;seenActivePub=true;
+  if(typeof marks!=='undefined')marks.clearLayers();
+  if(typeof route!=='undefined')route.clearLayers();
+  if(typeof live!=='undefined')live.clearLayers();
+  if(typeof preview!=='undefined')preview.clearLayers();
+  if(typeof dots!=='undefined'){dots.H.remove();dots.S.remove()}
+  updatePinBtn();
+  if(typeof render==='function')render(true);
+  wakeCloud(false);
+}
+function openPinDialog(){
+  const d=$('pinDlg');if(!d)return;
+  const isH=ROLE==='H';
+  const locked=isH?hiderLocked:seekerLocked;
+  if(locked){
+    d.innerHTML=`<h2>${isH?'Hider':'Seeker'} screen locked</h2><p class="mut">Room <b class="mono">${esc(ROOM)}</b> is protected by a ${isH?'Hider':'Seeker'} PIN. Enter the PIN in the side panel to unlock.</p><div class="dice-act"><button id="pinClose">Close</button></div>`;
+    $('pinClose').onclick=()=>d.close();
+    d.showModal();return;
+  }
+  if(!isH&&!seekerClaimed){
+    d.innerHTML=`<h2>Seeker PIN</h2><p class="mut">Click <b>Join as Seeker</b> in the side panel to set your Seeker PIN for room <b class="mono">${esc(ROOM)}</b>.</p><div class="dice-act"><button id="pinClose">Close</button></div>`;
+    $('pinClose').onclick=()=>d.close();
+    d.showModal();return;
+  }
+  let shown=false;
+  const drawDlg=()=>{
+    const pin=isH?ensureHiderPin(false):SEEKER_PIN;
+    const page=isH?'hider.html':'seeker.html';
+    const roleName=isH?'Hider':'Seeker';
+    const desc=isH
+      ?'Your private hiding spot, zone, cards and deck are encrypted in the cloud with <b>AES-256-GCM</b> using this PIN. The Seeker cannot open the Hider screen without it.'
+      :'Every Seeker move, booking and question is cryptographically signed with an <b>ECDSA P-256</b> key encrypted by this PIN. The Hider cannot open or control the Seeker screen without it, and you can resume on any device using this PIN.';
+    d.innerHTML=`<h2>${roleName} PIN &amp; Security</h2>
+      <p class="mut">${desc}</p>
+      <div class="pin-code-box"><span class="mut">Room <b class="mono">${esc(ROOM)}</b> PIN:</span> <b id="pinVal" class="mono">${shown?esc(pin):'••••••'}</b> <button id="pinReveal">${shown?'Hide':'Show'}</button> <button id="pinCopy">Copy PIN</button></div>
+      <div class="q" style="margin:10px 0"><button id="copyRoleLink" class="${isH?'btn-h':'btn-s'}">Copy private ${roleName} resume link</button></div>
+      <p class="mut" style="margin:-4px 0 12px">Keep this resume link private — open it on your own phone or laptop to switch devices instantly without typing the PIN.</p>
+      <label>Change ${roleName} PIN <input id="newPinInput" class="mono" maxlength="32" placeholder="4–32 characters" autocomplete="off" spellcheck="false"></label>
+      <div class="dice-act"><button id="saveNewPin" class="btn-s">Save new PIN</button>${G?'<button id="lockDevBtn">Lock this device</button>':''}<button id="pinClose">Close</button></div>
+      <p id="pinDlgMsg" class="mut" style="margin:8px 0 0"></p>`;
+    $('pinReveal').onclick=()=>{shown=!shown;drawDlg()};
+    $('pinCopy').onclick=()=>navigator.clipboard?.writeText(pin).then(()=>{$('pinCopy').textContent='Copied!';setTimeout(()=>{if($('pinCopy'))$('pinCopy').textContent='Copy PIN'},1600)}).catch(()=>window.prompt(`${roleName} PIN:`,pin));
+    $('copyRoleLink').onclick=()=>{
+      const qsOut=new URLSearchParams({room:ROOM});
+      if(CLOUD_DB&&CLOUD_DB!==DEFAULT_CLOUD_DB)qsOut.set('db',CLOUD_DB);
+      const url=new URL(page+'?'+qsOut.toString(),location.href).href+'#pin='+encodeURIComponent(pin);
+      navigator.clipboard?.writeText(url).then(()=>{$('copyRoleLink').textContent='Private link copied!';setTimeout(()=>{if($('copyRoleLink'))$('copyRoleLink').textContent=`Copy private ${roleName} resume link`},2000)}).catch(()=>window.prompt(`Private ${roleName} resume link (keep secret!):`,url));
+    };
+    $('saveNewPin').onclick=async()=>{
+      const np=cleanPin($('newPinInput').value);
+      if(np.length<4){$('pinDlgMsg').textContent='PIN must be at least 4 characters.';return}
+      if(isH){
+        hiderEncSalt='';hiderKeyCache.clear();
+        saveHiderPin(np);
+        if(G)cloudPushHider(G,true);
+        $('pinDlgMsg').textContent='Hider PIN updated and cloud data re-encrypted!';
+      }else{
+        hiderKeyCache.clear();
+        if(hasWebCrypto&&seekerPrivKey&&seekerPubJwk){
+          seekerAuth=await wrapSeekerPrivKey(seekerPrivKey,seekerPubJwk,np);
+          if(SDOC)SDOC.sAuth=seekerAuth;
+        }
+        saveSeekerPin(np);
+        if(SDOC){
+          SDOC.rev=(SDOC.rev||0)+1;SDOC.updatedAt=utcNow();
+          if(typeof persistSeekerCache==='function')persistSeekerCache();
+          cloudPushSeeker(SDOC,true);
+        }
+        $('pinDlgMsg').textContent='Seeker PIN updated and signing key re-encrypted!';
+      }
+      pinBanner='';
+      setTimeout(()=>{if(d.open)drawDlg()},700);
+    };
+    if($('lockDevBtn'))$('lockDevBtn').onclick=()=>{d.close();if(isH)lockHiderDevice();else lockSeekerDevice()};
+    $('pinClose').onclick=()=>d.close();
+  };
+  drawDlg();
+  if(!d.open)d.showModal();
+}
 const CLOUD_PREFIX='hsgb-cloud/v13/';
 const CLOUD_BROKERS=[
   {name:'HiveMQ',url:'wss://broker.hivemq.com:8884/mqtt'},
@@ -194,6 +762,7 @@ function buildPubDoc(g){
     patches:(g.patches||[]).slice(-20),
     bonus:over?bonusMinutes(g.over-g.seekStart):0,
     over:g.over||0,
+    seekerPubJwk:g.seekerKey?.pubJwk||null,
     photoCount:(g.photos||[]).length
   };
 }
@@ -259,6 +828,7 @@ function buildHiderDoc(g){
     free:!!g.free,
     pay:g.pay||null,
     last:roundLL(g.last)||null,
+    seekerKey:g.seekerKey||null,
     patches:(g.patches||[]).slice(-20)
   };
 }
@@ -289,6 +859,7 @@ function buildSeekerDocPayload(s){
     pauseDeclineTs:s.pauseDeclineTs||0,
     agreedPauseAt:s.agreedPauseAt||0,
     agreedPausing:s.agreedPausing||0,
+    sAuth:s.sAuth||seekerAuth||null,
     logS:(s.logS||[]).slice(0,100)
   };
 }
@@ -315,10 +886,18 @@ function writeSlot(slot,obj,force){
 }
 
 function cloudPushHider(g,force){
-  if(ROLE!=='H'||!ROOM)return;
+  if(ROLE!=='H'||!ROOM||hiderLocked)return;
   const pub=buildPubDoc(g), hid=buildHiderDoc(g);
   writeSlot('pub',pub,force);
-  writeSlot('hider',hid,force);
+  if(g&&hasWebCrypto){
+    const pin=ensureHiderPin(false);
+    const seq=++hiderPushSeq;
+    encryptHiderDoc(hid,pin).then(env=>{
+      if(seq===hiderPushSeq&&!hiderLocked)writeSlot('hider',env,force);
+    }).catch(e=>console.warn('Hider encrypt failed',e));
+  }else{
+    writeSlot('hider',hid,force);
+  }
   if(g){
     const pJson=JSON.stringify(g.photos||[]);
     if(force||lastSentJson.photos!==pJson)writeSlot('photos',{gid:g.gid||g.hideStart,list:g.photos||[],updatedAt:utcNow(),by:CLIENT_ID},true);
@@ -327,8 +906,18 @@ function cloudPushHider(g,force){
   }
 }
 function cloudPushSeeker(sdoc,force){
-  if(ROLE!=='S'||!ROOM)return;
-  writeSlot('seeker',buildSeekerDocPayload(sdoc),force);
+  if(ROLE!=='S'||!ROOM||seekerBlocked())return;
+  const payload=buildSeekerDocPayload(sdoc);
+  if(sdoc&&hasWebCrypto&&seekerPrivKey){
+    const seq=++seekerPushSeq;
+    signSeekerPayload(payload,seekerPrivKey).then(sig=>{
+      if(seq===seekerPushSeq&&!seekerBlocked()){
+        writeSlot('seeker',{...payload,sig},force);
+      }
+    }).catch(e=>console.warn('Seeker sign failed',e));
+  }else if(sdoc&&!hasWebCrypto){
+    writeSlot('seeker',payload,force);
+  }
 }
 function cloudPushShade(sid,item,force){
   if(!ROOM||!sid||!item)return;
@@ -412,8 +1001,8 @@ function dispatchSlot(slot,data,meta){
     notePartnerSeen(data.updatedAt);
   }
   if(slot==='pub'&&typeof onCloudPub==='function')onCloudPub(data);
-  else if(slot==='hider'&&ROLE==='H'&&typeof onCloudHider==='function')onCloudHider(data);
-  else if(slot==='seeker'&&typeof onCloudSeeker==='function')onCloudSeeker(data);
+  else if(slot==='hider'&&ROLE==='H')handleIncomingHiderSlot(data);
+  else if(slot==='seeker')handleIncomingSeekerSlot(data);
   else if(slot==='photos'&&typeof onCloudPhotos==='function')onCloudPhotos(data);
   else if(slot==='shade'||slot.startsWith('shade/')){
     if(slot.startsWith('shade/'))knownShadeIds.add(slot.slice(6));
@@ -428,6 +1017,7 @@ function markCloudChecked(){
   clearTimeout(cloudCheckTimer);
   updateConnUi();
   if(typeof onShadeCloudChecked==='function')onShadeCloudChecked();
+  if(ROLE==='S')checkSeekerCloudUpgrade();
   if(typeof render==='function')render();
 }
 
@@ -671,6 +1261,7 @@ function initNet(){
       const b=$('copyLink');b.textContent='Copied!';setTimeout(()=>b.textContent='Copy link',1800);
     }).catch(()=>window.prompt('Share this Seeker link:',url));
   };
+  if($('pinBtn')){updatePinBtn();$('pinBtn').onclick=openPinDialog}
   if($('pubBtn')&&ROLE==='H'){
     updatePubBtn();
     $('pubBtn').onclick=()=>{
