@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Hide + Seek: Great Britain</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&family=Overpass+Mono:wght@400;700&display=swap">
-<link rel="stylesheet" href="css/style.css?v=21">
+<link rel="stylesheet" href="css/style.css?v=23">
 </head>
 <body class="lobby-page">
 <header>
@@ -30,7 +30,7 @@
     </div>
     <div class="pub-host-bar">
       <input id="hostName" maxlength="24" placeholder="Your name (e.g. Alex)" autocomplete="nickname">
-      <input id="hostNote" maxlength="60" placeholder="Optional note (e.g. 4h run, quick test)" autocomplete="off">
+      <input id="hostNote" maxlength="60" placeholder="Optional note (e.g. 10h UK run, quick test)" autocomplete="off">
       <button id="hostPublic" class="btn-h">Host public game</button>
     </div>
   </section>
@@ -76,8 +76,8 @@
 </div>
 <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.2/dist/mqtt.min.js"></script>
 <script>if(!window.mqtt)document.write('<script src="https://unpkg.com/mqtt@5.10.2/dist/mqtt.min.js"><\/script>');</script>
-<script src="js/core.js?v=21"></script>
-<script src="js/lobby.js?v=21"></script>
+<script src="js/core.js?v=23"></script>
+<script src="js/lobby.js?v=23"></script>
 <script>
 const chars='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const genCode=()=>Array.from({length:6},()=>chars[Math.random()*chars.length|0]).join('');

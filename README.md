@@ -20,8 +20,14 @@ All game timers, timetables, deadlines, and logs run on **network-synced UTC** (
 - **Hider PIN (AES-256-GCM encryption):** Private Hider state (`hider` cloud document — hiding spot, zone, hand, deck, and secret Hangman words) is encrypted in-browser with **AES-256-GCM** (PBKDF2-SHA256) using a private **Hider PIN**. Anyone opening `hider.html` without the PIN is blocked and cannot decrypt your game.
 - **Seeker PIN (ECDSA P-256 signed updates):** When the Seeker joins a room, an **ECDSA P-256** signing keypair is created and its private key is backed up to the cloud encrypted with the **Seeker PIN**. Every Seeker move, booking, curse update, and question is signed, and the Hider anchors the Seeker’s public key — blocking the Hider or anyone else from opening `seeker.html` or forging Seeker updates while letting the Seeker switch devices freely using their PIN or private `#pin=` resume link.
 
-## Hiding stations
-Hiders must stay within 2 km of a **National Rail** or **Metro/Tube/Light-Rail** station during the hiding period (bus stops do not count as hiding stations). Includes built-in coordinates for major GB metro networks (Tyne & Wear Metro, London Underground/DLR, Glasgow Subway, Manchester Metrolink, Edinburgh Trams, West Midlands Metro, Sheffield Supertram, Nottingham NET) plus live Transitous stop lookup.
+## 10-hour max hiding time
+When hosting a room, choose a maximum hiding period from **1 to 10 hours** (default: **10 hours**) so you can reach anywhere across Great Britain, Northern Ireland, or UK islands (and finish hiding early whenever you settle).
+
+## Hiding stations, ferries & travelling abroad
+- **Travelling abroad is allowed for transit:** Both Hider and Seeker can ride ferries, trains, trams, and buses through Ireland or continental Europe (for example, Holyhead → Dublin Port → Dublin Connolly → Enterprise train to Belfast, or Fishguard/Pembroke → Rosslare → Dublin → Northern Ireland).
+- **Hiding is strictly UK-only:** Hiders can only settle within 2 km of a **UK** National Rail / NI Railways station, **UK** Metro/Tube/Light-Rail station, or **UK** ferry port (England, Scotland, Wales, and Northern Ireland — never in Republic of Ireland, continental Europe, or Crown Dependencies, and never at bus stops).
+- Includes **32 Northern Ireland Railways (Translink)** stations, **60 ferry ports** (`PORTS`, including UK, NI, Ireland, and cross-Channel ports), **42 bidirectional fallback ferry crossings** (`FERRY_ROUTES`), and **13 abroad rail transit hubs** (`TRANSIT_HUBS` such as Dublin Connolly, Rosslare Europort, Dundalk, Paris Gare du Nord, and Brussels-Midi).
+- Live Transitous ferry departures load first in the **Ferries** tab and map popups; when a live ferry feed has no sailings for a route, clearly labelled **Est. fallback** sailings appear so crossings remain playable.
 
 ## Early train booking
 While travelling (or viewing any station on the map), click **Book onward from …** or shift the departure board time (`+30m`, `+1h`, `Arrival`) and reserve up to 5 connecting services. When you reach each boarding station, the game automatically boards your reserved train.
