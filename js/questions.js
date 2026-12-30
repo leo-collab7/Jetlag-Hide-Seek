@@ -117,10 +117,17 @@ const _stitchReg=(...segs)=>{
   return out;
 };
 const _es=BUILTIN_LINES['1st administrative border'][0], _ew=BUILTIN_LINES['1st administrative border'][1];
-const SCOT_POLY=[..._es.map(([lat,lon])=>[lon,lat]),[2.5,55.812],[2.5,61.5],[-9,61.5],[-9,54.6],[-4.8,54.6],[-3.12,54.97]];
+const SCOT_POLY=[..._es.map(([lat,lon])=>[lon,lat]),[2.5,55.812],[2.5,61.5],[-9,61.5],[-9,56.5],[-7.3,55.75],[-6.65,55.45],[-6.25,55.34],[-5.95,55.22],[-5.55,55.02],[-5.32,54.78],[-5.15,54.58],[-4.85,54.55],[-3.12,54.97]];
+const NI_POLY=[[-6.22,54.095],[-6.332,54.132],[-6.445,54.072],[-6.60,54.060],[-6.67,54.115],[-6.72,54.178],[-6.795,54.252],[-6.855,54.345],[-6.985,54.395],[-7.12,54.345],[-7.19,54.220],[-7.235,54.175],[-7.335,54.132],[-7.475,54.128],[-7.685,54.185],[-7.88,54.290],[-8.015,54.415],[-8.095,54.480],[-8.22,54.480],[-8.22,54.56],[-7.84,54.645],[-7.75,54.715],[-7.66,54.835],[-7.48,54.995],[-7.30,55.060],[-7.20,55.120],[-6.95,55.220],[-6.55,55.260],[-6.15,55.310],[-6.00,55.200],[-5.75,54.920],[-5.50,54.670],[-5.38,54.500],[-5.45,54.300],[-5.80,54.050],[-6.10,54.020],[-6.22,54.095]];
+const IOM_POLY=[[-4.30,54.05],[-4.25,54.35],[-4.40,54.45],[-4.72,54.32],[-4.85,54.05],[-4.55,54.00],[-4.30,54.05]];
+const CI_POLY=[[-2.85,49.05],[-1.85,49.05],[-1.85,49.85],[-2.85,49.85],[-2.85,49.05]];
 const WALES_POLY=[..._ew.map(([lat,lon])=>[lon,lat]),[-2.75,51.53],[-3.1,51.32],[-5.6,51.32],[-5.6,53.55],[-3.35,53.55],[-3.06,53.235]];
 const GB_MAINLAND_POLY=BUILTIN_LINES['Coastline'][0].map(([lat,lon])=>[lon,lat]);
-const gbCountry=ll=>pointInPoly(ll,SCOT_POLY)?'Scotland':pointInPoly(ll,WALES_POLY)?'Wales':'England';
+const ENG_POLY=[..._es.map(([lat,lon])=>[lon,lat]),[2.5,55.812],[2.5,51.45],[1.62,51.10],[1.30,50.85],[0.20,50.45],[-1.50,50.25],[-3.50,50.00],[-5.50,49.70],[-6.80,49.70],[-6.80,50.25],[-5.60,51.32],[-3.10,51.32],[-2.75,51.53],...[..._ew].reverse().map(([lat,lon])=>[lon,lat]),[-3.35,53.55],[-4.05,54.25],[-4.05,54.75],[-3.12,54.97]];
+const ROI_POLY=[[-11.0,51.3],[-5.75,51.3],[-5.75,54.05],[-6.10,54.02],[-6.22,54.095],[-6.15,55.31],[-7.20,55.55],[-11.0,55.55],[-11.0,51.3]];
+const gbCountry=ll=>pointInPoly(ll,NI_POLY)?'Northern Ireland':pointInPoly(ll,IOM_POLY)?'Isle of Man':pointInPoly(ll,CI_POLY)?'Channel Islands':pointInPoly(ll,SCOT_POLY)?'Scotland':pointInPoly(ll,WALES_POLY)?'Wales':pointInPoly(ll,ENG_POLY)?'England':pointInPoly(ll,ROI_POLY)?'Ireland':'Outside UK';
+const isUKCountry=c=>c==='England'||c==='Scotland'||c==='Wales'||c==='Northern Ireland';
+const inUK=ll=>!!ll&&isUKCountry(gbCountry(ll));
 const GB_REGIONS=[
   ['London',_stitchReg(REG_BORDERS.LON_EO,REG_BORDERS.LON_SE)],
   ['North East England',_stitchReg(_es.slice(6),[[55.812,0.5],[54.56,0.5]],[...REG_BORDERS.NE_YH].reverse(),[...REG_BORDERS.NE_NW].reverse())],
@@ -133,7 +140,7 @@ const GB_REGIONS=[
   ['South East England',_stitchReg(REG_BORDERS.WM_SE,[...REG_BORDERS.EM_SE].reverse(),REG_BORDERS.EO_SE_W,[...REG_BORDERS.LON_SE].reverse(),REG_BORDERS.EO_SE_E,[[51.52,2.0],[50.4,2.0],[50.4,-1.715]],[...REG_BORDERS.SW_SE].reverse())]
 ];
 function gbRegion(ll){
-  if(pointInPoly(ll,SCOT_POLY)||pointInPoly(ll,WALES_POLY))return'none';
+  if(gbCountry(ll)!=='England')return'none';
   for(const[name,poly]of GB_REGIONS)if(pointInPoly(ll,poly))return name;
   return'none';
 }
@@ -278,17 +285,20 @@ for(const[label,filter,note='Measured to the map icon.']of PLACES){
   add('Matching',label,note,same(async ll=>key(await nearest(ll,filter))));
   add('Measuring',label,note,closer(async ll=>(await nearest(ll,filter)).d));
 }
-add('Matching','Transit line','Ask only while riding. Yes only if your train or metro stops at the hider’s station.',
+add('Matching','Transit line','Ask only while riding. Yes only if your train, metro or ferry stops at the hider’s station/port.',
   async({h,ride})=>{
-    const z=G?.zone, stops=(await trip(ride)).flatMap(l=>[l.from,...(l.intermediateStops||[]),l.to]);
+    const z=G?.zone;
+    if(String(ride||'').startsWith('fb:'))return'No';
+    const stops=(await trip(ride)).flatMap(l=>[l.from,...(l.intermediateStops||[]),l.to]);
     if(z?.kind==='tube')return stops.some(x=>km([x.lat,x.lon],z.ll)<=.35)?'Yes':'No';
+    if(z?.kind==='ferry')return stops.some(x=>km([x.lat,x.lon],z.ll)<=.6)?'Yes':'No';
     const hs=z?.c||station(h).c;
     return stops.some(x=>station([x.lat,x.lon]).c===hs&&(!z||km([x.lat,x.lon],z.ll)<=1))?'Yes':'No';
   },{riding:true});
 add('Matching','Station name’s length','Nearest National Rail station; characters including spaces and hyphens.',same(async ll=>station(ll).n.length));
 add('Matching','Street or path','Ends when its name changes, or at an intersection if unnamed.',
   same(async ll=>{const x=closest(ll,await osm(`way(around:300,${ll})["highway"];out geom;`));return x?x.el.tags?.name||x.el.id:'none'}));
-add('Matching','1st administrative division','Country (England, Scotland, or Wales).',same(async ll=>gbCountry(ll)));
+add('Matching','1st administrative division','Country (England, Scotland, Wales, or Northern Ireland).',same(async ll=>gbCountry(ll)));
 add('Matching','2nd administrative division','Region (Regions of England; none in Scotland/Wales).',same(async ll=>gbRegion(ll)));
 [['3rd',6,'County or municipality'],['4th',8,'Borough or district']]
   .forEach(([n,level,note])=>add('Matching',n+' administrative division',note,admin(level)));

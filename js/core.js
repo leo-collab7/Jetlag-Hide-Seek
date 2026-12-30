@@ -113,7 +113,8 @@ if(typeof window!=='undefined')window.addEventListener('online',()=>syncUtcClock
 const uk=ms=>new Date(ms).toLocaleString('en-GB',{timeZone:'UTC',weekday:'short',hour:'2-digit',minute:'2-digit'});
 const utcSec=ms=>new Date(ms).toLocaleString('en-GB',{timeZone:'UTC',weekday:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'});
 const hms=ms=>{const s=Math.max(0,Math.floor(ms/1000));return[s/3600,s/60%60,s%60].map(v=>String(Math.floor(v)).padStart(2,'0')).join(':')};
-const HIDE=4*3600000, FOUND=.5, API='https://api.transitous.org/api/v6', SAVE='hideseek6';
+const HIDE=10*3600000, FOUND=.5, API='https://api.transitous.org/api/v6', SAVE='hideseek6';
+const hideDurMs=()=>Math.min(HIDE,Math.max(3600000,Number(typeof G!=='undefined'&&G?.hideDur)||HIDE));
 const nowMs=()=>typeof G!=='undefined'&&G?.paused?G.paused:utcNow();
 const durText=ms=>{
   const s=Math.max(0,Math.floor(ms/1000));

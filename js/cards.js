@@ -3,7 +3,7 @@
 const CURSES=[
  ['Drained Brain',{hand:1},'Ban three questions from different categories for the rest of the run.',{ban:1}],
  ['Gambler’s Feet',{die:[2,4,6]},'For 60 min roll a die before walking; take only that many steps (in-game: caps each walk to 50 m × roll).',{mins:60}],
- ['Jammed Door',{cards:2},'For 3 h, roll two dice before boarding any train, tube or bus; under 7, blocked for 15 min.',{mins:180}],
+ ['Jammed Door',{cards:2},'For 3 h, roll two dice before boarding any train, tube, ferry or bus; under 7, blocked for 15 min.',{mins:180}],
  ['Egg Partner',{cards:2},'Get an egg before asking. It travels with you unbroken; breaking it gives the hider 60 min.',{block:'ask',egg:'get'}],
  ['Bird Guide',{say:'Film a bird.'},'Film a bird for at least as long as the hider did (up to 15 min) before asking.',{block:'ask',askTarget:'How many minutes did you film a bird (1–15)?'}],
  ['Cairn',{say:'Build a rock tower.'},'Build a rock tower as tall as the hider’s before asking.',{block:'ask',askTarget:'How many rocks tall is your cairn?'}],
@@ -209,7 +209,7 @@ async function play(i){
     else if(cost.mins&&G.hand.reduce((n,x)=>n+(x.k==='bonus'?x.v:0),0)<cost.mins)G.msg=`You need ${cost.mins} minutes of time bonuses.`;
     else if(cost.away&&km(where(G.p.S),station(where(G.p.S)).ll)<cost.away)G.msg='The seeker must be at least 150 m from every station.';
     else if(cost.off&&G.p.S.trip&&!G.p.S.trip.walk)G.msg='The seeker must be off transport.';
-    else if(o.express&&!(G.p.S.trip?.anchors&&G.p.S.trip.kind!=='bus'&&utcNow()>=(G.p.S.trip.dep||0)))G.msg='The seeker isn’t aboard a train right now.';
+    else if(o.express&&!(G.p.S.trip?.anchors&&G.p.S.trip.kind!=='bus'&&G.p.S.trip.kind!=='ferry'&&utcNow()>=(G.p.S.trip.dep||0)))G.msg='The seeker isn’t aboard a train right now.';
     else if(cost.say&&!window.confirm('Casting cost: '+cost.say+' Done?'))return;
     if(G.msg)return render();
     if(cost.water){
@@ -246,7 +246,7 @@ function effect(c){
   if(c.k==='expand'){G.max+=c.v;G.hand.push(...take(1))}
   if(c.k==='dup'&&G.hand.length)G.pay={dup:true};
   if(c.k==='trap'){
-    const t=(window.prompt('Trap which station? Name or 3-letter code')||'').trim().toLowerCase();
+    const t=(window.prompt('Trap which station? Name or code (e.g. KGX, NIBF)')||'').trim().toLowerCase();
     const s=t&&(STATIONS.find(x=>x.c.toLowerCase()===t)||STATIONS.find(x=>x.n.toLowerCase().includes(t)));
     if(!s){G.hand.push(G.discard.pop());G.msg='No station matched; card kept.';return}
     G.traps.push({c:s.c,at:utcNow()});log(`A time trap has been set at ${s.n}.`);

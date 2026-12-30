@@ -1,4 +1,5 @@
-const map=L.map('map',{zoomSnap:.25}).setView([54.8,-3.6],5.5);
+const map=L.map('map',{zoomSnap:.25}).setView([54.7,-4.3],5.5);
+const allPorts=L.layerGroup();
 // Dedicated z-index panes: basePane (150) < tilePane/rail (200) < shadePane (350) < overlayPane/markers (400+)
 const basePane=map.createPane('basePane');
 basePane.style.zIndex=150;
@@ -57,11 +58,21 @@ const tagControl=(ctl,label)=>{
   if(a){a.textContent=label;a.title=label+' layers';a.setAttribute('aria-label',label+' layers')}
 };
 tagControl(L.control.layers(bases,{},{collapsed:true}).addTo(map),'Map');
-tagControl(L.control.layers(rails,{'Bold lines (zoom in)':bold},{collapsed:true}).addTo(map),'Rail');
+tagControl(L.control.layers(rails,{'Bold lines (zoom in)':bold,'Ferry ports & abroad hubs':allPorts},{collapsed:true}).addTo(map),'Rail');
 L.control.scale({imperial:false}).addTo(map);
 }
 Object.values(S).forEach(s=>L.circleMarker(s.ll,{radius:5,bubblingMouseEvents:false,color:'#1d2024',weight:2,fillColor:'#fff',fillOpacity:1}).bindTooltip(`${s.n} (${s.c})`).on('click',()=>stationMenu(STATIONS.find(x=>x.c===s.c))).addTo(map));
 // every station, drawn once zoomed in
 const canvas=L.canvas(), allStations=L.layerGroup(STATIONS.map(x=>L.circleMarker(x.ll,{renderer:canvas,radius:4,bubblingMouseEvents:false,color:'#c8102e',weight:2,fillColor:'#fff',fillOpacity:1}).bindTooltip(`${x.n} (${x.c})`).on('click',()=>stationMenu(x))));
+if(typeof PORTS!=='undefined')PORTS.forEach(x=>{
+  const ukPort=typeof inUK==='function'?inUK(x.ll):(x.k==='England'||x.k==='Scotland'||x.k==='Wales'||x.k==='Northern Ireland');
+  L.circleMarker(x.ll,{radius:5,bubblingMouseEvents:false,color:ukPort?'#1d6fa5':'#62666c',weight:2,fillColor:ukPort?'#e6f4ff':'#ecebe5',fillOpacity:1})
+    .bindTooltip(ukPort?`${x.n} (UK ferry port)`:`${x.n} (Transit ferry port — outside UK, cannot hide)`)
+    .on('click',()=>portMenu(x)).addTo(allPorts);
+});
+if(typeof TRANSIT_HUBS!=='undefined')TRANSIT_HUBS.forEach(x=>L.circleMarker(x.ll,{radius:4,bubblingMouseEvents:false,color:'#62666c',weight:2,fillColor:'#fff',fillOpacity:1})
+  .bindTooltip(`${x.n} (Transit rail hub — outside UK, cannot hide)`)
+  .on('click',()=>stationMenu(x)).addTo(allPorts));
+allPorts.addTo(map);
 const showStations=()=>map.getZoom()>=9?allStations.addTo(map):allStations.remove();
 map.on('zoomend',showStations);

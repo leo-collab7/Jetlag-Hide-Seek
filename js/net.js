@@ -291,7 +291,10 @@ async function unlockSeekerWithPin(pinInput,authOverride,opts={}){
   const auth=authOverride||pendingSeekerAuth||SDOC?.sAuth||null;
   if(!auth){
     saveSeekerPin(p);
-    if(!opts.silent){seekerPinErr='Checking cloud with that PIN…';if(typeof render==='function')render(true)}
+    if(!opts.silent){
+      seekerPinErr='Checking cloud with that PIN…';if(typeof render==='function')render(true);
+      setTimeout(()=>{if(ROLE==='S'&&!seekerClaimed&&seekerPinErr==='Checking cloud with that PIN…'){seekerPinErr='No Seeker PIN lock found on the cloud yet — double-check the room code or tap Retry cloud.';if(typeof render==='function')render(true)}},3000);
+    }
     wakeCloud(false);
     return false;
   }
@@ -416,6 +419,7 @@ async function handleIncomingSeekerSlot(sdoc){
       return;
     }
     seekerLocked=true;seekerClaimed=false;
+    markCloudChecked();
     updatePinBtn();
     if(typeof render==='function')render(true);
     return;
@@ -465,6 +469,7 @@ async function handleIncomingHiderSlot(data){
     pendingEncHider=data;
     if(!HIDER_PIN||!hasWebCrypto){
       hiderLocked=true;
+      markCloudChecked();
       updatePinBtn();
       if(typeof render==='function')render(true);
       return;
@@ -475,6 +480,7 @@ async function handleIncomingHiderSlot(data){
       hiderLocked=false;pendingEncHider=null;hiderPinErr='';
       updatePinBtn();
       if(typeof onCloudHider==='function')onCloudHider(plain);
+      markCloudChecked();
     }catch{
       hiderLocked=true;
       hiderPinErr='Stored PIN did not match — enter the room’s Hider PIN to unlock.';
@@ -514,6 +520,7 @@ async function unlockHiderWithPin(pinInput){
   saveHiderPin(p);
   hiderPinErr='Checking cloud with that PIN…';
   if(typeof render==='function')render(true);
+  setTimeout(()=>{if(ROLE==='H'&&!G&&hiderPinErr==='Checking cloud with that PIN…'){hiderPinErr='No encrypted Hider game found on the cloud yet — double-check the room code or tap Retry cloud.';if(typeof render==='function')render(true)}},3000);
   wakeCloud(false);
 }
 function lockHiderDevice(){
@@ -733,6 +740,7 @@ function buildPubDoc(g){
     by:CLIENT_ID,
     phase:g.phase,
     hideStart:g.hideStart,
+    hideDur:Math.min(HIDE,Math.max(3600000,Number(g.hideDur)||HIDE)),
     paused:g.paused||0,
     pausing:g.pausing||0,
     pauseReq:g.pauseReq||null,
@@ -778,6 +786,7 @@ function buildHiderDoc(g){
     by:CLIENT_ID,
     phase:g.phase,
     hideStart:g.hideStart,
+    hideDur:Math.min(HIDE,Math.max(3600000,Number(g.hideDur)||HIDE)),
     paused:g.paused||0,
     pausing:g.pausing||0,
     pauseReq:g.pauseReq||null,
@@ -793,7 +802,8 @@ function buildHiderDoc(g){
       arrived:g.p.H.arrived||0,
       trip:compactTrip(g.p.H.trip),
       res:compactRes(g.p.H.res),
-      metros:(g.p.H.metros||[]).slice(-40)
+      metros:(g.p.H.metros||[]).slice(-40),
+      ports:(g.p.H.ports||[]).slice(-40)
     },
     hide:g.hide?{...g.hide,ll:roundLL(g.hide.ll)}:null,
     zone:g.zone?{...g.zone,ll:roundLL(g.zone.ll)}:null,
@@ -1000,7 +1010,7 @@ function dispatchSlot(slot,data,meta){
   if(isFromPartner&&data&&!data.cleared&&((meta&&meta.live)||(data.updatedAt&&Math.abs(utcNow()-data.updatedAt)<95000))){
     notePartnerSeen(data.updatedAt);
   }
-  if(slot==='pub'&&typeof onCloudPub==='function')onCloudPub(data);
+  if(slot==='pub'&&typeof onCloudPub==='function'){onCloudPub(data);if(ROLE==='S'&&!cloudChecked&&data&&!data.cleared)setTimeout(()=>{if(!cloudChecked)markCloudChecked()},250)}
   else if(slot==='hider'&&ROLE==='H')handleIncomingHiderSlot(data);
   else if(slot==='seeker')handleIncomingSeekerSlot(data);
   else if(slot==='photos'&&typeof onCloudPhotos==='function')onCloudPhotos(data);
@@ -1083,7 +1093,7 @@ function initMqttCloud(){
     const c=window.mqtt.connect(cfg.url,{
       clientId:cid,
       clean:true,
-      connectTimeout:8000,
+      connectTimeout:4500,
       reconnectPeriod:3000,
       keepalive:60,
       will:{topic:topicOf('presence/'+ROLE),payload:JSON.stringify({offline:true,ts:utcNow(),by:CLIENT_ID}),qos:0,retain:true}
@@ -1101,7 +1111,7 @@ function initMqttCloud(){
           markCloudChecked();
           mqttFlushBroker(b);
           if(typeof onCloudReady==='function')onCloudReady(true);
-        },650);
+        },250);
       });
     });
     c.on('message',(topic,buf,packet)=>{
@@ -1315,13 +1325,13 @@ function initNet(){
       host:roomMeta.host||'Hider',
       note:roomMeta.note||'',
       phase:G?(G.phase==='hide'?'hide':'seek'):'waiting',
-      hideEnd:G&&G.phase==='hide'?G.hideStart+HIDE:0,
+      hideEnd:G&&G.phase==='hide'?G.hideStart+hideDurMs():0,
       createdAt:roomMeta.createdAt
     }));
   }
 
   setConn(CLOUD_DB?'Connecting to Firebase…':'Connecting to cloud…','wait',brokerTip());
-  cloudCheckTimer=setTimeout(markCloudChecked,3500);
+  cloudCheckTimer=setTimeout(markCloudChecked,1800);
   if(CLOUD_DB)initFirebaseCloud();
   else initMqttCloud();
 

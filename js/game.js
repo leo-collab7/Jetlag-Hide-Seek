@@ -141,6 +141,7 @@ function buildSeekerG(){
     gid:PUB.gid,
     phase:PUB.phase,
     hideStart:PUB.hideStart,
+    hideDur:Math.min(HIDE,Math.max(3600000,Number(PUB.hideDur)||HIDE)),
     paused:effectivePaused,
     pausing:effectivePausing,
     pauseReq,
@@ -258,6 +259,7 @@ function onCloudHider(doc){
     updatedAt:doc.updatedAt||utcNow(),
     phase:doc.phase,
     hideStart:doc.hideStart,
+    hideDur:Math.min(HIDE,Math.max(3600000,Number(doc.hideDur)||HIDE)),
     paused:doc.paused||0,
     pausing:doc.pausing||0,
     pauseReq:doc.pauseReq||null,
@@ -267,7 +269,7 @@ function onCloudHider(doc){
     seekStart:doc.seekStart||0,
     moveAt:doc.moveAt||0,
     moveUntil:doc.moveUntil||0,
-    p:{H:doc.pH||{pos:S.KGX.ll,trip:null,res:[],metros:[]},S:prevS},
+    p:{H:doc.pH||{pos:S.KGX.ll,trip:null,res:[],metros:[],ports:[]},S:prevS},
     hide:doc.hide||null,
     zone:doc.zone||null,
     zoneR:doc.zoneR||2,
@@ -566,11 +568,13 @@ function start(){
   const pinInput=cleanPin($('startPinInput')?.value);
   if(pinInput&&pinInput.length>=4){hiderEncSalt='';hiderKeyCache.clear();saveHiderPin(pinInput)}
   else ensureHiderPin(true);
-  const p=()=>({pos:S.KGX.ll,trip:null,res:[],metros:[]}), now=utcNow();
+  const hrs=Math.min(10,Math.max(1,Number($('hideHours')?.value)||10));
+  const hideDur=hrs*3600000;
+  const p=()=>({pos:S.KGX.ll,trip:null,res:[],metros:[],ports:[]}), now=utcNow();
   latestSeekerDoc=null;
-  G={gid:now,rev:0,updatedAt:now,phase:'hide',hideStart:now,paused:0,pausing:0,pauseReq:null,hPauseIntent:null,pauseDeclineTs:0,pausedTotal:0,p:{H:p(),S:p()},pending:null,handledReqs:[],checkedTrapTrips:[],count:{},penalty:0,hand:[],deck:newDeck(),discard:[],max:6,curses:[],banned:[],vetoed:[],traps:[],trapMins:0,curseMins:0,jam:0,draw:null,drawQueue:[],therm:null,photos:[],clues:[],log:[],asked:0,trains:0,bonus:0,curse:0,over:0,seekerKey:null,patches:[]};
+  G={gid:now,rev:0,updatedAt:now,phase:'hide',hideStart:now,hideDur,paused:0,pausing:0,pauseReq:null,hPauseIntent:null,pauseDeclineTs:0,pausedTotal:0,p:{H:p(),S:p()},pending:null,handledReqs:[],checkedTrapTrips:[],count:{},penalty:0,hand:[],deck:newDeck(),discard:[],max:6,curses:[],banned:[],vetoed:[],traps:[],trapMins:0,curseMins:0,jam:0,draw:null,drawQueue:[],therm:null,photos:[],clues:[],log:[],asked:0,trains:0,bonus:0,curse:0,over:0,seekerKey:null,patches:[]};
   board=sel=peek=boardAt=null;marks.clearLayers();drawn=0;
-  log('Hiding period started at London King’s Cross.');
+  log(`Hiding period started at London King’s Cross (up to ${hrs} hr${hrs===1?'':'s'}).`);
   save(true);render();syncLobby();
 }
 function settleHideStation(ll){
@@ -623,28 +627,89 @@ async function beginSeek(early){
   }
   if(!G||G.phase!=='hide'||!canHideHere(G.p.H.pos,G.p.H))return;
   const finalLL=G.p.H.pos;
-  G.seekStart=early?utcNow():Math.max(G.hideStart+HIDE,G.p.H.arrived||0);
+  G.seekStart=early?utcNow():Math.max(G.hideStart+hideDurMs(),G.p.H.arrived||0);
   G.phase='seek';G.p.H.res=[];settleHideStation(finalLL);
   sel=board=null;map.closePopup();log('Hiding is over. The seeker’s clock is running.');syncLobby();render();
 }
 
 const RAIL='HIGHSPEED_RAIL,LONG_DISTANCE,NIGHT_RAIL,REGIONAL_RAIL,SUBURBAN'; // the API's "RAIL" also includes the Underground
-const TABS={rail:['Trains',RAIL,500,120],tube:['Tube & tram','SUBWAY,TRAM',500,30],bus:['Buses','BUS',300,30]};
+const TABS={rail:['Trains',RAIL,500,120],tube:['Tube & tram','SUBWAY,TRAM',500,30],ferry:['Ferries','FERRY',2000,30],bus:['Buses','BUS',300,30]};
 let tab='rail', peek=null, boardAt=null, hovering=null, jamPromptedRid=null;
 const MAX_RES=5;
 const hover=L.layerGroup().addTo(map), shapes=new Map();
 const STP=STATIONS.find(x=>x.c==='STP');
-const abroad=x=>km([x.lat,x.lon],station([x.lat,x.lon]).ll)>20; // no British station within 20 km
+const nearKnownPort=(ll,maxKm=20)=>typeof PORTS!=='undefined'&&PORTS.some(p=>km(ll,p.ll)<=maxKm);
+// Outside the UK (England, Scotland, Wales, Northern Ireland): allowed for transit/travel, never for hiding!
+const abroad=x=>!inUK([x.lat,x.lon]);
 // feeds disagree on where St Pancras is, so London's international trains are placed there by their route
 const home=t=>{const ll=[t.place.lat,t.place.lon];return t.nextStops.some(abroad)&&km(ll,STP.ll)<1?'STP':station(ll).c};
+const fbTrips=new Map();
+function buildFallbackFerrySailings(ll,fromMs){
+  if(typeof PORTS==='undefined'||typeof FERRY_ROUTES==='undefined')return[];
+  const nearP=PORTS.filter(p=>km(ll,p.ll)<=5).sort((a,b)=>km(ll,a.ll)-km(ll,b.ll));
+  if(!nearP.length)return[];
+  const byCode=Object.fromEntries(PORTS.map(p=>[p.c,p]));
+  const srcCodes=new Set(nearP.map(p=>p.c));
+  const out=[];
+  const baseDay=new Date(fromMs);
+  baseDay.setUTCHours(0,0,0,0);
+  const day0=baseDay.getTime();
+  for(const rt of FERRY_ROUTES){
+    const dirs=[];
+    if(srcCodes.has(rt.a))dirs.push([byCode[rt.a],byCode[rt.b],rt.wp||[]]);
+    if(srcCodes.has(rt.b))dirs.push([byCode[rt.b],byCode[rt.a],[...(rt.wp||[])].reverse()]);
+    for(const[orig,dest,wp]of dirs){
+      if(!orig||!dest)continue;
+      let added=0;
+      for(let dayOff=0;dayOff<=1&&added<3;dayOff++){
+        const dStart=day0+dayOff*86400000;
+        for(let m=rt.first;m<=rt.last&&added<3;m+=rt.every){
+          const dep=dStart+m*60000;
+          if(dep<fromMs+60000)continue;
+          const arr=dep+rt.mins*60000;
+          const tid=`fb:${orig.c}:${dest.c}:${dep}`;
+          const geom=[orig.ll,...wp,dest.ll];
+          const item={
+            tripId:tid,
+            fallback:true,
+            fbGeom:geom,
+            agencyName:rt.op+' (est.)',
+            displayName:'Ferry',
+            routeShortName:rt.op,
+            tripShortName:'',
+            headsign:dest.n,
+            realTime:false,
+            cancelled:false,
+            tripCancelled:false,
+            place:{name:orig.n,lat:orig.ll[0],lon:orig.ll[1],departure:new Date(dep).toISOString(),scheduledDeparture:new Date(dep).toISOString()},
+            nextStops:[{name:dest.n,lat:dest.ll[0],lon:dest.ll[1],arrival:new Date(arr).toISOString(),scheduledArrival:new Date(arr).toISOString(),cancelled:false}]
+          };
+          fbTrips.set(tid,item);
+          out.push(item);
+          added++;
+        }
+      }
+    }
+  }
+  if(fbTrips.size>400){for(const k of [...fbTrips.keys()].slice(0,200))fbTrips.delete(k)}
+  return out.sort((a,b)=>Date.parse(a.place.departure)-Date.parse(b.place.departure));
+}
 async function departuresAt(ll,kind,at){
-  const[,mode,radius,n]=TABS[kind], own=kind==='rail'&&station(ll).c;
+  const[,mode,baseRadius,n]=TABS[kind];
+  const nearSt=station(ll), atUkRail=kind==='rail'&&km(ll,nearSt.ll)<=.5;
+  const own=atUkRail?nearSt.c:null;
+  const radius=(kind==='rail'&&!own)?800:baseRadius;
   const fromMs=at&&at>utcNow()?at:utcNow();
   const timeQ=at&&at>utcNow()?`&time=${encodeURIComponent(new Date(fromMs).toISOString())}`:'';
   const query=`mode=${mode}&fetchStops=true&withAlerts=false${timeQ}`;
-  // a neighbouring station (St Pancras beside King's Cross) falls inside the radius, so keep only this one's platforms
-  const keep=j=>j.stopTimes.filter(t=>!t.cancelled&&!t.tripCancelled&&Date.parse(t.place.departure)>=fromMs&&t.nextStops?.length&&(!own||home(t)===own));
-  let list=keep(await json(`${API}/stoptimes?center=${ll[0]},${ll[1]}&radius=${radius}&exactRadius=true&n=${n}&${query}`));
+  // a neighbouring UK station (St Pancras beside King's Cross) falls inside the radius, so keep only this one's platforms
+  const keep=j=>(j?.stopTimes||[]).filter(t=>!t.cancelled&&!t.tripCancelled&&Date.parse(t.place.departure)>=fromMs&&t.nextStops?.length&&(!own||home(t)===own));
+  let list=[];
+  try{
+    list=keep(await json(`${API}/stoptimes?center=${ll[0]},${ll[1]}&radius=${radius}&exactRadius=true&n=${n}&${query}`));
+  }catch(e){
+    if(kind!=='ferry')throw e;
+  }
   if(own&&list.length<15){
     // a busy neighbour can use up every result above, so also ask this station's own stops
     try{
@@ -655,7 +720,21 @@ async function departuresAt(ll,kind,at){
     list=[...new Map(list.map(t=>[t.tripId,t])).values()].sort((a,b)=>Date.parse(a.place.departure)-Date.parse(b.place.departure));
   }
   if(kind==='tube')for(const t of list)if(t.place)addMetro(metroCache,[t.place.lat,t.place.lon],t.place.name);
-  return list.slice(0,15);
+  if(kind==='ferry'){
+    for(const t of list)if(t.place)addPort(portCache,[t.place.lat,t.place.lon],t.place.name);
+    const fb=buildFallbackFerrySailings(ll,fromMs);
+    if(fb.length){
+      const liveDests=new Set(list.flatMap(t=>(t.nextStops||[]).map(s=>s.name.toLowerCase())));
+      const liveCoords=list.flatMap(t=>(t.nextStops||[]).map(s=>[s.lat,s.lon]));
+      for(const item of fb){
+        const d=item.nextStops[0];
+        const covered=liveDests.has(d.name.toLowerCase())||liveCoords.some(pt=>km(pt,[d.lat,d.lon])<=4);
+        if(!covered)list.push(item);
+      }
+      list.sort((a,b)=>Date.parse(a.place.departure)-Date.parse(b.place.departure));
+    }
+  }
+  return list.slice(0,18);
 }
 async function load(ll,kind,at){
   const slot=at&&at>utcNow()?Math.floor(at/60000):'now';
@@ -663,8 +742,8 @@ async function load(ll,kind,at){
   try{b.list=await departuresAt(ll,kind,at);b.error=''}catch(e){b.error=`Couldn’t load departures (${e.message}). Retrying within a minute.`}
   if(b===board)render();
 }
-// Valid hiding stations: National Rail (STATIONS) and Metro/Tube (SUBWAY,TRAM) only — never buses.
-const metroCache=[], metroProbes=new Map();
+// Valid hiding stations: National Rail / NI Railways (STATIONS), Metro/Tube (METROS / SUBWAY,TRAM), or Ferry Ports (PORTS / FERRY) — never buses.
+const metroCache=[], portCache=[], metroProbes=new Map();
 function addMetro(list,ll,name){
   if(!list||!ll||!Number.isFinite(ll[0])||!Number.isFinite(ll[1]))return;
   if(list.some(m=>km(m.ll,ll)<=.08))return;
@@ -675,24 +754,48 @@ function rememberMetro(p,ll,name){
   addMetro(metroCache,ll,name);
   if(p){if(!p.metros)p.metros=[];addMetro(p.metros,ll,name)}
 }
+function addPort(list,ll,name){
+  if(!list||!ll||!Number.isFinite(ll[0])||!Number.isFinite(ll[1]))return;
+  if(list.some(m=>km(m.ll,ll)<=.15))return;
+  list.push({ll:[+ll[0].toFixed(5),+ll[1].toFixed(5)],name:name||'Ferry port'});
+  if(list.length>40)list.shift();
+}
+function rememberPort(p,ll,name){
+  addPort(portCache,ll,name);
+  if(p){if(!p.ports)p.ports=[];addPort(p.ports,ll,name)}
+}
 function hideStationFor(ll,p){
-  if(!ll)return null;
+  // Hiding is strictly UK-only (England, Scotland, Wales, Northern Ireland)
+  if(!ll||!inUK(ll))return null;
   const rs=station(ll), rd=km(ll,rs.ll);
   let bestM=null, md=Infinity;
   const staticList=typeof METROS!=='undefined'?METROS:null;
   for(const list of [p?.metros,metroCache,staticList]){
     if(!list)continue;
     for(const m of list){
+      if(!inUK(m.ll))continue;
       const d=km(ll,m.ll);
       if(d<md){md=d;bestM=m}
     }
   }
   if(bestM&&md<=2&&(rd>2||md<rd))return{ll:bestM.ll,name:bestM.name,c:null,kind:'tube',d:md};
-  if(rd<=2)return{ll:rs.ll,name:rs.n+' station',c:rs.c,kind:'rail',d:rd};
+  if(rd<=2&&inUK(rs.ll))return{ll:rs.ll,name:rs.n+' station',c:rs.c,kind:'rail',d:rd};
+  let bestP=null, pd=Infinity;
+  const staticPorts=typeof PORTS!=='undefined'?PORTS:null;
+  for(const list of [p?.ports,portCache,staticPorts]){
+    if(!list)continue;
+    for(const pt of list){
+      if(!inUK(pt.ll))continue;
+      const d=km(ll,pt.ll);
+      if(d<pd){pd=d;bestP=pt}
+    }
+  }
+  if(bestP&&pd<=2)return{ll:bestP.ll,name:bestP.n||bestP.name||'Ferry port',c:bestP.c||null,kind:'ferry',d:pd};
   return null;
 }
 async function findMetroNear(ll){
-  // Always probe Transitous for nearby metro/tram/suburban stops even when a National Rail station is within 2 km
+  if(!ll||!inUK(ll))return null;
+  // Always probe Transitous for nearby UK metro/tram/suburban stops even when a National Rail station is within 2 km
   const k=`${ll[0].toFixed(3)},${ll[1].toFixed(3)}`;
   if(metroProbes.has(k))return metroProbes.get(k);
   const prom=(async()=>{
@@ -703,8 +806,7 @@ async function findMetroNear(ll){
       for(const s of (found||[])){
         if(!Number.isFinite(s.lat)||!Number.isFinite(s.lon))continue;
         const mll=[s.lat,s.lon], d=km(ll,mll);
-        // Skip National Rail stations returned under SUBURBAN (already in STATIONS)
-        if(km(mll,station(mll).ll)<=0.15)continue;
+        if(!inUK(mll)||km(mll,station(mll).ll)<=0.15)continue;
         if(d<=2){
           addMetro(metroCache,mll,s.name);
           if(d<bd){bd=d;best={ll:mll,name:s.name||'Metro/Tube station',c:null,kind:'tube',d}}
@@ -745,7 +847,7 @@ function choose(t,kind){
 }
 const pick=i=>{choose(board.list[i],tab);render()};
 const atStart=(ll,p)=>{const hs=hideStationFor(ll,p);return km(hs?hs.ll:ll,S.KGX.ll)<=2}; // the zone must not include the start
-const canHideHere=(ll,p)=>{const hs=hideStationFor(ll,p);return!!hs&&km(hs.ll,S.KGX.ll)>2};
+const canHideHere=(ll,p)=>{if(!inUK(ll))return false;const hs=hideStationFor(ll,p);return!!hs&&km(hs.ll,S.KGX.ll)>2};
 const WALK=4.5, FOUND_KM=.25;
 const canAct=who=>!G?.paused&&!G?.pausing&&!(who==='S'&&seekerBlocked())&&(hiding()?who==='H':who==='S'||!G.locked);
 const newZone=st=>{G.zone={ll:st.ll,c:st.c||null,name:st.name||st.n,kind:st.kind||'rail'};G.zoneR=2;G.locked=false};
@@ -762,7 +864,7 @@ function lockHider(why,manual){
 function stopsAhead(who,tr){
   const held=who==='S'&&curses().find(c=>c.name==='Express Route'&&c.until);
   return(tr.anchors||[]).slice(1,-1).filter(a=>a.t>nowMs()&&(!held||a.t>=held.until)
-    &&(!hiding()||who!=='H'||tr.kind==='rail'||tr.kind==='tube'||!!hideStationFor(a.ll,G.p.H))
+    
     &&(hiding()||who!=='H'||km(a.ll,G.zone.ll)<=G.zoneR));
 }
 function getOff(t){
@@ -780,7 +882,8 @@ function getOff(t){
   const tr=G.p.H?.trip, a=tr&&stopsAhead('H',tr).find(x=>x.t===t);if(!a)return;
   tr.anchors=tr.anchors.slice(0,tr.anchors.indexOf(a)+1);
   tr.path=[...tr.path.filter(x=>x.t<a.t),{ll:a.ll,t:a.t}];tr.label=a.name;
-  if(tr.kind==='tube'||(tr.kind==='rail'&&km(a.ll,station(a.ll).ll)>0.35))rememberMetro(G.p.H,a.ll,a.name);
+  if(tr.kind==='ferry')rememberPort(G.p.H,a.ll,a.name);
+  else if(tr.kind==='tube'||(tr.kind==='rail'&&km(a.ll,station(a.ll).ll)>0.35))rememberMetro(G.p.H,a.ll,a.name);
   log(`Hider getting off early at ${a.name}.`,true);render();
 }
 function cancelRide(){
@@ -791,7 +894,7 @@ function cancelRide(){
       const cur=s.trip;
       if(utcNow()<cur.reach)s.trip={walk:true,path:cur.lead,label:'the station or stop'};
       else{s.pos=cur.lead.at(-1).ll;s.trip=null}
-      if(cur.kind!=='bus')s.trains=Math.max(0,(s.trains||0)-1);
+      if(cur.kind!=='bus'&&cur.kind!=='ferry')s.trains=Math.max(0,(s.trains||0)-1);
     },'Seeker cancelled before departure.');
     return;
   }
@@ -800,7 +903,7 @@ function cancelRide(){
   log('Hider cancelled before departure.',true);render();
 }
 // hiding time does not end while the hider is still at the start
-const deadline=()=>G.moveUntil?G.moveUntil:nowMs()<G.hideStart+HIDE||(ROLE==='H'&&canHideHere(G.p.H.pos,G.p.H))?G.hideStart+HIDE:Infinity;
+const deadline=()=>G.moveUntil?G.moveUntil:nowMs()<G.hideStart+hideDurMs()||(ROLE==='H'&&canHideHere(G.p.H.pos,G.p.H))?G.hideStart+hideDurMs():Infinity;
 const tooFar=x=>sel.kind==='bus'&&miles([sel.t.place.lat,sel.t.place.lon],[x.lat,x.lon])>BUS_LIMIT;
 const number=t=>[...new Set([t.displayName||t.routeShortName,t.tripShortName].filter(Boolean))].join(' · ');
 
@@ -810,6 +913,7 @@ function highlight(t){
   const anchors=[t.place,...t.nextStops].map((x,i)=>({ll:[x.lat,x.lon],t:i}));
   const line=L.polyline(anchors.map(a=>a.ll),{color:'#7b2cbf',weight:5,interactive:false}).addTo(hover);
   L.circleMarker(anchors.at(-1).ll,{radius:7,color:'#7b2cbf',weight:3,interactive:false}).addTo(hover);
+  if(t.fbGeom){line.setLatLngs(t.fbGeom);return}
   setTimeout(async()=>{
     if(hovering!==key)return;
     try{
@@ -822,12 +926,24 @@ function highlight(t){
 function stationMenu(x){
   if(!G||G.paused||G.pausing||(ROLE==='S'&&seekerBlocked()))return;
   const box=document.createElement('div'), title=box.appendChild(document.createElement('b'));
-  box.className='pop';title.textContent=x.n;
+  box.className='pop';title.textContent=x.n+(inUK(x.ll)?'':' (Transit only · outside UK)');
   const list=box.appendChild(document.createElement('div'));list.className='pop-list';
   const add=(text,fn)=>{const b=list.appendChild(document.createElement('button'));b.textContent=text;b.onclick=fn};
   add('Departure board',()=>{peek=x;tab='rail';sel=null;boardAt=etaForStation(G.p[ROLE],x);map.closePopup();document.body.classList.remove('closed');render()});
+  if(nearKnownPort(x.ll,5))add('Ferry departures',()=>{peek={...x,kind:'ferry'};tab='ferry';sel=null;boardAt=etaForStation(G.p[ROLE],x);map.closePopup();document.body.classList.remove('closed');render()});
   const p=G.p[ROLE];
   if(!G.over&&p&&canAct(ROLE)&&(!p.trip||p.trip.walk))add('Travel here',()=>offer(x.ll,x));
+  L.popup({minWidth:220,maxWidth:320,autoPanPaddingTopLeft:[16,60],autoPanPaddingBottomRight:[16,16]}).setLatLng(x.ll).setContent(box).openOn(map);
+}
+function portMenu(x){
+  if(!G||G.paused||G.pausing||(ROLE==='S'&&seekerBlocked()))return;
+  const box=document.createElement('div'), title=box.appendChild(document.createElement('b'));
+  box.className='pop';title.textContent=x.n+(inUK(x.ll)?' (UK ferry port)':' (Transit port · outside UK)');
+  const list=box.appendChild(document.createElement('div'));list.className='pop-list';
+  const add=(text,fn)=>{const b=list.appendChild(document.createElement('button'));b.textContent=text;b.onclick=fn};
+  add('Ferry departures',()=>{peek={...x,kind:'ferry'};tab='ferry';sel=null;boardAt=etaForStation(G.p[ROLE],x);map.closePopup();document.body.classList.remove('closed');render()});
+  const p=G.p[ROLE];
+  if(!G.over&&p&&canAct(ROLE)&&(!p.trip||p.trip.walk))add('Travel here',()=>offer(x.ll,{...x,kind:'ferry'}));
   L.popup({minWidth:220,maxWidth:320,autoPanPaddingTopLeft:[16,60],autoPanPaddingBottomRight:[16,16]}).setLatLng(x.ll).setContent(box).openOn(map);
 }
 
@@ -857,7 +973,7 @@ async function ride(i){
   if(!p||p.trip||dep<utcNow())return;
   if(who==='S'){
     if(blocked('board')){window.alert((G.jam||0)>utcNow()?`Jammed Door: blocked from boarding until ${uk(G.jam)}.`:'Cursed: no boarding until the curse is cleared.');return}
-    const label=(kind==='bus'?'bus ':'train ')+(number(t)||t.headsign||'');
+    const label=(kind==='bus'?'bus ':kind==='ferry'?'ferry ':'train ')+(number(t)||t.headsign||'');
     if(!(await checkJammedDoor(label))){sel=null;return}
     if(!G||(G.gid||G.hideStart)!==(game.gid||game.hideStart)||G.paused||G.pausing||SDOC?.trip)return;
     if(dep<utcNow()){window.alert('That service has already departed.');sel=null;return render()}
@@ -867,12 +983,16 @@ async function ride(i){
   const anchors=[anchor(t.place,t.place.departure),...stops.slice(0,i+1).map(s=>anchor(s,s.arrival))];
   if(who==='H'&&hiding()){
     const endLL=anchors.at(-1).ll;
-    if(kind==='bus'){
-      const hs=hideStationFor(endLL,p);
-      if(!hs){window.alert('During hiding, buses can only end within 2 km of a National Rail or metro/tube station.');return render()}
-      if(hs.kind==='tube')rememberMetro(p,hs.ll,hs.name);
-    }else if(kind==='tube'||(kind==='rail'&&km(endLL,station(endLL).ll)>0.35)){
-      rememberMetro(p,endLL,stops[i].name);
+    if(inUK(endLL)){
+      if(kind==='bus'){
+        const hs=hideStationFor(endLL,p);
+        if(hs?.kind==='tube')rememberMetro(p,hs.ll,hs.name);
+        else if(hs?.kind==='ferry')rememberPort(p,hs.ll,hs.name);
+      }else if(kind==='ferry'){
+        rememberPort(p,endLL,stops[i].name);
+      }else if(kind==='tube'||(kind==='rail'&&km(endLL,station(endLL).ll)>0.35)){
+        rememberMetro(p,endLL,stops[i].name);
+      }
     }
   }
   const start={ll:curPos,t:utcNow()}, at=anchors[0].ll, walk=km(curPos,at)/WALK*3600000, reach=start.t+(km(curPos,at)>.05?walk:0);
@@ -880,13 +1000,14 @@ async function ride(i){
   const lead=[start,{ll:reach>start.t?at:curPos,t:reach}];
   const tr={id:t.tripId,kind,anchors,geom:[],label:stops[i].name,checked:utcNow(),lead,dep,reach};
   tr.path=[...lead,...anchors];
-  const msg=`${who==='S'?'Seeker boarding':'Boarding'} the ${uk(dep)} to ${t.headsign}, getting off at ${tr.label}.`;
+  if(t.fbGeom){tr.geom=t.fbGeom;tr.path=[...lead,...timed(t.fbGeom,anchors)];tr.shifted=true}
+  const msg=`${who==='S'?'Seeker boarding':'Boarding'} ${kind==='ferry'?'ferry':'the'} ${uk(dep)} to ${t.headsign}, getting off at ${tr.label}.`;
   if(who==='S'){
-    seekerMutate(s=>{s.trip=tr;if(kind!=='bus')s.trains=(s.trains||0)+1},msg);
+    seekerMutate(s=>{s.trip=tr;if(kind!=='bus'&&kind!=='ferry')s.trains=(s.trains||0)+1},msg);
   }else{
     p.trip=tr;log(msg,true);render();
   }
-  try{
+  if(!t.fbGeom)try{
     const geom=(await trip(t.tripId)).flatMap(l=>decode(l.legGeometry));
     if(G&&(G.gid||G.hideStart)===(game.gid||game.hideStart)){
       const cur=who==='S'?SDOC?.trip:G.p.H?.trip;
@@ -899,7 +1020,7 @@ async function ride(i){
   }catch{}
 }
 async function refresh(tr,who){
-  if(tr.shifted)return;
+  if(tr.shifted||String(tr.id||'').startsWith('fb:'))return;
   tr.checked=utcNow();
   try{
     const legs=await trip(tr.id);
@@ -929,7 +1050,7 @@ function etaForStation(p,st){
 }
 function nearResStation(pos,r){
   const d=km(pos,r.fromLL);
-  return d<=.5||(!!r.fromCode&&station(pos).c===r.fromCode&&d<=1);
+  return d<=(r.kind==='ferry'?1:.5)||(!!r.fromCode&&station(pos).c===r.fromCode&&d<=1);
 }
 async function reserve(i){
   const who=ROLE, p=G.p[who], game=G, {t,dep,stops,kind}=sel;
@@ -941,22 +1062,26 @@ async function reserve(i){
   const arr=anchors.at(-1).t, destLL=anchors.at(-1).ll;
   if(hiding()&&arr>deadline()){window.alert('That service arrives after the hiding deadline.');return}
   if(who==='H'&&hiding()){
-    if(kind==='bus'){
-      const hs=hideStationFor(destLL,p);
-      if(!hs){window.alert('During hiding, buses can only end within 2 km of a National Rail or metro/tube station.');return}
-      if(hs.kind==='tube')rememberMetro(p,hs.ll,hs.name);
-    }else if(kind==='tube'||(kind==='rail'&&km(destLL,station(destLL).ll)>0.35)){
-      rememberMetro(p,destLL,stops[i].name);
+    if(inUK(destLL)){
+      if(kind==='bus'){
+        const hs=hideStationFor(destLL,p);
+        if(hs?.kind==='tube')rememberMetro(p,hs.ll,hs.name);
+        else if(hs?.kind==='ferry')rememberPort(p,hs.ll,hs.name);
+      }else if(kind==='ferry'){
+        rememberPort(p,destLL,stops[i].name);
+      }else if(kind==='tube'||(kind==='rail'&&km(destLL,station(destLL).ll)>0.35)){
+        rememberMetro(p,destLL,stops[i].name);
+      }
     }
   }
   if(G.phase==='seek'&&!G.moveUntil&&who==='H'&&(km(anchors[0].ll,G.zone.ll)>G.zoneR||km(destLL,G.zone.ll)>G.zoneR)){
     window.alert('That service goes outside your hiding zone.');return;
   }
-  const fromSt=kind==='rail'?station(anchors[0].ll):null;
+  const nearFrom=station(anchors[0].ll), fromSt=(kind==='rail'&&km(anchors[0].ll,nearFrom.ll)<=.5)?nearFrom:null;
   const r={
     rid:'r'+utcNow().toString(36)+Math.random().toString(36).slice(2,6),
     id:t.tripId,kind,fromName:fromSt?fromSt.n:(t.place.name||station(anchors[0].ll).n),fromCode:fromSt?fromSt.c:null,fromLL:anchors[0].ll,
-    headsign:t.headsign||'',num:number(t),dep,arr,label:stops[i].name,anchors,geom:[]
+    headsign:t.headsign||'',num:number(t),dep,arr,label:stops[i].name,anchors,geom:t.fbGeom||[],fb:!!t.fallback
   };
   sel=null;
   const msg=`${who==='S'?'Seeker booked':'Booked'} ${uk(dep)} from ${r.fromName} to ${r.label} (arr ${hm(arr)}).`;
@@ -970,7 +1095,7 @@ async function reserve(i){
     list.push(r);list.sort((a,b)=>a.dep-b.dep);
     log(msg,true);render();
   }
-  try{
+  if(!t.fbGeom)try{
     const geom=(await trip(t.tripId)).flatMap(l=>decode(l.legGeometry));
     if(G&&(G.gid||G.hideStart)===(game.gid||game.hideStart)){
       const curList=who==='S'?SDOC?.res:G.p.H?.res;
@@ -1007,7 +1132,7 @@ function boardReservationFor(p,who,rid,now=utcNow()){
   p.trip=tr;
   const msg=`${who==='S'?'Seeker auto-boarded':'Auto-boarded'} reserved ${uk(r.dep)} from ${r.fromName} to ${r.label}.`;
   if(who==='S'){
-    if(r.kind!=='bus')p.trains=(p.trains||0)+1;
+    if(r.kind!=='bus'&&r.kind!=='ferry')p.trains=(p.trains||0)+1;
     (p.logS||=[]).unshift(logEntry(msg,false));
   }else{
     log(msg,true);
@@ -1068,7 +1193,7 @@ async function rollAndBoardRes(rid){
   if(!r||SDOC.trip||!canAct('S'))return;
   if(utcNow()>=r.dep){window.alert('That reserved service has already departed.');return}
   if(blocked('board')){window.alert((G.jam||0)>utcNow()?`Jammed Door: blocked from boarding until ${uk(G.jam)}.`:'Cursed: no boarding until the curse is cleared.');return}
-  const label=(r.kind==='bus'?'bus ':'train ')+(r.num||r.headsign||r.label);
+  const label=(r.kind==='bus'?'bus ':r.kind==='ferry'?'ferry ':'train ')+(r.num||r.headsign||r.label);
   if(!(await checkJammedDoor(label)))return;
   if(!G||G.over||SDOC?.trip)return;
   seekerMutate(s=>{boardReservationFor(s,'S',rid,utcNow())});
@@ -1095,25 +1220,31 @@ async function offer(to,dest){
   if(G.phase==='seek'&&!G.moveUntil&&who==='H'&&km(to,G.zone.ll)>G.zoneR){box.textContent='That is outside your hiding zone.';pop.update();return}
   box.innerHTML=(dest?`<b>${esc(dest.n)}</b>`:'')+'<span class="mut">Finding routes…</span>';pop.update();
   let hideSt=null;
-  if(who==='H'&&hiding()){
+  if(who==='H'&&hiding()&&inUK(to)){
     hideSt=hideStationFor(to,p)||await findMetroNear(to);
-    if(!hideSt){box.textContent='Hiders must stay within 2 km of a National Rail or metro/tube station (bus stops don’t count).';pop.update();return}
   }
   const from=where(p);
   try{
-    const j=await json(`${API}/plan?fromPlace=${from}&toPlace=${to}&transitModes=BUS&directModes=WALK&maxDirectTime=43200&pedestrianSpeed=1.25`).catch(()=>({}));
+    const j=await json(`${API}/plan?fromPlace=${from}&toPlace=${to}&transitModes=BUS,FERRY&directModes=WALK&maxDirectTime=43200&pedestrianSpeed=1.25`).catch(()=>({}));
     const noBoard=who==='S'&&blocked('board');
     const ok=noBoard?[]:[...(j.direct||[]),...(j.itineraries||[])].filter(it=>
-      !p.trip&&it.legs.some(l=>l.mode==='BUS')&&it.legs.every(l=>l.mode==='WALK'||l.mode==='BUS')&&
+      !p.trip&&it.legs.some(l=>l.mode==='BUS'||l.mode==='FERRY')&&it.legs.every(l=>l.mode==='WALK'||l.mode==='BUS'||l.mode==='FERRY')&&
       it.legs.reduce((n,l)=>n+(l.mode==='BUS'?miles([l.from.lat,l.from.lon],[l.to.lat,l.to.lon]):0),0)<=BUS_LIMIT&&
-      (!hiding()||Date.parse(it.endTime)<=deadline())).slice(0,3);
-    let trains=[];
-    const here=station(p.pos);
-    if(dest&&!p.trip&&km(p.pos,here.ll)<=.5&&!noBoard)
-      trains=(await departuresAt(here.ll,'rail').catch(()=>[])).map(t=>({t,stop:t.nextStops.find(x=>!abroad(x)&&station([x.lat,x.lon]).c===dest.c)}))
+      (!hiding()||Date.parse(it.endTime)<=deadline())).slice(0,4);
+    let trains=[], ferries=[];
+    const here=station(p.pos), trainFrom=km(p.pos,here.ll)<=.5?here.ll:p.pos;
+    if(dest&&dest.kind!=='ferry'&&!p.trip&&!noBoard)
+      trains=(await departuresAt(trainFrom,'rail').catch(()=>[])).map(t=>({t,stop:t.nextStops.find(x=>km([x.lat,x.lon],dest.ll)<=1.2||(!dest.abroadHub&&dest.c&&inUK([x.lat,x.lon])&&station([x.lat,x.lon]).c===dest.c))}))
+        .filter(x=>x.stop&&(!hiding()||Date.parse(x.stop.arrival)<=deadline())).slice(0,3);
+    if(dest&&!p.trip&&!noBoard&&nearKnownPort(p.pos,5)&&nearKnownPort(dest.ll,5))
+      ferries=(await departuresAt(p.pos,'ferry').catch(()=>[])).map(t=>({t,stop:t.nextStops.find(x=>km([x.lat,x.lon],dest.ll)<=3)}))
         .filter(x=>x.stop&&(!hiding()||Date.parse(x.stop.arrival)<=deadline())).slice(0,3);
     box.textContent='';
     if(dest){const title=box.appendChild(document.createElement('b'));title.textContent=dest.n}
+    if(who==='H'&&hiding()&&!hideSt){
+      const note=box.appendChild(document.createElement('div'));note.className='mut';note.style.marginBottom='6px';
+      note.textContent=inUK(to)?'Transit only: more than 2 km from a UK rail/metro station or ferry port (you must end hiding within 2 km of one).':'Transit only: outside the UK (travel allowed, but you can only hide in the UK).';
+    }
     const list=box.appendChild(document.createElement('div'));list.className='pop-list';
     const addRow=(left,right,fn,disabled)=>{
       const b=list.appendChild(document.createElement('button'));
@@ -1138,7 +1269,7 @@ async function offer(to,dest){
       const tr={walk:true,label:'your walking destination',path:line.map((x,i)=>({ll:x,t:i?t+=km(line[i-1],x)/WALK*3600000:t}))};
       sel=null;map.closePopup();
       if(who==='S')seekerMutate(s=>{s.trip=tr},note);
-      else{if(hideSt?.kind==='tube')rememberMetro(G.p.H,hideSt.ll,hideSt.name);G.p.H.trip=tr;log(note,true);render()}
+      else{if(hideSt?.kind==='tube')rememberMetro(G.p.H,hideSt.ll,hideSt.name);else if(hideSt?.kind==='ferry')rememberPort(G.p.H,hideSt.ll,hideSt.name);G.p.H.trip=tr;log(note,true);render()}
     },hiding()&&eta>deadline());
     if(noBoard){
       const m=list.appendChild(document.createElement('span'));m.className='mut';
@@ -1150,22 +1281,29 @@ async function offer(to,dest){
         if(!G||G.p[who].trip||!canAct(who))return;choose(t,'rail');const i=sel.stops.findIndex(x=>x.name===stop.name);map.closePopup();if(i>=0)ride(i);
       });
     }
+    for(const{t,stop}of ferries){
+      const op=t.routeShortName||t.agencyName||'Ferry';
+      addRow(`${t.fallback?'~ ':''}Ferry (${op})`,`${hm(Date.parse(t.place.departure))}–${hm(Date.parse(stop.arrival))}`,()=>{
+        if(!G||G.p[who].trip||!canAct(who))return;choose(t,'ferry');const i=sel.stops.findIndex(x=>x.name===stop.name);map.closePopup();if(i>=0)ride(i);
+      });
+    }
     for(const it of ok){
-      const buses=it.legs.filter(l=>l.mode==='BUS').map(l=>l.routeShortName).filter(Boolean).join(' → ');
-      addRow(buses?'Bus '+buses:'Bus',`${hm(Date.parse(it.startTime))}–${hm(Date.parse(it.endTime))}`,async()=>{
+      const hasFerry=it.legs.some(l=>l.mode==='FERRY');
+      const modes=it.legs.filter(l=>l.mode==='BUS'||l.mode==='FERRY').map(l=>(l.mode==='FERRY'?'Ferry':'Bus')+(l.routeShortName?' '+l.routeShortName:'')).join(' → ');
+      addRow(modes||(hasFerry?'Ferry':'Bus'),`${hm(Date.parse(it.startTime))}–${hm(Date.parse(it.endTime))}`,async()=>{
         if(!G||G.p[who].trip||!canAct(who)||Date.parse(it.endTime)<utcNow())return;
-        if(who==='S'&&!(await checkJammedDoor(buses?'Bus '+buses:'bus'))){map.closePopup();return}
+        if(who==='S'&&!(await checkJammedDoor(modes||'transit'))){map.closePopup();return}
         if(!G||G.p[who].trip||!canAct(who)||Date.parse(it.endTime)<utcNow())return;
         const curPos=who==='S'?SDOC.pos:G.p.H.pos;
         const path=[{ll:curPos,t:utcNow()},...it.legs.flatMap(l=>timed(decode(l.legGeometry),[anchor(l.from,l.startTime),anchor(l.to,l.endTime)]))];
-        const n=it.legs.findIndex(l=>l.mode==='BUS'), bus=it.legs[n], reach=n?Date.parse(it.legs[n-1].endTime):utcNow();
-        const lead=[{ll:curPos,t:utcNow()},...path.filter(x=>x.t<reach).slice(1),{ll:[bus.from.lat,bus.from.lon],t:reach}];
-        const anchors=[anchor(bus.from,bus.startTime),...it.legs.filter(l=>l.mode==='BUS').flatMap(l=>[...(l.intermediateStops||[]),l.to]).map(x=>anchor(x,x.arrival))];
-        const tr={path,lead,reach,anchors,dep:Date.parse(bus.startTime),kind:'bus',label:'your bus destination'};
-        const msg=`${who==='S'?'Seeker set off':'Set off'} ${buses?'by bus ('+buses+')':'on foot'}.`;
+        const n=it.legs.findIndex(l=>l.mode==='BUS'||l.mode==='FERRY'), leg0=it.legs[n], reach=n?Date.parse(it.legs[n-1].endTime):utcNow();
+        const lead=[{ll:curPos,t:utcNow()},...path.filter(x=>x.t<reach).slice(1),{ll:[leg0.from.lat,leg0.from.lon],t:reach}];
+        const anchors=[anchor(leg0.from,leg0.startTime),...it.legs.filter(l=>l.mode==='BUS'||l.mode==='FERRY').flatMap(l=>[...(l.intermediateStops||[]),l.to]).map(x=>anchor(x,x.arrival))];
+        const tr={path,lead,reach,anchors,dep:Date.parse(leg0.startTime),kind:hasFerry?'ferry':'bus',label:hasFerry?'your ferry destination':'your bus destination'};
+        const msg=`${who==='S'?'Seeker set off':'Set off'} via ${modes||'transit'}.`;
         sel=null;map.closePopup();
         if(who==='S')seekerMutate(s=>{s.trip=tr},msg);
-        else{if(hideSt?.kind==='tube')rememberMetro(G.p.H,hideSt.ll,hideSt.name);G.p.H.trip=tr;log(msg,true);render()}
+        else{if(hideSt?.kind==='tube')rememberMetro(G.p.H,hideSt.ll,hideSt.name);else if(hideSt?.kind==='ferry')rememberPort(G.p.H,hideSt.ll,hideSt.name);G.p.H.trip=tr;log(msg,true);render()}
       });
     }
     if(pop.isOpen())pop.update();
@@ -1393,7 +1531,7 @@ function prepareTransitForPause(who,now){
   if(tr.dep&&now<tr.dep){
     if(now<tr.reach)p.trip={walk:true,path:tr.lead,label:'the station or stop'};
     else{p.pos=tr.lead.at(-1).ll;p.trip=null}
-    if(who==='S'&&tr.kind!=='bus')G.trains=Math.max(0,G.trains-1);
+    if(who==='S'&&tr.kind!=='bus'&&tr.kind!=='ferry')G.trains=Math.max(0,G.trains-1);
     log(`${who==='S'?'Seeker’s':'Your'} unboarded ride was cancelled for pause.`,who==='H');
     return null;
   }
@@ -1587,7 +1725,7 @@ function bookedPanel(p){
   const isBlocked=ROLE==='S'&&!p.trip&&canAct('S')&&blocked('board');
   return`<h2>Booked connections (${list.length})</h2>`+list.map((r,idx)=>{
     const atSt=!p.trip&&nearResStation(p.pos,r);
-    const destName=r.kind==='rail'?station(r.anchors.at(-1).ll).n:r.label;
+    const _endLL=r.anchors.at(-1).ll, _st=station(_endLL), destName=(r.kind==='rail'&&km(_endLL,_st.ll)<=1.5)?_st.n:r.label;
     let note='Auto-boards on arrival';
     if(atSt&&isBlocked)note='At station — blocked by curse until cleared';
     else if(atSt&&needJam)note='At station — roll Jammed Door to board!';
@@ -1605,7 +1743,11 @@ function bookedPanel(p){
   }).join('');
 }
 function departures(p,mine){
-  const here=peek||station(p.pos), ll=tab==='rail'||peek?here.ll:p.pos, atStation=peek||km(p.pos,here.ll)<=.5;
+  const nearUkSt=station(p.pos), nearAbroadHub=typeof transitHub==='function'?transitHub(p.pos):null;
+  const nearPort=typeof port==='function'?port(p.pos):null;
+  const atUkSt=km(p.pos,nearUkSt.ll)<=.5, atHub=!!(nearAbroadHub&&km(p.pos,nearAbroadHub.ll)<=.8), atPort=!!(nearPort&&km(p.pos,nearPort.ll)<=5);
+  const here=peek||(tab==='ferry'?(atPort?nearPort:{n:'Ferries near you',ll:p.pos}):tab==='rail'?(atUkSt?nearUkSt:atHub?nearAbroadHub:{n:'Trains near you',ll:p.pos}):{n:'Stops near you',ll:p.pos});
+  const ll=peek?peek.ll:(tab==='rail'&&atUkSt?nearUkSt.ll:tab==='ferry'&&atPort?nearPort.ll:p.pos);
   const canBook=!G.over&&canAct(ROLE);
   const reserveMode=!!(peek||p.trip);
   // Seeker can board trains freely even while waiting for an offline Hider to answer a question!
@@ -1615,8 +1757,7 @@ function departures(p,mine){
   const slot=queryAt?Math.floor(queryAt/60000):'now';
   const bKey=`${tab}|${ll}|${slot}`;
   let h=`<h2><span class="tag">${reserveMode&&canBook?'EARLY BOOKING':'REAL TIMETABLE'}</span>Departures</h2><div class="q">${Object.entries(TABS).map(([k,v])=>`<button data-do="tab" data-v="${k}" class="${k===tab?'on':''}">${v[0]}</button>`).join('')}</div>`;
-  h+=`<p><b>${esc(peek||tab==='rail'?here.n:'Stops near you')}</b>${peek?` ${canBook?'(early booking)':'(viewing only)'} <button data-do="mine">${p.trip?'Close board':'Back to my location'}</button>`:''}</p>`;
-  if(tab==='rail'&&!atStation)return h+'<p class="mut">You are not at a National Rail station. Switch to Tube &amp; tram, or walk/bus to a rail station.</p>';
+  h+=`<p><b>${esc(here.n)}</b>${peek?` ${canBook?'(early booking)':'(viewing only)'} <button data-do="mine">${p.trip?'Close board':'Back to my location'}</button>`:''}</p>`;
   h+=`<div class="time-bar"><span class="mut">From <b class="mono">${queryAt?uk(queryAt):'now'}</b></span><div class="q" style="margin:0"><button data-do="btime" data-v="now" ${!queryAt?'disabled':''}>Now</button>${etaHere?`<button data-do="btime" data-v="eta" ${queryAt&&Math.abs(queryAt-etaHere)<60000?'disabled':''}>Arrival (${hm(etaHere)})</button>`:''}<button data-do="btime" data-v="-30" ${!queryAt?'disabled':''}>−30m</button><button data-do="btime" data-v="+30">+30m</button><button data-do="btime" data-v="+60">+1h</button></div></div>`;
   if(!board||board.key!==bKey||utcNow()-board.at>60000)load(ll,tab,queryAt);
   const bookedIds=new Set([...(p.res||[]).map(r=>r.id),...(p.trip?.id?[p.trip.id]:[])]);
@@ -1633,19 +1774,18 @@ function departures(p,mine){
       const arrMs=Date.parse(x.arrival);
       const pastLim=hiding()&&arrMs>deadline();
       const outZ=depOutZone||(hiderSeek&&km([x.lat,x.lon],G.zone.ll)>G.zoneR);
-      const noHideSt=ROLE==='H'&&hiding()&&sel.kind==='bus'&&!hideStationFor([x.lat,x.lon],p);
       const act=reserveMode?'reserve':'ride';
+      const isAbroad=abroad(x);
       let why='';
-      if(abroad(x))why='Outside UK';
-      else if(tooFar(x))why='Over 10 km';
+      if(tooFar(x))why='Over 10 km';
       else if(pastLim)why='Past deadline';
       else if(outZ)why='Outside zone';
-      else if(noHideSt)why=sel.checkingMetros?'Checking…':'No rail/metro';
       else if(already)why='Booked';
       else if(missedConn)why='Before arr';
       else if(fullQ)why='Max booked';
       const ok=reserveMode?(canBook&&!why&&sel.dep>utcNow()):(live&&!why);
-      return`<button data-do="${act}" data-v="${i}" ${!ok?'disabled':''}><b>●</b><span>${esc(x.name)}</span><span>${why||(ok?(reserveMode?'Reserve':'Get off'):'')}</span><small>arr ${uk(Date.parse(x.scheduledArrival))}${late(x.arrival,x.scheduledArrival)}${x.scheduledDeparture?', dep '+uk(Date.parse(x.scheduledDeparture)):''}</small></button>`;
+      const goLbl=reserveMode?(isAbroad&&ROLE==='H'&&hiding()?'Reserve (transit)':'Reserve'):(isAbroad&&ROLE==='H'&&hiding()?'Get off (transit)':'Get off');
+      return`<button data-do="${act}" data-v="${i}" ${!ok?'disabled':''}><b>●</b><span>${esc(x.name)}</span><span>${why||(ok?goLbl:'')}</span><small>arr ${uk(Date.parse(x.scheduledArrival))}${late(x.arrival,x.scheduledArrival)}${x.scheduledDeparture?', dep '+uk(Date.parse(x.scheduledDeparture)):''}${isAbroad?' · outside UK':''}</small></button>`;
     }).join('')+'</div>';
   }
   if(board.error)h+=`<p class="mut">${esc(board.error)}</p>`;
@@ -1653,10 +1793,11 @@ function departures(p,mine){
   if(!board.list.length)return h+'<p class="mut">No departures found here for this time.</p>';
   const cursed=live&&G.phase==='seek'&&blocked('board');
   const curseMsg=(G.jam||0)>utcNow()?`Jammed Door: blocked from boarding until ${uk(G.jam)}.`:'Cursed: no boarding until the curse is cleared.';
-  return h+(cursed?`<p class="alert">${curseMsg}</p>`:'')+`<div class="board">${board.list.map((t,i)=>{
+  const hasFb=tab==='ferry'&&board.list.some(t=>t.fallback);
+  return h+(cursed?`<p class="alert">${curseMsg}</p>`:'')+(hasFb?'<p class="mut" style="margin:-2px 0 6px">Sailings marked <b>Est. fallback</b> use approximate crossing schedules because the live ferry feed returned no sailings for that route.</p>':'')+`<div class="board">${board.list.map((t,i)=>{
     const end=t.nextStops.at(-1), depMs=Date.parse(t.place.departure);
     const isB=bookedIds.has(t.tripId), tooEarly=reserveMode&&etaHere&&depMs<etaHere;
-    const status=isB?'Booked':tooEarly?'Before arr':(!t.realTime?'Timetabled':late(t.place.departure,t.place.scheduledDeparture)||'On time');
+    const status=isB?'Booked':tooEarly?'Before arr':(t.fallback?'Est. fallback':!t.realTime?'Timetabled':late(t.place.departure,t.place.scheduledDeparture)||'On time');
     return`<button data-do="pick" data-v="${i}" ${cursed?'disabled':''}><b>${uk(Date.parse(t.place.scheduledDeparture))}</b><span><em>${esc(number(t))}</em> ${esc(t.headsign)}</span><span>${status}</span><small>arr ${uk(Date.parse(end.scheduledArrival))} at ${esc(end.name)}${t.place.track?', plat '+esc(t.place.track):''}, ${esc(tab==='rail'?t.agencyName||'':t.place.name)}</small></button>`}).join('')}</div>`;
 }
 
@@ -1670,7 +1811,7 @@ function clock(){
   const syncEl=$('utcSync');
   if(syncEl)syncEl.textContent=utcSynced?'':' (syncing…)';
   if(!G){el.textContent='00:00:00';el.className='';return}
-  const t=G.phase==='hide'?'Hide '+hms(G.hideStart+HIDE-nowMs()):hms((G.over||(G.moveUntil?G.moveAt:nowMs()))-G.seekStart);
+  const t=G.phase==='hide'?'Hide '+hms(G.hideStart+hideDurMs()-nowMs()):hms((G.over||(G.moveUntil?G.moveAt:nowMs()))-G.seekStart);
   el.textContent=G.paused?'PAUSED · '+t:G.pausing?'PAUSING · '+t:t;
   el.className=G.paused||G.pausing?'clock-paused':'';
 }
@@ -1695,17 +1836,18 @@ function render(forceDom){
         h=`<div class="pin-lock"><h2>Hider screen locked · <span class="mono">${esc(ROOM)}</span></h2>
           <p>This room is already active and its Hider data is <b>AES-256 encrypted</b>. Enter the Hider PIN to unlock and resume on this device.</p>
           <div class="q" style="margin:10px 0"><input id="unlockPinInput" class="mono" type="password" inputmode="numeric" maxlength="32" placeholder="Enter Hider PIN" autocomplete="off" spellcheck="false" style="flex:1;min-width:140px"><button class="btn-h" data-do="unlockpin">Unlock Hider</button></div>
-          ${hiderPinErr?`<p class="alert" style="margin-top:8px">${esc(hiderPinErr)}</p>`:''}
+          ${hiderPinErr?`<p class="alert" style="margin-top:8px">${esc(hiderPinErr)}</p><div class="q" style="margin-top:6px"><button data-do="retrycloud">Retry cloud</button></div>`:''}
           <p class="mut" style="margin-top:12px">Are you the Seeker? <a href="seeker.html?room=${encodeURIComponent(ROOM)}">Open Seeker screen for ${esc(ROOM)} →</a></p>
           <p class="mut"><a href="index.html">Back to lobby</a></p></div>`;
       }else if(!cloudChecked){
-        h=`<h2>Room <span class="mono">${esc(ROOM)}</span></h2><p>Checking cloud for an existing saved game in room <b class="mono">${esc(ROOM)}</b>…</p><p class="mut">If you started this game on another device, it will resume automatically in a moment.</p>`;
+        h=`<h2>Room <span class="mono">${esc(ROOM)}</span></h2><p>Checking cloud for an existing saved game in room <b class="mono">${esc(ROOM)}</b>…</p><p class="mut">If you started this game on another device, it will resume automatically.</p><div class="q" style="margin-top:10px"><button data-do="retrycloud">Retry cloud</button><button data-do="skipcloud">Continue now</button></div>`;
       }else{
         const defPin=HIDER_PIN||genPin();
         if(!HIDER_PIN)saveHiderPin(defPin);
-        h=`<h2>Host room <span class="mono">${esc(ROOM)}</span></h2><p>Share the Seeker link or room code <b class="mono">${esc(ROOM)}</b> with the Seeker.</p><p class="mut">Both players start at London King’s Cross. Your Hider state is encrypted in the cloud with the PIN below so the Seeker cannot open the Hider screen.</p>
+        h=`<h2>Host room <span class="mono">${esc(ROOM)}</span></h2><p>Share the Seeker link or room code <b class="mono">${esc(ROOM)}</b> with the Seeker.</p><p class="mut">Both players start at London King’s Cross. Ferries and international transit (e.g. via Ireland or Europe) are enabled to reach anywhere in the UK — hiding is UK-only. Your Hider state is encrypted in the cloud with the PIN below so the Seeker cannot open the Hider screen.</p>
+          <label class="lobby-field" style="margin:10px 0">Max hiding time <select id="hideHours"><option value="10" selected>10 hours (anywhere in UK &amp; NI)</option><option value="8">8 hours</option><option value="6">6 hours</option><option value="4">4 hours</option><option value="2">2 hours</option><option value="1">1 hour (quick game)</option></select></label>
           <label class="lobby-field" style="margin:10px 0">Hider PIN (private — saved on this device) <input id="startPinInput" class="mono" maxlength="32" value="${esc(defPin)}" autocomplete="off" spellcheck="false"></label>
-          <button class="btn-h" data-do="start">Start the 4-hour hiding period</button>`;
+          <button class="btn-h" data-do="start" id="startBtn">Start hiding period (up to 10 hrs)</button>`;
       }
     }else if(!ROOM){
       h=`<h2>Join as Seeker</h2><p>Enter the room code from the Hider screen.</p><p><input id="joinRoomInput" class="mono" placeholder="Room code" maxlength="10" autocomplete="off"> <button data-do="joinroom">Join</button></p><p class="mut"><a href="index.html">Back to lobby</a></p>`;
@@ -1744,11 +1886,11 @@ function render(forceDom){
       sh=`<div class="pin-lock pin-lock-s"><h2>Seeker screen locked · <span class="mono">${esc(ROOM)}</span></h2>
         <p>Seeker controls for this room are protected by a <b>Seeker PIN</b> (ECDSA-signed). Enter the Seeker PIN to unlock and continue seeking on this device.</p>
         <div class="q" style="margin:10px 0"><input id="unlockPinInput" class="mono" type="password" inputmode="numeric" maxlength="32" placeholder="Enter Seeker PIN" autocomplete="off" spellcheck="false" style="flex:1;min-width:140px"><button class="btn-s" data-do="unlockpin">Unlock Seeker</button></div>
-        ${seekerPinErr?`<p class="alert" style="margin-top:8px">${esc(seekerPinErr)}</p>`:''}
+        ${seekerPinErr?`<p class="alert" style="margin-top:8px">${esc(seekerPinErr)}</p><div class="q" style="margin-top:6px"><button data-do="retrycloud">Retry cloud</button></div>`:''}
         <p class="mut" style="margin-top:12px">Are you the Hider? <a href="hider.html?room=${encodeURIComponent(ROOM)}">Open Hider screen for ${esc(ROOM)} →</a></p>
         <p class="mut"><a href="index.html">Back to lobby</a></p></div>`;
     }else if(!cloudChecked){
-      sh=`<h2>Room <span class="mono">${esc(ROOM)}</span></h2><p>Checking cloud for Seeker PIN &amp; saved state in room <b class="mono">${esc(ROOM)}</b>…</p><p class="mut">If you joined this game on another device, it will sync automatically in a moment.</p>`;
+      sh=`<h2>Room <span class="mono">${esc(ROOM)}</span></h2><p>Checking cloud for Seeker PIN &amp; saved state in room <b class="mono">${esc(ROOM)}</b>…</p><p class="mut">If you joined this game on another device, it will sync automatically.</p><div class="q" style="margin-top:10px"><button data-do="retrycloud">Retry cloud</button><button data-do="skipcloud">Continue now</button></div>`;
     }else{
       const defSPin=SEEKER_PIN||genPin();
       sh=`<div class="pin-lock pin-lock-s"><h2>Join as Seeker · <span class="mono">${esc(ROOM)}</span></h2>
@@ -1768,7 +1910,7 @@ function render(forceDom){
   let h=`<p class="mut">UTC time <span id="ukTime" class="mono"></span><span id="utcSync"></span>${G.pausedTotal?` · Total paused ${durText(G.pausedTotal)}`:''}</p>`+pinBox+pauseBanner()+`<h2>${hider?'Hider':'Seeker'}</h2>`;
   if(G.over)h+='<p>Game over.</p>';
   else if(p.trip){
-    const endPt=p.trip.path.at(-1), destSt=p.trip.kind==='tube'?{ll:endPt.ll,n:p.trip.label,kind:'tube'}:station(endPt.ll), canPlanOnward=canAct(ROLE)&&(p.trip.kind==='tube'||km(endPt.ll,destSt.ll)<=1.5)&&(p.res||[]).length<MAX_RES;
+    const endPt=p.trip.path.at(-1), nearEndSt=station(endPt.ll), isUkRailDest=p.trip.kind==='rail'&&km(endPt.ll,nearEndSt.ll)<=1.5, destSt=isUkRailDest?nearEndSt:{ll:endPt.ll,n:p.trip.label,kind:p.trip.kind}, canPlanOnward=canAct(ROLE)&&(p.trip.kind==='rail'||p.trip.kind==='tube'||p.trip.kind==='ferry'||km(endPt.ll,nearEndSt.ll)<=1.5)&&(p.res||[]).length<MAX_RES;
     const rem=Math.max(0,endPt.t-nowMs());
     h+=`<div class="alert">${G.paused?'Journey frozen — ':''}Travelling to ${esc(p.trip.label)}${G.paused?` (${durText(rem)} left on resume)`:`, arriving ${uk(endPt.t)}`}.${!G.paused&&p.trip.dep>nowMs()?` Departs ${uk(p.trip.dep)}.`:''}${!G.paused&&!G.pausing?`<div class="q" style="margin:8px 0 0">${p.trip.dep>nowMs()?'<button data-do="cancel">Cancel this ride</button>':''}${canPlanOnward?`<button class="btn-s" data-do="plan">Book onward from ${esc(destSt.n)}</button>`:''}</div>`:''}</div>`;
   }
@@ -1779,14 +1921,14 @@ function render(forceDom){
   if(!G.over)h+=bookedPanel(p);
   if(G.phase==='hide'){
     if(hider){
-      const hs=hideStationFor(p.pos,p), okHide=canHideHere(p.pos,p), pastEnd=nowMs()>G.hideStart+HIDE;
-      if((!hs||hs.d>0.25)&&!p.trip)findMetroNear(p.pos).then(m=>{if(m&&G&&(!hs||m.d<hs.d)){rememberMetro(G.p.H,m.ll,m.name);save();render()}});
-      const hideWarn=okHide?'':!hs?`<p class="alert">${pastEnd?'Time is up, but you':'You'} can’t hide here. Travel within 2 km of a National Rail or metro/tube station (bus stops don’t count)${pastEnd?'; seeking starts once you are in range':''}.</p>`:`<p class="alert">${pastEnd?'Time is up, but you':'You'} can’t hide here. Choose a rail or metro/tube station more than 2 km from King’s Cross${pastEnd?'; seeking starts when you arrive':''}.</p>`;
-      h+=`<p>Board a train or metro/tube below, or click the map to walk or take a bus. Stay within 2 km of a National Rail or metro/tube station (buses don’t count as hiding stations).</p>${hs?`<p class="mut">Hiding station: <b>${esc(hs.name)}</b> (${hs.d.toFixed(2)} km away)</p>`:''}<button data-do="seek" ${off||(!okHide?'disabled':'')}>Finish hiding early</button>${hideWarn}`;
+      const inUkNow=inUK(p.pos), hs=hideStationFor(p.pos,p), okHide=canHideHere(p.pos,p), pastEnd=nowMs()>G.hideStart+hideDurMs();
+      if(inUkNow&&(!hs||hs.d>0.25)&&!p.trip)findMetroNear(p.pos).then(m=>{if(m&&G&&(!hs||m.d<hs.d)){rememberMetro(G.p.H,m.ll,m.name);save();render()}});
+      const hideWarn=okHide?'':!inUkNow?`<p class="alert">${pastEnd?'Time is up, but you are':'You are'} outside the UK (${esc(gbCountry(p.pos))}) — transiting abroad is allowed, but you can only hide in the UK (England, Scotland, Wales, or Northern Ireland)${pastEnd?'; seeking starts once you reach a valid UK spot':''}.</p>`:!hs?`<p class="alert">${pastEnd?'Time is up, but you':'You'} can’t hide here. Travel within 2 km of a UK rail/metro station or UK ferry port (bus stops don’t count)${pastEnd?'; seeking starts once you are in range':''}.</p>`:`<p class="alert">${pastEnd?'Time is up, but you':'You'} can’t hide here. Choose a UK rail/metro station or UK ferry port more than 2 km from King’s Cross${pastEnd?'; seeking starts when you arrive':''}.</p>`;
+      h+=`<p>Board a train, metro/tube or ferry below, or click the map to walk or take a bus. You may transit abroad (e.g. via Ireland or Europe), but you can only hide within 2 km of a <b>UK</b> rail/metro station or ferry port.</p>${hs?`<p class="mut">Hiding station: <b>${esc(hs.name)}</b> (${hs.d.toFixed(2)} km away)</p>`:''}<button data-do="seek" ${off||(!okHide?'disabled':'')}>Finish hiding early</button>${hideWarn}`;
     }
-    else h+=`<p class="alert">${G.paused?'Hiding period paused — timer will resume when both players agree.':`Hiding period in progress. Wait at London King’s Cross — you can move at ${uk(G.hideStart+HIDE)} (or when the Hider finishes early).`}</p>`;
+    else h+=`<p class="alert">${G.paused?'Hiding period paused — timer will resume when both players agree.':`Hiding period in progress. Wait at London King’s Cross — you can move at ${uk(G.hideStart+hideDurMs())} (or when the Hider finishes early).`}</p>`;
   }else if(hider){
-    if(G.moveUntil)h+=`<p class="alert">Move card active until ${uk(G.moveUntil)}. Travel within 2 km of a National Rail or metro/tube station; the Seeker is frozen.${!canHideHere(p.pos,p)?' (You must be within 2 km of a valid rail or metro/tube station more than 2 km from King’s Cross to settle.)':''}</p>`;
+    if(G.moveUntil)h+=`<p class="alert">Move card active until ${uk(G.moveUntil)}. You may transit anywhere, but must settle inside the UK within 2 km of a UK rail/metro station or UK ferry port; the Seeker is frozen.${!canHideHere(p.pos,p)?(inUK(p.pos)?' (You must be within 2 km of a valid UK rail/metro station or ferry port more than 2 km from King’s Cross to settle.)':' (Currently outside the UK — travel back to the UK to settle.)'):''}</p>`;
     const outZoneNow=!G.locked&&!G.moveUntil&&G.zone&&km(where(p),G.zone.ll)>G.zoneR;
     h+=(G.locked?'<p class="alert">Endgame: your spot is locked.</p>':G.moveUntil?'':`${outZoneNow?`<p class="alert">You are outside your ${G.zoneR} km hiding zone (${esc(G.zone.name||'station')}).</p>`:`<p>Click the map to walk within your ${G.zoneR} km zone.</p>`}<button data-do="lock" ${G.paused||G.pausing||outZoneNow?'disabled':''}>Lock my hiding spot</button>`)+hiderPanel();
   }else{
@@ -1794,7 +1936,12 @@ function render(forceDom){
     else h+=`<p>Click the map to walk (4.5 km/h) or take a bus. Get within 250 m of the Hider on foot to win.</p>`;
     if(q)h+='<div class="alert">Question sent to the cloud — waiting for the Hider to answer. You can keep travelling meanwhile!</div>';
   }
-  if(mine&&!G.over&&!p.trip&&(ROLE==='S'||!q)){const st=station(p.pos);if(km(p.pos,st.ll)>.3)h+=`<p><button data-do="walk">Route to ${esc(st.n)} station</button></p>`}
+  if(mine&&!G.over&&!p.trip&&(ROLE==='S'||!q)){
+    const st=station(p.pos), sd=km(p.pos,st.ll);
+    const hub=typeof transitHub==='function'?transitHub(p.pos):null, hd=hub?km(p.pos,hub.ll):Infinity;
+    if(hd<sd&&hd>.3&&hd<=20)h+=`<p><button data-do="walkhub">Route to ${esc(hub.n)} (transit hub)</button></p>`;
+    else if(sd>.3&&sd<=25)h+=`<p><button data-do="walk">Route to ${esc(st.n)} station</button></p>`;
+  }
   if(!G.paused&&!G.pausing&&(peek||(!G.over&&!p.trip&&(hiding()||!hider))))h+=departures(p,mine);
   if(!hider&&G.phase==='seek'&&!G.over)h+=deck();
   h+=`<p class="mut">Train data: <a href="https://transitous.org/sources/" target="_blank">Transitous and its sources</a>.</p>${hider?'<button data-do="reset">New game</button>':'<button data-do="leave">Leave room</button>'}`;
@@ -1826,14 +1973,17 @@ function tick(){
       const last=tr.path.at(-1);
       if(effNow>=last.t){
         p.from=tr.path.at(-2)?.ll;p.pos=last.ll;p.arrived=last.t;p.trip=null;changed=true;
-        if(k==='H'&&(tr.kind==='tube'||(tr.kind==='rail'&&km(last.ll,station(last.ll).ll)>0.35)))rememberMetro(p,last.ll,tr.label);
+        if(k==='H'&&inUK(last.ll)){
+          if(tr.kind==='ferry')rememberPort(p,last.ll,tr.label);
+          else if(tr.kind==='tube'||(tr.kind==='rail'&&km(last.ll,station(last.ll).ll)>0.35))rememberMetro(p,last.ll,tr.label);
+        }
         if(k==='H'&&(G.phase==='hide'||G.moveUntil))log(`Arrived at ${tr.label}.`,true);
       }else if(k==='H'&&tr.id&&!pauseNow&&now-tr.checked>60000)refresh(tr,'H');
     }
     if(pauseNow)return finishPause(effNow);
     if(!G.pausing){
       if(tryAutoBoardHider(now))changed=true;
-      if(G.phase==='hide'&&now>=G.hideStart+HIDE&&!G.p.H.trip&&canHideHere(G.p.H.pos,G.p.H))return beginSeek();
+      if(G.phase==='hide'&&now>=G.hideStart+hideDurMs()&&!G.p.H.trip&&canHideHere(G.p.H.pos,G.p.H))return beginSeek();
       if(G.moveUntil&&now>=G.moveUntil&&!G.p.H.trip&&canHideHere(G.p.H.pos,G.p.H)){
         G.p.H.res=[];settleHideStation(G.p.H.pos);G.seekStart+=now-G.moveAt;G.moveUntil=0;log('Hider has settled. The seeker may move again.');changed=true;
       }
@@ -1972,6 +2122,8 @@ $('panel').onclick=e=>{
   if(act==='claimseeker')return claimSeekerWithPin($('claimPinInput')?.value);
   if(act==='copypin'){const p=activeRolePin()||'';return navigator.clipboard?.writeText(p).then(()=>{b.textContent='Copied!';setTimeout(()=>b.textContent='Copy PIN',1500)}).catch(()=>window.prompt(`${ROLE==='H'?'Hider':'Seeker'} PIN:`,p))}
   if(act==='dismisspin'){pinBanner='';return render(true)}
+  if(act==='retrycloud'){wakeCloud(false);return render(true)}
+  if(act==='skipcloud'){markCloudChecked();return render(true)}
   if(act==='start')return start();
   if(act==='reset')return window.confirm('End this game and start again?')&&reset();
   if(act==='leave')return window.confirm('Leave this room and return to the lobby?')&&(location.href='index.html');
@@ -1999,17 +2151,19 @@ $('panel').onclick=e=>{
   if(act==='plan'){
     const tr=G.p[ROLE]?.trip, end=tr?.path?.at(-1);
     if(end){
-      const isTube=tr.kind==='tube';
-      peek=isTube?{ll:end.ll,n:tr.label,kind:'tube'}:station(end.ll);
-      boardAt=end.t;tab=isTube?'tube':'rail';sel=null;highlight();render(true);
+      const nearSt=station(end.ll), isUkSt=km(end.ll,nearSt.ll)<=1.5;
+      const isTube=tr.kind==='tube', isFerry=tr.kind==='ferry';
+      peek=(!isTube&&!isFerry&&isUkSt)?nearSt:{ll:end.ll,n:tr.label,kind:tr.kind};
+      boardAt=end.t;tab=isTube?'tube':(isFerry&&!isUkSt?'ferry':'rail');sel=null;highlight();render(true);
     }
   }
   if(act==='planres'){
     const r=(G.p[ROLE]?.res||[]).find(x=>x.rid===v);
     if(r){
-      const end=r.anchors.at(-1), isTube=r.kind==='tube';
-      peek=isTube?{ll:end.ll,n:r.label,kind:'tube'}:station(end.ll);
-      boardAt=r.arr;tab=isTube?'tube':'rail';sel=null;highlight();render(true);
+      const end=r.anchors.at(-1), nearSt=station(end.ll), isUkSt=km(end.ll,nearSt.ll)<=1.5;
+      const isTube=r.kind==='tube', isFerry=r.kind==='ferry';
+      peek=(!isTube&&!isFerry&&isUkSt)?nearSt:{ll:end.ll,n:r.label,kind:r.kind};
+      boardAt=r.arr;tab=isTube?'tube':(isFerry&&!isUkSt?'ferry':'rail');sel=null;highlight();render(true);
     }
   }
   if(act==='unres')cancelRes(v);
@@ -2019,6 +2173,7 @@ $('panel').onclick=e=>{
   if(act==='ride'){highlight();ride(+v)}
   if(act==='reserve'){highlight();reserve(+v)}
   if(act==='walk')offer(station(G.p[ROLE].pos).ll);
+  if(act==='walkhub'&&typeof transitHub==='function'){const h=transitHub(G.p[ROLE].pos);offer(h.ll,h)}
   if(act==='cancel')cancelRide();
   if(act==='off')getOff(+v);
   if(act==='lock'&&ROLE==='H'){lockHider('The hider has chosen a hiding spot.',true);render(true)}
@@ -2069,6 +2224,7 @@ $('panel').onmouseover=e=>{const b=e.target.closest('[data-do="pick"],[data-do="
   highlight(!b?null:b.dataset.do==='pick'?board?.list?.[v]:sel&&{tripId:sel.t.tripId,place:sel.t.place,nextStops:sel.stops.slice(0,v+1)});showPreview(e.target.closest('[data-q]')?.dataset.q);showCurseTip(e.target.closest('[data-curse]'))};
 $('panel').onkeydown=e=>{if(e.key==='Enter'&&e.target.id==='unlockPinInput'){if(ROLE==='H')unlockHiderWithPin(e.target.value);else unlockSeekerWithPin(e.target.value)}if(e.key==='Enter'&&e.target.id==='claimPinInput')claimSeekerWithPin(e.target.value)};
 $('panel').onchange=e=>{
+  if(e.target.id==='hideHours'){const sb=$('startBtn');if(sb)sb.textContent=`Start hiding period (up to ${e.target.value} hr${e.target.value==='1'?'':'s'})`;return}
   if(e.target.id==='gild'&&e.target.value&&ROLE==='H'&&!G.paused&&!G.pausing){G.gilded=e.target.value;G.gildPick=false;save();render(true)}
   if(e.target.id==='ban'&&e.target.value&&ROLE==='H'&&!G.paused&&!G.pausing){G.banned.push(e.target.value);G.banPick--;save();render(true)}
   if(e.target.id==='photo'&&e.target.files[0]&&ROLE==='H')sendPhoto(e.target.files[0]);
