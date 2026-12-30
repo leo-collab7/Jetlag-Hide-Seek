@@ -643,66 +643,343 @@ const nearKnownPort=(ll,maxKm=20)=>typeof PORTS!=='undefined'&&PORTS.some(p=>km(
 const abroad=x=>!inUK([x.lat,x.lon]);
 // feeds disagree on where St Pancras is, so London's international trains are placed there by their route
 const home=t=>{const ll=[t.place.lat,t.place.lon];return t.nextStops.some(abroad)&&km(ll,STP.ll)<1?'STP':station(ll).c};
-const fbTrips=new Map();
-function buildFallbackFerrySailings(ll,fromMs){
-  if(typeof PORTS==='undefined'||typeof FERRY_ROUTES==='undefined')return[];
-  const nearP=PORTS.filter(p=>km(ll,p.ll)<=5).sort((a,b)=>km(ll,a.ll)-km(ll,b.ll));
-  if(!nearP.length)return[];
-  const byCode=Object.fromEntries(PORTS.map(p=>[p.c,p]));
-  const srcCodes=new Set(nearP.map(p=>p.c));
+// Real OpenStreetMap route=ferry timings (non-live, zero synthetic/guessed schedules) + optional Google Maps Routes API
+const osmFerryCache=new Map(), gmapsFerryCache=new Map();
+let lastOsmFerryList=[], lastOsmSlots=[], lastGmapsItems=[];
+const osmFerryKey=ll=>`${ll[0].toFixed(2)},${ll[1].toFixed(2)}`;
+const gmapsTransitUrl=(a,b)=>`https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(a[0].toFixed(5)+','+a[1].toFixed(5))}&destination=${encodeURIComponent(b[0].toFixed(5)+','+b[1].toFixed(5))}&travelmode=transit`;
+const gmapsPlaceUrl=(ll,q)=>`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent((q||'ferry terminal')+' '+ll[0].toFixed(4)+','+ll[1].toFixed(4))}`;
+const getGmapsKey=()=>{try{return(localStorage.getItem('hideseek_gmaps_key')||'').trim()}catch{return''}};
+
+let gmapsLibPromise=null, gmapsLoadedKey='';
+function loadGoogleRoutesLib(){
+  const key=getGmapsKey();
+  if(!key)return Promise.reject(Error('No Google Cloud API key configured'));
+  if(gmapsLibPromise&&gmapsLoadedKey===key)return gmapsLibPromise;
+  gmapsLoadedKey=key;
+  gmapsLibPromise=(async()=>{
+    if(!window.google?.maps?.importLibrary){
+      await new Promise((resolve,reject)=>{
+        const cb='__hsgbGm_'+Date.now();
+        window[cb]=()=>{delete window[cb];resolve()};
+        const s=document.createElement('script');
+        s.src=`https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&v=weekly&loading=async&callback=${cb}`;
+        s.async=true;s.onerror=()=>reject(Error('Failed to load Google Maps JS SDK'));
+        document.head.appendChild(s);
+        setTimeout(()=>reject(Error('Timed out loading Google Maps JS SDK')),10000);
+      });
+    }
+    const lib=await window.google.maps.importLibrary('routes');
+    if(!lib?.Route?.computeRoutes)throw Error('Routes API library unavailable');
+    return lib;
+  })().catch(e=>{gmapsLibPromise=null;throw e});
+  return gmapsLibPromise;
+}
+function gmLatLng(loc){
+  if(!loc)return null;
+  const p=loc.latLng||loc;
+  const lat=typeof p.lat==='function'?p.lat():(p.lat??p.latitude);
+  const lng=typeof p.lng==='function'?p.lng():(p.lng??p.longitude);
+  return(Number.isFinite(lat)&&Number.isFinite(lng))?[+lat.toFixed(5),+lng.toFixed(5)]:null;
+}
+function gmTimeMs(v){
+  if(!v)return 0;
+  if(v instanceof Date)return v.getTime();
+  if(typeof v==='number')return v;
+  const t=Date.parse(v);
+  return Number.isFinite(t)?t:0;
+}
+async function fetchGoogleFerryRoutes(startLL,endLL,fromMs,destFallbackName){
+  const k=`${startLL[0].toFixed(3)},${startLL[1].toFixed(3)}|${endLL[0].toFixed(3)},${endLL[1].toFixed(3)}|${Math.floor(fromMs/300000)}`;
+  const cached=gmapsFerryCache.get(k);
+  if(cached&&cached.state==='ok')return cached.list;
+  const entry={state:'loading',list:[],error:''};
+  gmapsFerryCache.set(k,entry);
+  try{
+    const{Route}=await loadGoogleRoutesLib();
+    const res=await Route.computeRoutes({
+      origin:{lat:startLL[0],lng:startLL[1]},
+      destination:{lat:endLL[0],lng:endLL[1]},
+      travelMode:'TRANSIT',
+      departureTime:new Date(fromMs),
+      computeAlternativeRoutes:true,
+      fields:['durationMillis','legs','path']
+    });
+    const out=[];
+    const seen=new Set();
+    for(const rt of (res?.routes||[])){
+      const leg=rt.legs?.[0];if(!leg)continue;
+      const steps=leg.steps||[];
+      const tSteps=steps.filter(st=>st.transitDetails);
+      if(!tSteps.length)continue;
+      const ferryStep=tSteps.find(st=>/ferry|boat|ship/i.test(String(st.transitDetails?.transitLine?.vehicle?.type||st.transitDetails?.transitLine?.vehicle?.name?.text||st.transitDetails?.transitLine?.name||'')))||tSteps[0];
+      const td=ferryStep.transitDetails, sd=td.stopDetails||td;
+      const dep=gmTimeMs(sd.departureTime||td.departureTime), arr=gmTimeMs(sd.arrivalTime||td.arrivalTime);
+      if(!dep||!arr||arr<=dep)continue;
+      const fromPt=gmLatLng(sd.departureStop?.location)||startLL;
+      const toPt=gmLatLng(sd.arrivalStop?.location)||endLL;
+      const fromName=sd.departureStop?.name||'Ferry terminal';
+      const toName=sd.arrivalStop?.name||destFallbackName||'Destination port';
+      const lineObj=td.transitLine||{};
+      const agency=lineObj.agencies?.[0]?.name||lineObj.name||lineObj.nameShort||'Google Transit';
+      const stepGeom=(ferryStep.path||rt.path||[]).map(gmLatLng).filter(Boolean);
+      const sig=`${dep}|${arr}|${toName}`;
+      if(seen.has(sig))continue;seen.add(sig);
+      out.push({
+        gid:`gmaps:${dep}:${arr}:${toName.slice(0,16)}`,
+        dep,arr,fromName,destName:toName,operator:agency,
+        fromLL:fromPt,endLL:toPt,
+        geom:stepGeom.length>=2?stepGeom:[fromPt,toPt]
+      });
+    }
+    out.sort((a,b)=>a.dep-b.dep);
+    entry.state='ok';entry.list=out;entry.error='';
+    return out;
+  }catch(e){
+    entry.state='err';entry.error=e?.message||'Google Routes request failed';entry.list=[];
+    throw e;
+  }
+}
+function openGmapsKeyDialog(){
+  const d=$('pinDlg');if(!d)return;
+  const cur=getGmapsKey();
+  d.innerHTML=`<h2>Google Maps Routes API (optional)</h2>
+    <p class="mut">OpenStreetMap (<code>route=ferry</code>) works with no key. Paste your own Google Cloud API key to fetch Google Maps scheduled ferry departures in-game (saved <b>only in this browser’s localStorage</b>, never sent to the cloud).</p>
+    <p class="mut">In Google Cloud Console: enable <b>Maps JavaScript API</b> + <b>Routes API</b>, and restrict the key to your GitHub Pages referrer.</p>
+    <label>Google Cloud API key <input id="dlgGmKey" class="mono" type="password" value="${esc(cur)}" placeholder="AIza..." autocomplete="off" spellcheck="false"></label>
+    <div class="dice-act"><button id="dlgGmSave" class="btn-s">Save &amp; Test</button>${cur?'<button id="dlgGmClear">Remove key</button>':''}<button id="dlgGmClose">Close</button></div>
+    <p id="dlgGmMsg" class="mut" style="margin:8px 0 0"></p>`;
+  $('dlgGmSave').onclick=async()=>{
+    const key=($('dlgGmKey').value||'').trim();
+    if(!key||key.length<20){$('dlgGmMsg').textContent='Enter a valid Google Cloud API key.';return}
+    $('dlgGmMsg').textContent='Testing key…';
+    try{
+      localStorage.setItem('hideseek_gmaps_key',key);
+      gmapsLibPromise=null;gmapsFerryCache.clear();
+      await loadGoogleRoutesLib();
+      $('dlgGmMsg').textContent='Verified & saved!';
+      render(true);
+      setTimeout(()=>{if(d.open)d.close()},700);
+    }catch(e){
+      try{if(cur)localStorage.setItem('hideseek_gmaps_key',cur);else localStorage.removeItem('hideseek_gmaps_key')}catch{}
+      gmapsLibPromise=null;
+      $('dlgGmMsg').textContent=`Key check failed (${e.message}).`;
+    }
+  };
+  if($('dlgGmClear'))$('dlgGmClear').onclick=()=>{
+    try{localStorage.removeItem('hideseek_gmaps_key')}catch{}
+    gmapsLibPromise=null;gmapsFerryCache.clear();
+    d.close();render(true);
+  };
+  $('dlgGmClose').onclick=()=>d.close();
+  if(!d.open)d.showModal();
+}
+
+function parseOsmDurationMins(raw){
+  const s=String(raw||'').trim();
+  if(!s)return 0;
+  let m;
+  if((m=s.match(/^(\d{1,3}):(\d{2}):(\d{2})$/))){
+    const v=(+m[1])*60+(+m[2])+(+m[3])/60;
+    return v>=1&&v<=2880?Math.round(v):0;
+  }
+  if((m=s.match(/^(\d{1,3}):(\d{2})$/))){
+    const v=(+m[1])*60+(+m[2]);
+    return v>=1&&v<=2880?Math.round(v):0;
+  }
+  if((m=s.match(/^(\d{1,4})$/))){
+    const v=+m[1];
+    return v>=1&&v<=2880?v:0;
+  }
+  if((m=s.match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/i))){
+    const v=(+(m[1]||0))*60+(+(m[2]||0))+(+(m[3]||0))/60;
+    return v>=1&&v<=2880?Math.round(v):0;
+  }
+  return 0;
+}
+function parseOsmIntervalMins(raw){
+  const v=parseOsmDurationMins(raw);
+  return v>=1&&v<=1440?v:0;
+}
+const OSM_DAYS={Su:0,Mo:1,Tu:2,We:3,Th:4,Fr:5,Sa:6};
+function osmDayMatches(spec,dow){
+  if(!spec)return true;
+  for(const part of spec.split(',').map(x=>x.trim()).filter(Boolean)){
+    if(part.includes('-')){
+      const[a,b]=part.split('-').map(x=>OSM_DAYS[x.trim().slice(0,2)]);
+      if(a==null||b==null)continue;
+      if(a<=b?(dow>=a&&dow<=b):(dow>=a||dow<=b))return true;
+    }else if(OSM_DAYS[part.slice(0,2)]===dow)return true;
+  }
+  return false;
+}
+function parseOsmOpeningWindows(raw,dow){
+  const s=String(raw||'').trim();
+  if(!s)return null;
+  if(/^24\/7$/i.test(s))return[[0,1440]];
   const out=[];
-  const baseDay=new Date(fromMs);
-  baseDay.setUTCHours(0,0,0,0);
-  const day0=baseDay.getTime();
-  for(const rt of FERRY_ROUTES){
-    const dirs=[];
-    if(srcCodes.has(rt.a))dirs.push([byCode[rt.a],byCode[rt.b],rt.wp||[]]);
-    if(srcCodes.has(rt.b))dirs.push([byCode[rt.b],byCode[rt.a],[...(rt.wp||[])].reverse()]);
-    for(const[orig,dest,wp]of dirs){
-      if(!orig||!dest)continue;
-      let added=0;
-      for(let dayOff=0;dayOff<=1&&added<3;dayOff++){
-        const dStart=day0+dayOff*86400000;
-        for(let m=rt.first;m<=rt.last&&added<3;m+=rt.every){
-          const dep=dStart+m*60000;
-          if(dep<fromMs+60000)continue;
-          const arr=dep+rt.mins*60000;
-          const tid=`fb:${orig.c}:${dest.c}:${dep}`;
-          const geom=[orig.ll,...wp,dest.ll];
-          const item={
-            tripId:tid,
-            fallback:true,
-            fbGeom:geom,
-            agencyName:rt.op+' (est.)',
-            displayName:'Ferry',
-            routeShortName:rt.op,
-            tripShortName:'',
-            headsign:dest.n,
-            realTime:false,
-            cancelled:false,
-            tripCancelled:false,
-            place:{name:orig.n,lat:orig.ll[0],lon:orig.ll[1],departure:new Date(dep).toISOString(),scheduledDeparture:new Date(dep).toISOString()},
-            nextStops:[{name:dest.n,lat:dest.ll[0],lon:dest.ll[1],arrival:new Date(arr).toISOString(),scheduledArrival:new Date(arr).toISOString(),cancelled:false}]
-          };
-          fbTrips.set(tid,item);
-          out.push(item);
-          added++;
-        }
+  for(const rule of s.split(';').map(x=>x.trim()).filter(Boolean)){
+    const m=rule.match(/^(?:([A-Za-z,-]+)\s+)?(\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}(?:\s*,\s*\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2})*)$/);
+    if(!m)continue;
+    if(m[1]&&!osmDayMatches(m[1],dow))continue;
+    for(const span of m[2].split(',')){
+      const t=span.trim().match(/^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$/);
+      if(!t)continue;
+      const a=(+t[1])*60+(+t[2]), b=(+t[3])*60+(+t[4]);
+      if(b>a&&b<=1440)out.push([a,b]);
+    }
+  }
+  return out.length?out:null;
+}
+function parseOsmDepartureClockMins(raw){
+  const s=String(raw||'').trim();
+  if(!s)return[];
+  const mins=[];
+  for(const m of s.matchAll(/\b(\d{1,2}):(\d{2})\b/g)){
+    const h=+m[1], mm=+m[2];
+    if(h>=0&&h<=23&&mm>=0&&mm<=59)mins.push(h*60+mm);
+  }
+  return[...new Set(mins)].sort((a,b)=>a-b);
+}
+// Computes real upcoming departure times strictly from OSM tags (departure/timetable or interval + opening_hours).
+// Returns [] if OSM has no schedule/interval tags (never invents schedules).
+function osmScheduledDepartures(r,fromMs,limit=4){
+  if(!r||!r.durationMins||r.footNo)return[];
+  const baseDay=new Date(fromMs);baseDay.setUTCHours(0,0,0,0);
+  const day0=baseDay.getTime(), slots=[];
+  const explicit=parseOsmDepartureClockMins(r.departureRaw);
+  if(explicit.length){
+    for(let d=0;d<=1&&slots.length<limit;d++){
+      const dStart=day0+d*86400000;
+      for(const m of explicit){
+        const dep=dStart+m*60000;
+        if(dep>=fromMs+60000){slots.push({dep,arr:dep+r.durationMins*60000,src:'OSM timetable'});if(slots.length>=limit)break}
+      }
+    }
+    return slots;
+  }
+  const iv=r.intervalMins;
+  if(!iv)return[];
+  for(let d=0;d<=1&&slots.length<limit;d++){
+    const dStart=day0+d*86400000, dow=new Date(dStart).getUTCDay();
+    const wins=r.openingHours?parseOsmOpeningWindows(r.openingHours,dow):[[0,1440]];
+    if(!wins)return[];
+    for(const[wStart,wEnd]of wins){
+      for(let m=wStart;m<=wEnd&&slots.length<limit;m+=iv){
+        const dep=dStart+m*60000;
+        if(dep>=fromMs+60000)slots.push({dep,arr:dep+r.durationMins*60000,src:'OSM interval'});
       }
     }
   }
-  if(fbTrips.size>400){for(const k of [...fbTrips.keys()].slice(0,200))fbTrips.delete(k)}
-  return out.sort((a,b)=>Date.parse(a.place.departure)-Date.parse(b.place.departure));
+  return slots;
+}
+function stitchOsmLine(el){
+  if(el.type==='way'&&el.geometry?.length>=2){
+    return el.geometry.filter(p=>p?.lat!=null&&p?.lon!=null).map(p=>[+p.lat.toFixed(5),+p.lon.toFixed(5)]);
+  }
+  if(el.type==='relation'&&el.members?.length){
+    const segs=el.members
+      .filter(m=>m.type==='way'&&m.geometry?.length>=2)
+      .map(m=>m.geometry.filter(p=>p?.lat!=null&&p?.lon!=null).map(p=>[+p.lat.toFixed(5),+p.lon.toFixed(5)]))
+      .filter(s=>s.length>=2);
+    if(!segs.length)return[];
+    const nearPt=(a,b)=>Math.abs(a[0]-b[0])<2e-4&&Math.abs(a[1]-b[1])<2e-4;
+    let chain=[...segs.shift()], progressed=true;
+    while(segs.length&&progressed){
+      progressed=false;
+      for(let i=0;i<segs.length;i++){
+        const s=segs[i], head=chain[0], tail=chain.at(-1);
+        if(nearPt(tail,s[0])){chain.push(...s.slice(1));segs.splice(i,1);progressed=true;break}
+        if(nearPt(tail,s.at(-1))){chain.push(...s.slice(0,-1).reverse());segs.splice(i,1);progressed=true;break}
+        if(nearPt(head,s.at(-1))){chain.unshift(...s.slice(0,-1));segs.splice(i,1);progressed=true;break}
+        if(nearPt(head,s[0])){chain.unshift(...s.slice(1).reverse());segs.splice(i,1);progressed=true;break}
+      }
+    }
+    return chain;
+  }
+  return[];
+}
+function orientGeomFrom(geom,originLL){
+  if(!geom||geom.length<2)return geom||[];
+  return km(originLL,geom.at(-1))<km(originLL,geom[0])?[...geom].reverse():geom;
+}
+function inferOsmFerryMeta(el,geom,originLL){
+  const tags=el.tags||{}, endLL=geom.at(-1), startLL=geom[0];
+  const nearEnd=(typeof PORTS!=='undefined'?PORTS:[]).filter(pt=>km(endLL,pt.ll)<=6).sort((a,b)=>km(endLL,a.ll)-km(endLL,b.ll))[0];
+  const nearStart=(typeof PORTS!=='undefined'?PORTS:[]).filter(pt=>km(startLL,pt.ll)<=6).sort((a,b)=>km(startLL,a.ll)-km(startLL,b.ll))[0];
+  let destName=nearEnd?.n||'';
+  const rawName=(tags.name||'').trim();
+  if(!destName&&rawName){
+    const parts=rawName.split(/\s*(?:↔|⇄|<->|->|→|–|—|\s-\s|\s+to\s+)\s*/i).filter(Boolean);
+    if(parts.length===2){
+      const oName=(nearStart?.n||'').toLowerCase();
+      destName=(oName&&parts[0].toLowerCase().includes(oName.split(' ')[0]))?parts[1]:(oName&&parts[1].toLowerCase().includes(oName.split(' ')[0]))?parts[0]:parts[1];
+    }else destName=rawName;
+  }
+  if(!destName&&tags.to)destName=tags.to;
+  if(!destName)destName=`Ferry endpoint (${endLL[0].toFixed(3)}, ${endLL[1].toFixed(3)})`;
+  const intervalRaw=tags.interval||tags['interval:conditional']||'';
+  return{
+    osmId:el.type[0]+el.id,
+    name:rawName||destName,
+    fromName:nearStart?.n||tags.from||'Nearby terminal',
+    destName,
+    operator:tags.operator||tags.network||'',
+    durationRaw:tags.duration||'',
+    durationMins:parseOsmDurationMins(tags.duration),
+    intervalRaw,
+    intervalMins:parseOsmIntervalMins(tags.interval||''),
+    departureRaw:tags.departure||tags.timetable||'',
+    openingHours:tags.opening_hours||'',
+    footNo:tags.foot==='no',
+    seasonal:tags.seasonal||'',
+    geom,
+    startLL,
+    endLL
+  };
+}
+function loadOsmFerriesNear(ll){
+  const k=osmFerryKey(ll);
+  const existing=osmFerryCache.get(k);
+  if(existing&&(existing.state==='ok'||existing.state==='loading'))return existing.promise;
+  const entry={state:'loading',list:[],error:'',promise:null};
+  entry.promise=(async()=>{
+    try{
+      const q=`(way(around:3500,${ll[0]},${ll[1]})["route"="ferry"];rel(around:3500,${ll[0]},${ll[1]})["route"="ferry"];);out geom;`;
+      const els=await osm(q);
+      const parsed=[];
+      for(const el of (els||[])){
+        const geom=orientGeomFrom(stitchOsmLine(el),ll);
+        if(geom.length<2)continue;
+        if(km(geom[0],ll)>8)continue;
+        const info=inferOsmFerryMeta(el,geom,ll);
+        parsed.push({info,score:(el.type==='relation'?2:0)+(info.durationMins?4:0)+(info.intervalMins||info.departureRaw?3:0)+(info.operator?2:0)+(info.openingHours?1:0)+(info.name?1:0)});
+      }
+      parsed.sort((a,b)=>b.score-a.score);
+      const dedup=[];
+      for(const{info}of parsed){
+        const dup=dedup.some(x=>km(x.endLL,info.endLL)<=3&&(x.operator===info.operator||!info.operator||!x.operator)&&Math.abs(x.durationMins-info.durationMins)<=5);
+        if(!dup)dedup.push(info);
+      }
+      dedup.sort((a,b)=>((b.durationMins>0)-(a.durationMins>0))||((b.intervalMins>0)-(a.intervalMins>0))||a.destName.localeCompare(b.destName));
+      entry.state='ok';entry.list=dedup.slice(0,20);entry.error='';
+    }catch(e){
+      entry.state='err';entry.error=e?.message||'Overpass unavailable';entry.list=[];
+    }
+    if(tab==='ferry')render();
+    return entry.list;
+  })();
+  osmFerryCache.set(k,entry);
+  return entry.promise;
 }
 async function departuresAt(ll,kind,at){
   const[,mode,baseRadius,n]=TABS[kind];
   const nearSt=station(ll), atUkRail=kind==='rail'&&km(ll,nearSt.ll)<=.5;
   const own=atUkRail?nearSt.c:null;
-  const radius=(kind==='rail'&&!own)?800:baseRadius;
+  const radius=kind==='ferry'?2500:((kind==='rail'&&!own)?800:baseRadius);
   const fromMs=at&&at>utcNow()?at:utcNow();
   const timeQ=at&&at>utcNow()?`&time=${encodeURIComponent(new Date(fromMs).toISOString())}`:'';
   const query=`mode=${mode}&fetchStops=true&withAlerts=false${timeQ}`;
-  // a neighbouring UK station (St Pancras beside King's Cross) falls inside the radius, so keep only this one's platforms
   const keep=j=>(j?.stopTimes||[]).filter(t=>!t.cancelled&&!t.tripCancelled&&Date.parse(t.place.departure)>=fromMs&&t.nextStops?.length&&(!own||home(t)===own));
   let list=[];
   try{
@@ -710,30 +987,18 @@ async function departuresAt(ll,kind,at){
   }catch(e){
     if(kind!=='ferry')throw e;
   }
-  if(own&&list.length<15){
-    // a busy neighbour can use up every result above, so also ask this station's own stops
+  if((own&&list.length<15)||(kind==='ferry'&&list.length<3)){
     try{
-      const d=.006, found=await json(`${API}/map/stops?min=${ll[0]-d},${ll[1]+d*1.6}&max=${ll[0]+d},${ll[1]-d*1.6}&modes=${mode}`);
-      const mine=[...new Map(found.filter(x=>x.stopId&&station([x.lat,x.lon]).c===own).map(x=>[x.name,x])).values()].slice(0,4);
+      const d=kind==='ferry'?.03:.006;
+      const found=await json(`${API}/map/stops?min=${ll[0]-d},${ll[1]-d*1.6}&max=${ll[0]+d},${ll[1]+d*1.6}&modes=${mode}`);
+      const filtered=(found||[]).filter(x=>x.stopId&&(kind==='ferry'?km([x.lat,x.lon],ll)<=3.5:station([x.lat,x.lon]).c===own));
+      const mine=[...new Map(filtered.map(x=>[x.name,x])).values()].slice(0,4);
       for(const x of mine)list.push(...keep(await json(`${API}/stoptimes?stopId=${encodeURIComponent(x.stopId)}&n=30&${query}`)));
-    }catch(e){console.warn('Stop lookup failed for '+own,e)}
+    }catch(e){console.warn('Stop lookup failed',e)}
     list=[...new Map(list.map(t=>[t.tripId,t])).values()].sort((a,b)=>Date.parse(a.place.departure)-Date.parse(b.place.departure));
   }
   if(kind==='tube')for(const t of list)if(t.place)addMetro(metroCache,[t.place.lat,t.place.lon],t.place.name);
-  if(kind==='ferry'){
-    for(const t of list)if(t.place)addPort(portCache,[t.place.lat,t.place.lon],t.place.name);
-    const fb=buildFallbackFerrySailings(ll,fromMs);
-    if(fb.length){
-      const liveDests=new Set(list.flatMap(t=>(t.nextStops||[]).map(s=>s.name.toLowerCase())));
-      const liveCoords=list.flatMap(t=>(t.nextStops||[]).map(s=>[s.lat,s.lon]));
-      for(const item of fb){
-        const d=item.nextStops[0];
-        const covered=liveDests.has(d.name.toLowerCase())||liveCoords.some(pt=>km(pt,[d.lat,d.lon])<=4);
-        if(!covered)list.push(item);
-      }
-      list.sort((a,b)=>Date.parse(a.place.departure)-Date.parse(b.place.departure));
-    }
-  }
+  if(kind==='ferry')for(const t of list)if(t.place)addPort(portCache,[t.place.lat,t.place.lon],t.place.name);
   return list.slice(0,18);
 }
 async function load(ll,kind,at){
@@ -913,7 +1178,6 @@ function highlight(t){
   const anchors=[t.place,...t.nextStops].map((x,i)=>({ll:[x.lat,x.lon],t:i}));
   const line=L.polyline(anchors.map(a=>a.ll),{color:'#7b2cbf',weight:5,interactive:false}).addTo(hover);
   L.circleMarker(anchors.at(-1).ll,{radius:7,color:'#7b2cbf',weight:3,interactive:false}).addTo(hover);
-  if(t.fbGeom){line.setLatLngs(t.fbGeom);return}
   setTimeout(async()=>{
     if(hovering!==key)return;
     try{
@@ -1000,14 +1264,13 @@ async function ride(i){
   const lead=[start,{ll:reach>start.t?at:curPos,t:reach}];
   const tr={id:t.tripId,kind,anchors,geom:[],label:stops[i].name,checked:utcNow(),lead,dep,reach};
   tr.path=[...lead,...anchors];
-  if(t.fbGeom){tr.geom=t.fbGeom;tr.path=[...lead,...timed(t.fbGeom,anchors)];tr.shifted=true}
   const msg=`${who==='S'?'Seeker boarding':'Boarding'} ${kind==='ferry'?'ferry':'the'} ${uk(dep)} to ${t.headsign}, getting off at ${tr.label}.`;
   if(who==='S'){
     seekerMutate(s=>{s.trip=tr;if(kind!=='bus'&&kind!=='ferry')s.trains=(s.trains||0)+1},msg);
   }else{
     p.trip=tr;log(msg,true);render();
   }
-  if(!t.fbGeom)try{
+  try{
     const geom=(await trip(t.tripId)).flatMap(l=>decode(l.legGeometry));
     if(G&&(G.gid||G.hideStart)===(game.gid||game.hideStart)){
       const cur=who==='S'?SDOC?.trip:G.p.H?.trip;
@@ -1020,7 +1283,7 @@ async function ride(i){
   }catch{}
 }
 async function refresh(tr,who){
-  if(tr.shifted||String(tr.id||'').startsWith('fb:'))return;
+  if(tr.shifted||/^(osm|gmaps):/.test(String(tr.id||'')))return;
   tr.checked=utcNow();
   try{
     const legs=await trip(tr.id);
@@ -1032,6 +1295,91 @@ async function refresh(tr,who){
     if(who==='S'&&ROLE==='S')seekerMutate(null,null,{noRender:true});
     else if(ROLE==='H')save();
   }catch{}
+}
+
+function hoverOsmFerry(r){
+  hover.clearLayers();
+  if(!r?.geom?.length)return;
+  L.polyline(r.geom,{color:'#1d6fa5',weight:4,dashArray:'6 5',interactive:false}).addTo(hover);
+  L.circleMarker(r.endLL,{radius:6,color:'#1d6fa5',weight:2,fillColor:'#e6f4ff',fillOpacity:1,interactive:false}).bindTooltip(r.destName).addTo(hover);
+}
+async function boardCustomFerry({id,fromLL,endLL,fromName,destName,operator,geom,dep,arr,srcLabel},reserveOnly){
+  if(!G||G.over||G.paused||G.pausing||!canAct(ROLE))return;
+  const who=ROLE, p=G.p[who], game=G;
+  if(!p)return;
+  const now=utcNow();
+  if(hiding()&&arr>deadline()){window.alert('That crossing arrives after the hiding deadline.');return}
+  if(G.phase==='seek'&&!G.moveUntil&&who==='H'&&(km(fromLL,G.zone.ll)>G.zoneR||km(endLL,G.zone.ll)>G.zoneR)){
+    window.alert('That ferry goes outside your hiding zone.');return;
+  }
+  const anchors=[{ll:fromLL,t:dep,name:fromName},{ll:endLL,t:arr,name:destName}];
+  if(reserveOnly){
+    if(dep<=now){window.alert('That sailing has already departed.');return}
+    const list=p.res||(p.res=[]);
+    if(list.length>=MAX_RES){window.alert(`You can have up to ${MAX_RES} booked services at a time.`);return}
+    if(p.trip?.id===id||list.some(r=>r.id===id)){window.alert('You already booked this crossing.');return}
+    if(who==='H'&&hiding()&&inUK(endLL))rememberPort(p,endLL,destName);
+    const resObj={
+      rid:'r'+now.toString(36)+Math.random().toString(36).slice(2,6),
+      id,kind:'ferry',fromName,fromCode:null,fromLL,headsign:destName,num:operator||srcLabel,
+      dep,arr,label:destName,anchors,geom:geom||[]
+    };
+    const msg=`${who==='S'?'Seeker booked':'Booked'} ${uk(dep)} ${srcLabel} ferry to ${destName} (arr ${hm(arr)}).`;
+    hover.clearLayers();sel=null;map.closePopup();
+    if(who==='S'){
+      seekerMutate(s=>{
+        const rl=s.res||(s.res=[]);rl.push(resObj);rl.sort((a,b)=>a.dep-b.dep);
+        tryAutoBoardSeeker(s,utcNow());
+      },msg);
+    }else{
+      list.push(resObj);list.sort((a,b)=>a.dep-b.dep);log(msg,true);render();
+    }
+    return;
+  }
+  if(p.trip)return;
+  if(who==='S'){
+    if(blocked('board')){window.alert((G.jam||0)>utcNow()?`Jammed Door: blocked from boarding until ${uk(G.jam)}.`:'Cursed: no boarding until the curse is cleared.');return}
+    if(!(await checkJammedDoor('ferry '+(operator||destName))))return;
+    if(!G||(G.gid||G.hideStart)!==(game.gid||game.hideStart)||G.paused||G.pausing||SDOC?.trip)return;
+  }
+  const curPos=who==='S'?SDOC.pos:G.p.H.pos;
+  const walkMs=km(curPos,fromLL)>.05?km(curPos,fromLL)/WALK*3600000:0, reach=now+walkMs;
+  if(reach>dep+60000){window.alert('You can’t walk to that terminal before departure.');return}
+  const effDep=Math.max(dep,reach), effArr=effDep+(arr-dep);
+  const lead=[{ll:curPos,t:now},{ll:walkMs>0?fromLL:curPos,t:reach}];
+  const useAnchors=[{ll:fromLL,t:effDep,name:fromName},{ll:endLL,t:effArr,name:destName}];
+  const tr={id,kind:'ferry',anchors:useAnchors,geom:geom||[],label:destName,checked:now,lead,dep:effDep,reach,shifted:true};
+  tr.path=geom?.length?[...lead,...timed(geom,useAnchors)]:[...lead,...useAnchors];
+  if(who==='H'&&hiding()&&inUK(endLL))rememberPort(p,endLL,destName);
+  const msg=`${who==='S'?'Seeker boarding':'Boarding'} ${srcLabel} ferry${operator?' ('+operator+')':''} to ${destName} (arr ${hm(effArr)}).`;
+  hover.clearLayers();sel=null;map.closePopup();
+  if(who==='S')seekerMutate(s=>{s.trip=tr},msg);
+  else{p.trip=tr;log(msg,true);render()}
+}
+async function boardOsmFerry(r,depMsOverride,reserveOnly){
+  if(!r)return;
+  if(r.footNo){window.alert('OpenStreetMap tags this ferry as vehicle-only (foot=no).');return}
+  if(!r.durationMins||r.durationMins<=0){
+    window.alert('No crossing duration is tagged in OpenStreetMap for this ferry. Check times on Google Maps.');
+    return;
+  }
+  const now=utcNow();
+  const curPos=ROLE==='S'?SDOC.pos:G.p.H.pos;
+  const walkMs=km(curPos,r.startLL)>.05?km(curPos,r.startLL)/WALK*3600000:0;
+  const dep=depMsOverride||(now+walkMs), arr=dep+r.durationMins*60000;
+  return boardCustomFerry({
+    id:`osm:${r.osmId}:${depMsOverride||'now'}`,
+    fromLL:r.startLL,endLL:r.endLL,fromName:r.fromName,destName:r.destName,
+    operator:r.operator,geom:r.geom,dep,arr,
+    srcLabel:depMsOverride?'OSM scheduled':'OSM'
+  },!!reserveOnly);
+}
+async function boardGoogleFerry(item,reserveOnly){
+  if(!item)return;
+  return boardCustomFerry({
+    id:item.gid,fromLL:item.fromLL,endLL:item.endLL,fromName:item.fromName,destName:item.destName,
+    operator:item.operator,geom:item.geom,dep:item.dep,arr:item.arr,srcLabel:'Google Maps'
+  },!!reserveOnly);
 }
 
 // Early train booking & auto-boarding helpers
@@ -1081,7 +1429,7 @@ async function reserve(i){
   const r={
     rid:'r'+utcNow().toString(36)+Math.random().toString(36).slice(2,6),
     id:t.tripId,kind,fromName:fromSt?fromSt.n:(t.place.name||station(anchors[0].ll).n),fromCode:fromSt?fromSt.c:null,fromLL:anchors[0].ll,
-    headsign:t.headsign||'',num:number(t),dep,arr,label:stops[i].name,anchors,geom:t.fbGeom||[],fb:!!t.fallback
+    headsign:t.headsign||'',num:number(t),dep,arr,label:stops[i].name,anchors,geom:[]
   };
   sel=null;
   const msg=`${who==='S'?'Seeker booked':'Booked'} ${uk(dep)} from ${r.fromName} to ${r.label} (arr ${hm(arr)}).`;
@@ -1095,7 +1443,7 @@ async function reserve(i){
     list.push(r);list.sort((a,b)=>a.dep-b.dep);
     log(msg,true);render();
   }
-  if(!t.fbGeom)try{
+  try{
     const geom=(await trip(t.tripId)).flatMap(l=>decode(l.legGeometry));
     if(G&&(G.gid||G.hideStart)===(game.gid||game.hideStart)){
       const curList=who==='S'?SDOC?.res:G.p.H?.res;
@@ -1283,9 +1631,51 @@ async function offer(to,dest){
     }
     for(const{t,stop}of ferries){
       const op=t.routeShortName||t.agencyName||'Ferry';
-      addRow(`${t.fallback?'~ ':''}Ferry (${op})`,`${hm(Date.parse(t.place.departure))}–${hm(Date.parse(stop.arrival))}`,()=>{
+      addRow(`Ferry (${op})`,`${hm(Date.parse(t.place.departure))}–${hm(Date.parse(stop.arrival))}`,()=>{
         if(!G||G.p[who].trip||!canAct(who))return;choose(t,'ferry');const i=sel.stops.findIndex(x=>x.name===stop.name);map.closePopup();if(i>=0)ride(i);
       });
+    }
+    if(!ferries.length&&!p.trip&&!noBoard&&(nearKnownPort(p.pos,5)||dest?.kind==='ferry')){
+      const osmList=await loadOsmFerriesNear(p.pos).catch(()=>[]);
+      const hit=osmList.find(r=>km(r.endLL,to)<=6);
+      if(hit&&hit.durationMins>0&&!hit.footNo){
+        const slots=osmScheduledDepartures(hit,utcNow(),2);
+        if(slots.length){
+          for(const sl of slots){
+            addRow(`OSM Ferry (${hit.operator||hit.destName})`,`${hm(sl.dep)}–${hm(sl.arr)}`,()=>boardOsmFerry(hit,sl.dep,false),hiding()&&sl.arr>deadline());
+          }
+        }else{
+          const etaF=utcNow()+hit.durationMins*60000;
+          addRow(`OSM Ferry (${hit.operator||hit.destName})`,`${durText(hit.durationMins*60000)} (OSM)`,()=>boardOsmFerry(hit,0,false),hiding()&&etaF>deadline());
+        }
+      }
+      if(getGmapsKey()&&(hit||nearKnownPort(to,5))){
+        const gmBtn=list.appendChild(document.createElement('button'));
+        gmBtn.innerHTML='<span>Load Google Maps ferry times</span><span class="mono">API</span>';
+        gmBtn.onclick=async()=>{
+          gmBtn.disabled=true;gmBtn.innerHTML='<span>Loading Google Maps routes…</span><span class="mono">…</span>';
+          try{
+            const gmList=await fetchGoogleFerryRoutes(from,to,utcNow(),dest?.n||hit?.destName);
+            gmBtn.remove();
+            if(!gmList.length){
+              const nm=list.appendChild(document.createElement('span'));nm.className='mut';nm.textContent='No Google Maps transit ferry found for this time.';
+            }else{
+              for(const it of gmList.slice(0,3)){
+                addRow(`Google Ferry (${it.operator})`,`${hm(it.dep)}–${hm(it.arr)}`,()=>boardGoogleFerry(it,false),hiding()&&it.arr>deadline());
+              }
+            }
+          }catch(err){
+            gmBtn.disabled=false;gmBtn.innerHTML=`<span>Google Maps failed (${esc(err.message)})</span><span class="mono">Retry</span>`;
+          }
+          if(pop.isOpen())pop.update();
+        };
+      }
+      if(hit||nearKnownPort(to,5)){
+        const gl=list.appendChild(document.createElement('a'));
+        gl.href=gmapsTransitUrl(from,to);gl.target='_blank';gl.rel='noopener';
+        gl.className='mut';gl.style.cssText='display:block;padding:4px 2px';
+        gl.textContent=hit&&!hit.durationMins?'No OSM duration — check ferry times on Google Maps ↗':'Check ferry times on Google Maps ↗';
+      }
     }
     for(const it of ok){
       const hasFerry=it.legs.some(l=>l.mode==='FERRY');
@@ -1788,17 +2178,105 @@ function departures(p,mine){
       return`<button data-do="${act}" data-v="${i}" ${!ok?'disabled':''}><b>●</b><span>${esc(x.name)}</span><span>${why||(ok?goLbl:'')}</span><small>arr ${uk(Date.parse(x.scheduledArrival))}${late(x.arrival,x.scheduledArrival)}${x.scheduledDeparture?', dep '+uk(Date.parse(x.scheduledDeparture)):''}${isAbroad?' · outside UK':''}</small></button>`;
     }).join('')+'</div>';
   }
+  const cursed=live&&G.phase==='seek'&&blocked('board');
+  const curseMsg=(G.jam||0)>utcNow()?`Jammed Door: blocked from boarding until ${uk(G.jam)}.`:'Cursed: no boarding until the curse is cleared.';
+  if(tab==='ferry'){
+    const osmSection=osmFerryBoardHtml(here,ll,p,live&&!cursed,reserveMode,canBook,queryAt||utcNow(),etaHere);
+    let trHtml='';
+    if(board.list?.length){
+      trHtml=`<p class="mut" style="margin:12px 0 4px"><b>Timetabled ferries (Transitous)</b></p><div class="board">${board.list.map((t,i)=>{
+        const end=t.nextStops.at(-1), depMs=Date.parse(t.place.departure);
+        const isB=bookedIds.has(t.tripId), tooEarly=reserveMode&&etaHere&&depMs<etaHere;
+        const status=isB?'Booked':tooEarly?'Before arr':(!t.realTime?'Timetabled':late(t.place.departure,t.place.scheduledDeparture)||'On time');
+        return`<button data-do="pick" data-v="${i}" ${cursed?'disabled':''}><b>${uk(Date.parse(t.place.scheduledDeparture))}</b><span><em>${esc(number(t))}</em> ${esc(t.headsign)}</span><span>${status}</span><small>arr ${uk(Date.parse(end.scheduledArrival))} at ${esc(end.name)}, ${esc(t.place.name)}</small></button>`}).join('')}</div>`;
+    }
+    return h+(cursed?`<p class="alert">${curseMsg}</p>`:'')+osmSection+trHtml;
+  }
   if(board.error)h+=`<p class="mut">${esc(board.error)}</p>`;
   if(!board.list)return h+(board.error?'':'<p class="mut">Loading real departures…</p>');
   if(!board.list.length)return h+'<p class="mut">No departures found here for this time.</p>';
-  const cursed=live&&G.phase==='seek'&&blocked('board');
-  const curseMsg=(G.jam||0)>utcNow()?`Jammed Door: blocked from boarding until ${uk(G.jam)}.`:'Cursed: no boarding until the curse is cleared.';
-  const hasFb=tab==='ferry'&&board.list.some(t=>t.fallback);
-  return h+(cursed?`<p class="alert">${curseMsg}</p>`:'')+(hasFb?'<p class="mut" style="margin:-2px 0 6px">Sailings marked <b>Est. fallback</b> use approximate crossing schedules because the live ferry feed returned no sailings for that route.</p>':'')+`<div class="board">${board.list.map((t,i)=>{
+  return h+(cursed?`<p class="alert">${curseMsg}</p>`:'')+`<div class="board">${board.list.map((t,i)=>{
     const end=t.nextStops.at(-1), depMs=Date.parse(t.place.departure);
     const isB=bookedIds.has(t.tripId), tooEarly=reserveMode&&etaHere&&depMs<etaHere;
-    const status=isB?'Booked':tooEarly?'Before arr':(t.fallback?'Est. fallback':!t.realTime?'Timetabled':late(t.place.departure,t.place.scheduledDeparture)||'On time');
+    const status=isB?'Booked':tooEarly?'Before arr':(!t.realTime?'Timetabled':late(t.place.departure,t.place.scheduledDeparture)||'On time');
     return`<button data-do="pick" data-v="${i}" ${cursed?'disabled':''}><b>${uk(Date.parse(t.place.scheduledDeparture))}</b><span><em>${esc(number(t))}</em> ${esc(t.headsign)}</span><span>${status}</span><small>arr ${uk(Date.parse(end.scheduledArrival))} at ${esc(end.name)}${t.place.track?', plat '+esc(t.place.track):''}, ${esc(tab==='rail'?t.agencyName||'':t.place.name)}</small></button>`}).join('')}</div>`;
+}
+function osmFerryBoardHtml(here,ll,p,canSailNow,reserveMode,canBook,fromMs,etaHere){
+  const k=osmFerryKey(ll), hasGKey=!!getGmapsKey();
+  let entry=osmFerryCache.get(k);
+  if(!entry){loadOsmFerriesNear(ll);entry=osmFerryCache.get(k)}
+  lastOsmSlots=[];lastGmapsItems=[];
+  const keyBtn=`<button data-do="gmkey" style="padding:2px 6px;font-size:11px;margin-left:auto">${hasGKey?'Google API ✓':'+ Google API key'}</button>`;
+  let out=`<div class="osm-ferry-box"><div class="osm-ferry-head"><span class="mut"><b>OpenStreetMap ferries</b> (real OSM tags, non-live)</span>${keyBtn}</div>`;
+  if(!entry||entry.state==='loading'){
+    lastOsmFerryList=[];
+    return out+`<p class="mut">Loading OSM <code>route=ferry</code> data…</p></div>`;
+  }
+  if(entry.state==='err'){
+    lastOsmFerryList=[];
+    return out+`<p class="mut">Couldn’t load OSM ferry routes (${esc(entry.error)}).</p><p class="osm-links"><a href="${gmapsPlaceUrl(ll,here.n)}" target="_blank" rel="noopener">Open port on Google Maps ↗</a></p></div>`;
+  }
+  lastOsmFerryList=entry.list||[];
+  if(!lastOsmFerryList.length){
+    return out+`<p class="mut">No OSM <code>route=ferry</code> crossings mapped within 3.5 km.</p><p class="osm-links"><a href="${gmapsPlaceUrl(ll,here.n)}" target="_blank" rel="noopener">Open port on Google Maps ↗</a></p></div>`;
+  }
+  out+=lastOsmFerryList.map((r,idx)=>{
+    const tags=[];
+    if(r.operator)tags.push(esc(r.operator));
+    if(r.durationMins)tags.push(`Duration: ${esc(durText(r.durationMins*60000))}`);
+    if(r.intervalRaw)tags.push(`Interval: ${esc(r.intervalRaw)}`);
+    if(r.openingHours)tags.push(`Hours: ${esc(r.openingHours)}`);
+    if(r.departureRaw)tags.push(`Times: ${esc(r.departureRaw.slice(0,40))}`);
+    if(r.seasonal)tags.push(`Seasonal: ${esc(r.seasonal)}`);
+    if(r.footNo)tags.push('Vehicle-only (foot=no)');
+    const slots=osmScheduledDepartures(r,fromMs,4);
+    let actionHtml='';
+    if(slots.length){
+      const slotBtns=slots.map(sl=>{
+        const sIdx=lastOsmSlots.push({r,dep:sl.dep,arr:sl.arr,reserve:reserveMode})-1;
+        const pastLim=hiding()&&sl.arr>deadline();
+        const beforeArr=reserveMode&&etaHere&&sl.dep<etaHere;
+        const ok=reserveMode?(canBook&&!pastLim&&!beforeArr&&(p.res||[]).length<MAX_RES):(canSailNow&&!p.trip&&!pastLim);
+        const lbl=reserveMode?`Book ${hm(sl.dep)}`:`${hm(sl.dep)} → ${hm(sl.arr)}`;
+        return`<button data-do="osmslot" data-v="${sIdx}" ${!ok?'disabled':''} title="${esc(sl.src)}">${esc(lbl)}</button>`;
+      }).join('');
+      actionHtml=`<div class="osm-slots">${slotBtns}</div>`;
+    }else if(r.durationMins>0&&!r.footNo){
+      const sailOk=canSailNow&&!reserveMode&&!p.trip&&(!hiding()||(utcNow()+r.durationMins*60000)<=deadline());
+      actionHtml=`<button data-do="osmsail" data-v="${idx}" ${!sailOk?'disabled':''}>${reserveMode?'At port to sail':'Sail now (OSM · '+esc(durText(r.durationMins*60000))+')'}</button>`;
+    }else{
+      actionHtml=`<span class="mut">${r.footNo?'No foot passengers':'No duration tagged in OSM'}</span>`;
+    }
+    const gmKey=`${r.startLL[0].toFixed(3)},${r.startLL[1].toFixed(3)}|${r.endLL[0].toFixed(3)},${r.endLL[1].toFixed(3)}|${Math.floor(fromMs/300000)}`;
+    const gmEntry=gmapsFerryCache.get(gmKey);
+    let gmHtml='';
+    if(hasGKey){
+      if(!gmEntry){
+        gmHtml=`<button data-do="gmload" data-v="${idx}">Google Routes times</button>`;
+      }else if(gmEntry.state==='loading'){
+        gmHtml=`<span class="mut">Loading Google Routes…</span>`;
+      }else if(gmEntry.state==='err'){
+        gmHtml=`<span class="mut">Google Routes error (${esc(gmEntry.error)})</span> <button data-do="gmload" data-v="${idx}">Retry</button>`;
+      }else if(!gmEntry.list.length){
+        gmHtml=`<span class="mut">No Google Maps transit ferry returned for this time.</span>`;
+      }else{
+        gmHtml=`<div class="osm-slots">`+gmEntry.list.slice(0,4).map(it=>{
+          const gIdx=lastGmapsItems.push({item:it,reserve:reserveMode})-1;
+          const pastLim=hiding()&&it.arr>deadline();
+          const beforeArr=reserveMode&&etaHere&&it.dep<etaHere;
+          const ok=reserveMode?(canBook&&!pastLim&&!beforeArr&&(p.res||[]).length<MAX_RES):(canSailNow&&!p.trip&&!pastLim);
+          const lbl=reserveMode?`Book ${hm(it.dep)} (Google)`:`${hm(it.dep)} → ${hm(it.arr)} (Google)`;
+          return`<button class="btn-s" data-do="gmride" data-v="${gIdx}" ${!ok?'disabled':''} title="${esc(it.operator)}">${esc(lbl)}</button>`;
+        }).join('')+`</div>`;
+      }
+    }
+    return`<div class="osm-ferry-card" data-osmferry="${idx}">
+      <div class="osm-ferry-title"><b>→ ${esc(r.destName)}</b>${!inUK(r.endLL)?' <span class="mut">(outside UK)</span>':''}</div>
+      ${tags.length?`<div class="mut">${tags.join(' · ')}</div>`:'<div class="mut">Mapped crossing (no schedule tags in OSM)</div>'}
+      <div class="q" style="margin:6px 0 0">${actionHtml}${gmHtml}<a class="mut osm-gmaps" href="${gmapsTransitUrl(r.startLL,r.endLL)}" target="_blank" rel="noopener">Google Maps ↗</a></div>
+    </div>`;
+  }).join('');
+  return out+'</div>';
 }
 
 function clock(){
@@ -1844,7 +2322,7 @@ function render(forceDom){
       }else{
         const defPin=HIDER_PIN||genPin();
         if(!HIDER_PIN)saveHiderPin(defPin);
-        h=`<h2>Host room <span class="mono">${esc(ROOM)}</span></h2><p>Share the Seeker link or room code <b class="mono">${esc(ROOM)}</b> with the Seeker.</p><p class="mut">Both players start at London King’s Cross. Ferries and international transit (e.g. via Ireland or Europe) are enabled to reach anywhere in the UK — hiding is UK-only. Your Hider state is encrypted in the cloud with the PIN below so the Seeker cannot open the Hider screen.</p>
+        h=`<h2>Host room <span class="mono">${esc(ROOM)}</span></h2><p>Share the Seeker link or room code <b class="mono">${esc(ROOM)}</b> with the Seeker.</p><p class="mut">Both players start at London King’s Cross. Ferries (via OpenStreetMap + optional Google Maps Routes API) and international transit are enabled to reach anywhere in the real UK — hiding is strictly UK-only (England, Scotland, Wales, and Northern Ireland; Crown Dependencies like Isle of Man &amp; Channel Islands are excluded). Your Hider state is encrypted in the cloud with the PIN below so the Seeker cannot open the Hider screen.</p>
           <label class="lobby-field" style="margin:10px 0">Max hiding time <select id="hideHours"><option value="10" selected>10 hours (anywhere in UK &amp; NI)</option><option value="8">8 hours</option><option value="6">6 hours</option><option value="4">4 hours</option><option value="2">2 hours</option><option value="1">1 hour (quick game)</option></select></label>
           <label class="lobby-field" style="margin:10px 0">Hider PIN (private — saved on this device) <input id="startPinInput" class="mono" maxlength="32" value="${esc(defPin)}" autocomplete="off" spellcheck="false"></label>
           <button class="btn-h" data-do="start" id="startBtn">Start hiding period (up to 10 hrs)</button>`;
@@ -1923,7 +2401,7 @@ function render(forceDom){
     if(hider){
       const inUkNow=inUK(p.pos), hs=hideStationFor(p.pos,p), okHide=canHideHere(p.pos,p), pastEnd=nowMs()>G.hideStart+hideDurMs();
       if(inUkNow&&(!hs||hs.d>0.25)&&!p.trip)findMetroNear(p.pos).then(m=>{if(m&&G&&(!hs||m.d<hs.d)){rememberMetro(G.p.H,m.ll,m.name);save();render()}});
-      const hideWarn=okHide?'':!inUkNow?`<p class="alert">${pastEnd?'Time is up, but you are':'You are'} outside the UK (${esc(gbCountry(p.pos))}) — transiting abroad is allowed, but you can only hide in the UK (England, Scotland, Wales, or Northern Ireland)${pastEnd?'; seeking starts once you reach a valid UK spot':''}.</p>`:!hs?`<p class="alert">${pastEnd?'Time is up, but you':'You'} can’t hide here. Travel within 2 km of a UK rail/metro station or UK ferry port (bus stops don’t count)${pastEnd?'; seeking starts once you are in range':''}.</p>`:`<p class="alert">${pastEnd?'Time is up, but you':'You'} can’t hide here. Choose a UK rail/metro station or UK ferry port more than 2 km from King’s Cross${pastEnd?'; seeking starts when you arrive':''}.</p>`;
+      const hideWarn=okHide?'':!inUkNow?`<p class="alert">${pastEnd?'Time is up, but you are':'You are'} outside the UK — transiting abroad or via Crown Dependencies (Isle of Man, Jersey, Guernsey) is allowed, but you can only hide in the real UK (England, Scotland, Wales, or Northern Ireland)${pastEnd?'; seeking starts once you reach a valid UK spot':''}.</p>`:!hs?`<p class="alert">${pastEnd?'Time is up, but you':'You'} can’t hide here. Travel within 2 km of a UK rail/metro station or UK ferry port (bus stops don’t count)${pastEnd?'; seeking starts once you are in range':''}.</p>`:`<p class="alert">${pastEnd?'Time is up, but you':'You'} can’t hide here. Choose a UK rail/metro station or UK ferry port more than 2 km from King’s Cross${pastEnd?'; seeking starts when you arrive':''}.</p>`;
       h+=`<p>Board a train, metro/tube or ferry below, or click the map to walk or take a bus. You may transit abroad (e.g. via Ireland or Europe), but you can only hide within 2 km of a <b>UK</b> rail/metro station or ferry port.</p>${hs?`<p class="mut">Hiding station: <b>${esc(hs.name)}</b> (${hs.d.toFixed(2)} km away)</p>`:''}<button data-do="seek" ${off||(!okHide?'disabled':'')}>Finish hiding early</button>${hideWarn}`;
     }
     else h+=`<p class="alert">${G.paused?'Hiding period paused — timer will resume when both players agree.':`Hiding period in progress. Wait at London King’s Cross — you can move at ${uk(G.hideStart+hideDurMs())} (or when the Hider finishes early).`}</p>`;
@@ -2171,6 +2649,16 @@ $('panel').onclick=e=>{
   if(act==='pick'){highlight();pick(+v)}
   if(act==='back'){sel=null;render(true)}
   if(act==='ride'){highlight();ride(+v)}
+  if(act==='osmsail'){const r=lastOsmFerryList[+v];if(r)boardOsmFerry(r,0,false)}
+  if(act==='osmslot'){const sl=lastOsmSlots[+v];if(sl)boardOsmFerry(sl.r,sl.dep,sl.reserve)}
+  if(act==='gmkey'){openGmapsKeyDialog();return}
+  if(act==='gmload'){
+    const r=lastOsmFerryList[+v];if(!r)return;
+    const fromMs=(boardAt&&boardAt>utcNow())?boardAt:utcNow();
+    fetchGoogleFerryRoutes(r.startLL,r.endLL,fromMs,r.destName).catch(()=>{}).finally(()=>render(true));
+    render(true);return;
+  }
+  if(act==='gmride'){const g=lastGmapsItems[+v];if(g)boardGoogleFerry(g.item,g.reserve)}
   if(act==='reserve'){highlight();reserve(+v)}
   if(act==='walk')offer(station(G.p[ROLE].pos).ll);
   if(act==='walkhub'&&typeof transitHub==='function'){const h=transitHub(G.p[ROLE].pos);offer(h.ll,h)}
@@ -2220,7 +2708,7 @@ $('panel').onclick=e=>{
   if(act==='answer'&&ROLE==='H')answer();
   if(act==='play'&&ROLE==='H')play(+v);
 };
-$('panel').onmouseover=e=>{const b=e.target.closest('[data-do="pick"],[data-do="ride"],[data-do="reserve"]'), v=+b?.dataset.v;
+$('panel').onmouseover=e=>{const of=e.target.closest('[data-osmferry]');if(of){hoverOsmFerry(lastOsmFerryList[+of.dataset.osmferry]);showPreview();showCurseTip();return}const b=e.target.closest('[data-do="pick"],[data-do="ride"],[data-do="reserve"]'), v=+b?.dataset.v;
   highlight(!b?null:b.dataset.do==='pick'?board?.list?.[v]:sel&&{tripId:sel.t.tripId,place:sel.t.place,nextStops:sel.stops.slice(0,v+1)});showPreview(e.target.closest('[data-q]')?.dataset.q);showCurseTip(e.target.closest('[data-curse]'))};
 $('panel').onkeydown=e=>{if(e.key==='Enter'&&e.target.id==='unlockPinInput'){if(ROLE==='H')unlockHiderWithPin(e.target.value);else unlockSeekerWithPin(e.target.value)}if(e.key==='Enter'&&e.target.id==='claimPinInput')claimSeekerWithPin(e.target.value)};
 $('panel').onchange=e=>{
