@@ -562,7 +562,7 @@ function effect(c){
     const t=(window.prompt('Trap which station? Name or code (e.g. KGX, NIBF)')||'').trim().toLowerCase();
     const s=t&&(STATIONS.find(x=>x.c.toLowerCase()===t)||STATIONS.find(x=>x.n.toLowerCase().includes(t)));
     if(!s){G.hand.push(G.discard.pop());G.msg='No station matched; card kept.';return}
-    G.traps.push({c:s.c,at:utcNow()});log(`A time trap has been set at ${s.n}.`);
+    const nowT=utcNow();G.traps.push({id:'t'+nowT.toString(36)+Math.random().toString(36).slice(2,5),c:s.c,at:nowT});log(`A time trap has been set at ${s.n}.`);
   }
   if(c.k==='move'){
     const oldLL=roundLL(where(G.p.H)||G.hide?.ll);

@@ -40,7 +40,7 @@ function makeSeekerDoc(gid){
     v:13,gid,rev:1,updatedAt:utcNow(),
     pos:st0.ll,from:null,arrived:0,trip:null,res:[],
     trains:0,jam:0,therm:null,pendingReq:null,voidedReqs:[],
-    curseOps:{},completedRails:[],recentWalks:[],appliedPatches:[],
+    curseOps:{},completedRails:[],sprungTraps:[],recentWalks:[],appliedPatches:[],
     pauseIntent:null,pauseDeclineTs:0,agreedPauseAt:0,agreedPausing:0,
     releaseReq:null,rematch:null,
     logS:[]
@@ -146,6 +146,86 @@ function computePauseReq(paused,hIntent,sIntent){
   return null;
 }
 
+const trapKey=t=>t?.id||`${t?.c}_${t?.at}`;
+function trapLogEntry(tk,stName,mins,hitAt){
+  return{id:'trap_'+tk,ts:hitAt,t:`${uk(hitAt)} A time trap at ${stName} was sprung: +${mins} min.`};
+}
+// Exact moment (<= upToMs) a rail trip passes within 250 m of or stops at a trapped station, after trap.at & departure.
+function findRailTrapHit(path,dep,anchors,trap,upToMs){
+  if(!path?.length||!trap)return null;
+  const st=activeStations().find(x=>x.c===trap.c);
+  if(!st?.ll)return null;
+  const at=st.ll, minT=Math.max(trap.at||0,dep||0);
+  if(upToMs<minT)return null;
+  const pts=[];
+  for(let i=0;i<path.length;i++){
+    const p=path[i];
+    if(p.t<=upToMs)pts.push(p);
+    else{
+      if(i>0&&path[i-1].t<upToMs){
+        const a=path[i-1], f=(upToMs-a.t)/(p.t-a.t);
+        pts.push({ll:[a.ll[0]+(p.ll[0]-a.ll[0])*f,a.ll[1]+(p.ll[1]-a.ll[1])*f],t:upToMs});
+      }
+      break;
+    }
+  }
+  const cosL=Math.cos(at[0]*Math.PI/180), kx=111.32*cosL;
+  for(let i=1;i<pts.length;i++){
+    const p0=pts[i-1], p1=pts[i];
+    if(p1.t<minT)continue;
+    const ax=(p0.ll[1]-at[1])*kx, ay=(p0.ll[0]-at[0])*111.32;
+    const bx=(p1.ll[1]-at[1])*kx, by=(p1.ll[0]-at[0])*111.32;
+    const dx=bx-ax, dy=by-ay;
+    const u=Math.max(0,Math.min(1,-(ax*dx+ay*dy)/(dx*dx+dy*dy||1)));
+    const d=Math.hypot(ax+u*dx,ay+u*dy);
+    if(d<=0.25){
+      const hitT=Math.round(p0.t+(p1.t-p0.t)*u);
+      if(hitT>=minT&&hitT<=upToMs)return{t:hitT,st};
+    }
+  }
+  for(const a of (anchors||[])){
+    if(a.t>=minT&&a.t<=upToMs&&km(a.ll,at)<=0.35)return{t:a.t,st};
+  }
+  return null;
+}
+function springHiderTrap(trap,hitAt,stName){
+  const tk=trapKey(trap);
+  if(!G.sprungTrapIds)G.sprungTrapIds=[];
+  if(G.sprungTrapIds.includes(tk))return false;
+  G.sprungTrapIds.push(tk);
+  const mins=Math.max(0,Math.floor((hitAt-trap.at)/360000));
+  G.trapMins=(G.trapMins||0)+mins;
+  G.log.unshift(trapLogEntry(tk,stName||trap.c,mins,hitAt));
+  if(G.log.length>150)G.log.length=150;
+  return true;
+}
+function checkHiderTrapsOnPath(path,dep,anchors,upToMs){
+  if(!G?.traps?.length||!path?.length)return false;
+  let hitAny=false;
+  G.traps=G.traps.filter(trap=>{
+    const hit=findRailTrapHit(path,dep,anchors,trap,upToMs);
+    if(!hit)return true;
+    springHiderTrap(trap,hit.t,hit.st.n);
+    hitAny=true;return false;
+  });
+  return hitAny;
+}
+function checkSeekerTrapsOnTrip(s,tr,upToMs){
+  if(!s||!tr||tr.kind!=='rail'||!PUB?.traps?.length)return false;
+  const already=new Set([...(s.sprungTraps||[]).map(x=>x.tk),...(PUB.sprungTrapIds||[])]);
+  let hitAny=false;
+  for(const trap of PUB.traps){
+    const tk=trapKey(trap);
+    if(already.has(tk))continue;
+    const hit=findRailTrapHit(tr.path,tr.dep||0,tr.anchors,trap,upToMs);
+    if(!hit)continue;
+    const mins=Math.max(0,Math.floor((hit.t-trap.at)/360000));
+    (s.sprungTraps||(s.sprungTraps=[])).push({tk,c:trap.c,at:trap.at,hitAt:hit.t,mins});
+    (s.logS||(s.logS=[])).unshift(trapLogEntry(tk,hit.st.n,mins,hit.t));
+    already.add(tk);hitAny=true;
+  }
+  return hitAny;
+}
 function buildSeekerG(){
   if(!PUB||PUB.cleared)return null;
   if(!SDOC||SDOC.gid!==PUB.gid)SDOC=makeSeekerDoc(PUB.gid);
@@ -186,8 +266,8 @@ function buildSeekerG(){
     curses:effectiveSeekerCurses(PUB.curses,SDOC.curseOps),
     banned:PUB.banned||[],
     vetoed:[...new Set([...(PUB.vetoed||[]),...(SDOC.voidedReqs||[]).map(x=>x.id)])],
-    traps:PUB.traps||[],
-    trapMins:PUB.trapMins||0,
+    traps:(PUB.traps||[]).filter(t=>{const tk=trapKey(t);return!(PUB.sprungTrapIds||[]).includes(tk)&&!(SDOC.sprungTraps||[]).some(x=>x.tk===tk)}),
+    trapMins:(PUB.trapMins||0)+(SDOC.sprungTraps||[]).filter(x=>!(PUB.sprungTrapIds||[]).includes(x.tk)).reduce((a,x)=>a+(x.mins||0),0),
     curseMins:PUB.curseMins||0,
     jam:SDOC.jam||0,
     therm:SDOC.therm||null,
@@ -330,6 +410,7 @@ function onCloudHider(doc){
     banned:doc.banned||[],
     vetoed:doc.vetoed||[],
     traps:doc.traps||[],
+    sprungTrapIds:doc.sprungTrapIds||[],
     trapMins:doc.trapMins||0,
     curseMins:doc.curseMins||0,
     jam:G?.gid===doc.gid?(G.jam||0):0,
@@ -427,6 +508,11 @@ function onCloudPub(doc){
     if(!PUB.paused&&!PUB.pausing&&SDOC.pauseIntent?.kind==='resume'){SDOC.pauseIntent=null;SDOC.agreedPauseAt=0;sChanged=true}
     if(PUB.pauseDeclineTs&&SDOC.pauseIntent&&PUB.pauseDeclineTs>(SDOC.pauseIntent.ts||0)){
       SDOC.pauseIntent=null;SDOC.agreedPauseAt=0;SDOC.agreedPausing=0;sChanged=true;
+    }
+    if(SDOC.sprungTraps?.length&&PUB.sprungTrapIds?.length){
+      const pubSp=new Set(PUB.sprungTrapIds);
+      const kept=SDOC.sprungTraps.filter(x=>!pubSp.has(x.tk));
+      if(kept.length!==SDOC.sprungTraps.length){SDOC.sprungTraps=kept;sChanged=true}
     }
     const activeCids=new Set((PUB.curses||[]).map(c=>c.cid||c.name));
     if(SDOC.curseOps){
@@ -538,22 +624,27 @@ function mergeSeekerIntoHider(sdoc){
     if($('dlg')?.open)summary();
   }
 
-  // Check completed Seeker rail trips against Time Traps (even if Hider was offline during the whole ride!)
+  // Adopt Time Traps already sprung live on Seeker's screen (instant, zero-delay sync)
+  if(!G.sprungTrapIds)G.sprungTrapIds=[];
+  for(const spT of (sdoc.sprungTraps||[])){
+    if(!spT?.tk||G.sprungTrapIds.includes(spT.tk))continue;
+    const idx=(G.traps||[]).findIndex(t=>trapKey(t)===spT.tk||(t.c===spT.c&&Math.abs((t.at||0)-(spT.at||0))<10000));
+    if(idx>=0){
+      const [trap]=G.traps.splice(idx,1);
+      const st=activeStations().find(x=>x.c===trap.c);
+      if(springHiderTrap(trap,spT.hitAt||utcNow(),st?.n||trap.c))hChanged=true;
+    }
+  }
+  // Check completed Seeker rail trips against Time Traps (safety net if Hider was offline during the ride)
   if(!G.checkedTrapTrips)G.checkedTrapTrips=[];
   for(const rt of (sdoc.completedRails||[])){
     if(!rt?.key||G.checkedTrapTrips.includes(rt.key))continue;
     G.checkedTrapTrips.push(rt.key);
-    if(G.traps?.length&&rt.path?.length){
-      const pt=x=>({lat:x.ll[0],lon:x.ll[1]});
-      G.traps=G.traps.filter(trap=>{
-        const at=STATIONS.find(x=>x.c===trap.c)?.ll;if(!at)return true;
-        const hit=rt.path.find((x,n)=>n&&x.t>=trap.at&&far(at,{geometry:[pt(rt.path[n-1]),pt(x)]})<.2);
-        if(!hit)return true;
-        const mins=Math.floor((hit.t-trap.at)/360000);G.trapMins+=mins;
-        G.log.unshift(logEntry(`A time trap was sprung: +${mins} min.`,false,hit.t));
-        hChanged=true;return false;
-      });
-    }
+    if(rt.path?.length&&checkHiderTrapsOnPath(rt.path,rt.dep||0,rt.anchors||[],rt.path.at(-1).t))hChanged=true;
+  }
+  // Also check live in-progress Seeker rail trip immediately
+  if(G.p.S?.trip?.kind==='rail'&&G.traps?.length){
+    if(checkHiderTrapsOnPath(G.p.S.trip.path,G.p.S.trip.dep||0,G.p.S.trip.anchors,utcNow()))hChanged=true;
   }
 
   // Apply Seeker curse actions (offline-capable!)
@@ -695,7 +786,7 @@ function start(){
     hideDur,
     paused:0,pausing:0,pauseReq:null,hPauseIntent:null,pauseDeclineTs:0,pausedTotal:0,
     p:{H:p(),S:p()},pending:null,handledReqs:[],checkedTrapTrips:[],count:{},penalty:0,
-    hand:[],deck:newDeck(),discard:[],max:6,curses:[],banned:[],vetoed:[],traps:[],
+    hand:[],deck:newDeck(),discard:[],max:6,curses:[],banned:[],vetoed:[],traps:[],sprungTrapIds:[],
     trapMins:0,curseMins:0,jam:0,draw:null,drawQueue:[],therm:null,photos:[],clues:[],
     moveReveals:[],log:[],asked:0,trains:0,bonus:0,curse:0,over:0,seekerKey:null,patches:[]
   };
@@ -1610,7 +1701,8 @@ function finishSeekerTrip(s,tr){
   const last=tr.path.at(-1);
   s.from=tr.path.at(-2)?.ll;s.pos=last.ll;s.arrived=last.t;
   if(tr.kind==='rail'){
-    (s.completedRails||=[]).push({key:tr.id+'_'+last.t,path:compactPath(tr.path,tr.anchors),label:tr.label});
+    checkSeekerTrapsOnTrip(s,tr,last.t);
+    (s.completedRails||=[]).push({key:tr.id+'_'+last.t,dep:tr.dep||0,anchors:tr.anchors||[],path:compactPath(tr.path,tr.anchors),label:tr.label});
   }else if(tr.walk){
     (s.recentWalks||=[]).push({ll:roundLL(last.ll),t:last.t});
     if(tr.fogStop){
@@ -3242,19 +3334,8 @@ function tick(){
         const settleAt=Math.max(G.moveUntil,G.p.H.arrived||0);
         G.p.H.res=[];settleHideStation(G.p.H.pos);G.seekStart+=settleAt-G.moveAt;G.moveUntil=0;G.movedAt=settleAt;pushLogH('Hider has settled. The seeker may move again.',false,settleAt);changed=true;
       }
-      if(G.p.S?.trip?.kind==='rail'&&now>=G.p.S.trip.path.at(-1).t&&G.traps?.length){
-        const tr=G.p.S.trip, tkey=tr.id+'_'+tr.path.at(-1).t;
-        if(!G.checkedTrapTrips)G.checkedTrapTrips=[];
-        if(!G.checkedTrapTrips.includes(tkey)){
-          G.checkedTrapTrips.push(tkey);
-          const pt=x=>({lat:x.ll[0],lon:x.ll[1]});
-          G.traps=G.traps.filter(trap=>{
-            const at=STATIONS.find(x=>x.c===trap.c)?.ll;if(!at)return true;
-            const hit=tr.path.find((x,n)=>n&&x.t>=trap.at&&far(at,{geometry:[pt(tr.path[n-1]),pt(x)]})<.2);
-            if(!hit)return true;
-            const mins=Math.floor((hit.t-trap.at)/360000);G.trapMins+=mins;log(`A time trap was sprung: +${mins} min.`);changed=true;return false;
-          });
-        }
+      if(G.p.S?.trip?.kind==='rail'&&G.traps?.length){
+        if(checkHiderTrapsOnPath(G.p.S.trip.path,G.p.S.trip.dep||0,G.p.S.trip.anchors,now))changed=true;
       }
       if(G.phase==='seek'&&!G.moveUntil){
         G.hide.ll=where(G.p.H);
@@ -3307,7 +3388,7 @@ function tick(){
       if(now>=endT){
         if(tr&&!tr.walk){
           SDOC.from=tr.path.at(-2)?.ll;SDOC.pos=tr.path.at(-1).ll;SDOC.arrived=endT;
-          if(tr.kind==='rail')(SDOC.completedRails||=[]).push({key:tr.id+'_'+endT,path:compactPath(tr.path,tr.anchors),label:tr.label});
+          if(tr.kind==='rail'){checkSeekerTrapsOnTrip(SDOC,tr,endT);(SDOC.completedRails||=[]).push({key:tr.id+'_'+endT,dep:tr.dep||0,anchors:tr.anchors||[],path:compactPath(tr.path,tr.anchors),label:tr.label})}
           (SDOC.logS||=[]).unshift(logEntry(`Seeker arrived at ${tr.label}.`,false,endT));
           SDOC.trip=null;
         }
@@ -3325,6 +3406,7 @@ function tick(){
     }else if(replaySeekerTo(SDOC,now)){
       sDirty=true;
     }
+    if(SDOC.trip?.kind==='rail'&&checkSeekerTrapsOnTrip(SDOC,SDOC.trip,now))sDirty=true;
     if(SDOC.jam&&now>=SDOC.jam){
       const jt=SDOC.jam;SDOC.jam=0;(SDOC.logS||=[]).unshift(logEntry('Jammed Door 15-min wait is over.',false,jt));sDirty=true;
     }
@@ -3574,6 +3656,7 @@ if(ROLE==='H'){
         if(!G.rev)G.rev=1;
         if(!G.handledReqs)G.handledReqs=[];
         if(!G.checkedTrapTrips)G.checkedTrapTrips=[];
+        if(!G.sprungTrapIds)G.sprungTrapIds=[];
         if(!G.drawQueue)G.drawQueue=[];
         if(!G.patches)G.patches=[];
         if(!G.moveReveals)G.moveReveals=[];
