@@ -162,6 +162,7 @@ function buildSeekerG(){
     seekStart:PUB.seekStart||0,
     moveAt:PUB.moveAt||0,
     moveUntil:PUB.moveUntil||0,
+    moveReveals:PUB.moveReveals||[],
     p:pMap,
     hide:PUB.over?PUB.hidePublic:null,
     locked:!!PUB.locked,
@@ -285,6 +286,7 @@ function onCloudHider(doc){
     moveAt:doc.moveAt||0,
     moveUntil:doc.moveUntil||0,
     movedAt:doc.movedAt||0,
+    moveReveals:doc.moveReveals||[],
     clueHPos:doc.clueHPos||{},
     p:{H:doc.pH||{pos:S.KGX.ll,trip:null,res:[],metros:[],ports:[]},S:prevS},
     hide:doc.hide||null,
@@ -612,7 +614,7 @@ function start(){
   const hideDur=hrs*3600000;
   const p=()=>({pos:S.KGX.ll,trip:null,res:[],metros:[],ports:[]}), now=utcNow();
   latestSeekerDoc=null;
-  G={gid:now,rev:0,updatedAt:now,phase:'hide',hideStart:now,hideDur,paused:0,pausing:0,pauseReq:null,hPauseIntent:null,pauseDeclineTs:0,pausedTotal:0,p:{H:p(),S:p()},pending:null,handledReqs:[],checkedTrapTrips:[],count:{},penalty:0,hand:[],deck:newDeck(),discard:[],max:6,curses:[],banned:[],vetoed:[],traps:[],trapMins:0,curseMins:0,jam:0,draw:null,drawQueue:[],therm:null,photos:[],clues:[],log:[],asked:0,trains:0,bonus:0,curse:0,over:0,seekerKey:null,patches:[]};
+  G={gid:now,rev:0,updatedAt:now,phase:'hide',hideStart:now,hideDur,paused:0,pausing:0,pauseReq:null,hPauseIntent:null,pauseDeclineTs:0,pausedTotal:0,p:{H:p(),S:p()},pending:null,handledReqs:[],checkedTrapTrips:[],count:{},penalty:0,hand:[],deck:newDeck(),discard:[],max:6,curses:[],banned:[],vetoed:[],traps:[],trapMins:0,curseMins:0,jam:0,draw:null,drawQueue:[],therm:null,photos:[],clues:[],moveReveals:[],log:[],asked:0,trains:0,bonus:0,curse:0,over:0,seekerKey:null,patches:[]};
   board=sel=peek=boardAt=null;marks.clearLayers();drawn=0;
   log(`Hiding period started at London King’s Cross (up to ${hrs} hr${hrs===1?'':'s'}).`);
   save(true);render();syncLobby();
@@ -2448,6 +2450,7 @@ function doResume(now){
   if(G.seekStart)G.seekStart+=dt;
   if(G.moveAt)G.moveAt+=dt;
   if(G.moveUntil)G.moveUntil+=dt;
+  (G.moveReveals||[]).forEach(m=>{if(m.at)m.at+=dt});
   if(G.pending)G.pending.at+=dt;
   if(G.jam)G.jam+=dt;
   (G.traps||[]).forEach(t=>{if(t.at)t.at+=dt});
@@ -2820,6 +2823,18 @@ function render(forceDom){
   if(G.p.S)dots.S.addTo(map).setLatLng(where(G.p.S));
   route.clearLayers();showLive();
   G.traps.forEach(t=>L.circleMarker(STATIONS.find(x=>x.c===t.c).ll,{radius:9,color:'#ffb000',weight:3}).bindTooltip(`Time trap: ${Math.floor((nowMs()-t.at)/360000)} min so far`).addTo(route));
+  for(let mi=0;mi<(G.moveReveals||[]).length;mi++){
+    const m=G.moveReveals[mi];
+    if(!m?.ll)continue;
+    if(m.zone?.ll){
+      L.circle(m.zone.ll,{radius:(m.zone.r||2)*1000,color:'#e85d04',weight:2,dashArray:'6 5',fillColor:'#e85d04',fillOpacity:.08,interactive:false}).addTo(route);
+    }
+    const tag=(G.moveReveals.length>1?`Old hiding spot #${mi+1}`:'Old hiding spot')+' (Move)';
+    L.circleMarker(m.ll,{radius:8,color:'#fff',weight:2,fillColor:'#e85d04',fillOpacity:1})
+      .bindTooltip(`${tag}: ${m.name} (${m.ll[0].toFixed(4)}, ${m.ll[1].toFixed(4)})`)
+      .bindPopup(`<b>${esc(tag)}</b><br>${esc(m.name)}<br><span class="mono">${m.ll[0].toFixed(5)}, ${m.ll[1].toFixed(5)}</span>${m.at?`<br><span class="mut">Moved at ${uk(m.at)}</span>`:''}`)
+      .addTo(route);
+  }
   if(G.last&&curses().some(c=>c.rewind))L.circleMarker(G.last,{radius:8,color:'#ffb000',weight:2,dashArray:'4 3'}).bindTooltip('Rewind target (within 300 m)').addTo(route);
   if(ROLE==='H'&&traceBuild&&G.pending&&traceBuild.qid===G.pending.id){
     for(const w of (traceBuild.els||[])){
@@ -2913,12 +2928,17 @@ function render(forceDom){
     }
     else h+=`<p class="alert">${G.paused?'Hiding period paused — timer will resume when both players agree.':`Hiding period in progress. Wait at London King’s Cross — you can move at ${uk(G.hideStart+hideDurMs())} (or when the Hider finishes early).`}</p>`;
   }else if(hider){
-    if(G.moveUntil)h+=`<p class="alert">Move card active until ${uk(G.moveUntil)}. You may transit anywhere, but must settle inside the UK within 2 km of a UK rail/metro station or UK ferry port; the Seeker is frozen.${!canHideHere(p.pos,p)?(inUK(p.pos)?' (You must be within 2 km of a valid UK rail/metro station or ferry port more than 2 km from King’s Cross to settle.)':' (Currently outside the UK — travel back to the UK to settle.)'):''}</p>`;
+    const lastMove=(G.moveReveals||[]).at(-1);
+    if(G.moveUntil)h+=`<p class="alert">Move card active until ${uk(G.moveUntil)}.${lastMove?` Your old location (${esc(lastMove.name)}) has been revealed to the Seeker.`:''} You may transit anywhere, but must settle inside the UK within 2 km of a UK rail/metro station or UK ferry port; the Seeker is frozen.${!canHideHere(p.pos,p)?(inUK(p.pos)?' (You must be within 2 km of a valid UK rail/metro station or ferry port more than 2 km from King’s Cross to settle.)':' (Currently outside the UK — travel back to the UK to settle.)'):''}</p>`;
     const outZoneNow=!G.locked&&!G.moveUntil&&G.zone&&km(where(p),G.zone.ll)>G.zoneR;
     h+=(G.locked?'<p class="alert">Endgame: your spot is locked.</p>':G.moveUntil?'':`${outZoneNow?`<p class="alert">You are outside your ${G.zoneR} km hiding zone (${esc(G.zone.name||'station')}).</p>`:`<p>Click the map to walk within your ${G.zoneR} km zone.</p>`}<button data-do="lock" ${G.paused||G.pausing||outZoneNow?'disabled':''}>Lock my hiding spot</button>`)+hiderPanel();
   }else{
-    if(G.moveUntil)h+=`<p class="alert">The Hider played <b>Move</b>! You are frozen until ${uk(G.moveUntil)}.</p>`;
-    else h+=`<p>Click the map to walk (4.5 km/h) or take a bus. Get within 250 m of the Hider on foot to win.</p>`;
+    const lastMove=(G.moveReveals||[]).at(-1);
+    if(G.moveUntil)h+=`<div class="alert">The Hider played <b>Move</b>! You are frozen until ${uk(G.moveUntil)}.${lastMove?`<br>Old location revealed: <b>${esc(lastMove.name)}</b> (<span class="mono">${lastMove.ll[0].toFixed(4)}, ${lastMove.ll[1].toFixed(4)}</span>)<div class="q" style="margin:6px 0 0"><button class="btn-s" data-do="focusmove">View old location on map</button></div>`:''}</div>`;
+    else{
+      h+=`<p>Click the map to walk (4.5 km/h) or take a bus. Get within 250 m of the Hider on foot to win.</p>`;
+      if(lastMove)h+=`<p class="mut">Old hiding location (Move): <b>${esc(lastMove.name)}</b> (<span class="mono">${lastMove.ll[0].toFixed(4)}, ${lastMove.ll[1].toFixed(4)}</span>) <button data-do="focusmove" style="padding:2px 6px;font-size:11px">View on map</button></p>`;
+    }
     if(q)h+='<div class="alert">Question sent to the cloud — waiting for the Hider to answer. You can keep travelling meanwhile!</div>';
   }
   if(mine&&!G.over&&!p.trip&&(ROLE==='S'||!q)){
@@ -3163,6 +3183,11 @@ $('panel').onclick=e=>{
   if(act==='pausereq'||act==='pauseagree')return sendPauseIntent('req');
   if(act==='pausecancel')return sendPauseIntent('cancel');
   if(act==='pausedecline')return sendPauseIntent('decline');
+  if(act==='focusmove'){
+    const m=(G.moveReveals||[]).at(-1);
+    if(m?.ll)map.setView(m.ll,Math.max(map.getZoom(),12));
+    return;
+  }
   if(G.paused)return;
   if(G.pausing&&!(ROLE==='H'&&(act==='answer'||act==='cannot'||act==='retry')))return;
   if(act==='seek'&&ROLE==='H'&&canHideHere(G.p.H.pos,G.p.H))beginSeek(true);
@@ -3276,6 +3301,7 @@ if(ROLE==='H'){
         if(!G.checkedTrapTrips)G.checkedTrapTrips=[];
         if(!G.drawQueue)G.drawQueue=[];
         if(!G.patches)G.patches=[];
+        if(!G.moveReveals)G.moveReveals=[];
         if(!HIDER_PIN&&hasWebCrypto)ensureHiderPin(true);
         const migratedLocal=typeof migrateLegacyCurses==='function'&&migrateLegacyCurses(G);
         repairHidingZone();

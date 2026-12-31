@@ -757,6 +757,7 @@ function buildPubDoc(g){
     seekStart:g.seekStart||0,
     moveAt:g.moveAt||0,
     moveUntil:g.moveUntil||0,
+    moveReveals:g.moveReveals||[],
     hidePublic:over?{ll:roundLL(g.hide?.ll),name:g.hide?.name}:null,
     hPosOver:over?{pos:roundLL(g.p.H.pos),trip:compactTrip(g.p.H.trip)}:null,
     locked:!!g.locked,
@@ -804,6 +805,7 @@ function buildHiderDoc(g){
     moveAt:g.moveAt||0,
     moveUntil:g.moveUntil||0,
     movedAt:g.movedAt||0,
+    moveReveals:g.moveReveals||[],
     clueHPos:g.clueHPos||{},
     pH:{
       pos:roundLL(g.p.H.pos),

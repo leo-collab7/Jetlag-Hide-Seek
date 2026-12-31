@@ -551,8 +551,14 @@ function effect(c){
     G.traps.push({c:s.c,at:utcNow()});log(`A time trap has been set at ${s.n}.`);
   }
   if(c.k==='move'){
+    const oldLL=roundLL(where(G.p.H)||G.hide?.ll);
+    const oldName=G.hide?.name||G.zone?.name||'Old hiding spot';
+    const oldZone=G.zone?{ll:roundLL(G.zone.ll),r:G.zoneR||2,name:G.zone.name||oldName}:null;
     G.discard.push(...G.hand.splice(0));G.moveAt=utcNow();G.moveUntil=G.moveAt+3600000;G.pending=null;
-    G.p.H.pos=G.hide.ll;G.p.H.res=[];log(`Hider is moving from ${G.hide.name}. Seeker is frozen for 60 min.`);
+    (G.moveReveals||(G.moveReveals=[])).push({ll:oldLL,name:oldName,zone:oldZone,at:G.moveAt});
+    G.p.H.pos=oldLL;G.p.H.trip=null;G.p.H.res=[];
+    if(G.hide)G.hide.ll=oldLL;
+    log(`Hider played Move — revealed old location: ${oldName} (${oldLL[0].toFixed(4)}, ${oldLL[1].toFixed(4)}). Seeker is frozen for 60 min.`);
   }
   if(c.k==='curse'){
     const entry=CURSES.find(x=>x[0]===c.v);
@@ -715,8 +721,8 @@ function curseTipHtml(name){
   return`<b>${esc(name)}</b>${cc?`<br><span class="mut">Cost: ${esc(cc)}</span>`:''}<br>${esc(text)}`;
 }
 function cardBtn(act,i,c){
-  const tip=c.k==='curse'?curseTip(c):'';
-  return`<button data-do="${act}" data-v="${i}"${c.k==='curse'?` data-curse="${esc(c.v)}" title="${esc(tip)}"`:''}${G?.paused||G?.pausing?' disabled':''}>${esc(cardName(c))}</button>`;
+  const tip=c.k==='curse'?curseTip(c):c.k==='move'?'Discard your hand, reveal your old location & zone to the Seeker, freeze the Seeker for 60 min, and relocate to a new UK hiding spot.':'';
+  return`<button data-do="${act}" data-v="${i}"${c.k==='curse'?` data-curse="${esc(c.v)}"`:''}${tip?` title="${esc(tip)}"`:''}${G?.paused||G?.pausing?' disabled':''}>${esc(cardName(c))}</button>`;
 }
 function showCurseTip(btn){
   const name=btn?.dataset?.curse;
