@@ -2503,7 +2503,8 @@ function tick(){
         }else if(k==='H'&&tr.id&&!pauseNow&&now-tr.checked>60000)refresh(tr,'H');
       }
       if(pauseNow)return finishPause(effNow);
-    }else{
+    }
+    if(!G.pausing){
       if(replayHiderTo(now))changed=true;
       if(G.phase==='hide'&&now>=G.hideStart+hideDurMs()&&!G.p.H.trip&&canHideHere(G.p.H.pos,G.p.H)){if(changed)save();return beginSeek()}
       if(G.moveUntil&&now>=G.moveUntil&&!G.p.H.trip&&canHideHere(G.p.H.pos,G.p.H)){
