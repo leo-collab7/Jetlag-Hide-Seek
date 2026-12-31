@@ -1,5 +1,6 @@
 const map=L.map('map',{zoomSnap:.25}).setView([54.7,-4.3],5.5);
 const allPorts=L.layerGroup();
+let syncRasterBorder=()=>{};
 // Dedicated z-index panes: basePane (150) < tilePane/rail (200) < shadePane (350) < overlayPane/markers (400+)
 const basePane=map.createPane('basePane');
 basePane.style.zIndex=150;
@@ -11,29 +12,65 @@ const warn=L.control({position:'bottomleft'});
 warn.onAdd=()=>{const d=L.DomUtil.create('div','alert warn');d.textContent=window.self!==window.top?'This preview can’t load the map. Download the file and open it in your browser.':'The base map has not loaded. Check your internet connection and use an up-to-date browser.';return d};
 function mapLayers(){
 const osm=()=>L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{pane:'basePane',maxZoom:19,referrerPolicy:'strict-origin-when-cross-origin',attribution:'© OpenStreetMap contributors'});
-const bold=L.layerGroup().addTo(map), bases={};
-// Rail lines drawn from the vector base data, so they show even if the rail tile server refuses us
-function highlight(m){
+const bold=L.layerGroup().addTo(map), boldBorders=L.layerGroup().addTo(map), bases={};
+const chRasterBorder=(typeof CH_BORDER_POLY!=='undefined')?L.polyline(CH_BORDER_POLY.map(([lon,lat])=>[lat,lon]),{color:'#111418',weight:3,opacity:.9,interactive:false}):null;
+// Rail lines & high-contrast country/canton borders drawn from vector base data
+function highlight(m,isDark){
+  const style=m.getStyle?.();
+  if(!style)return;
+  const source=Object.entries(style.sources||{}).find(([,v])=>v.type==='vector')?.[0];
+  if(!source)return;
+  const beforeSym=(style.layers||[]).find(l=>l.type==='symbol')?.id;
   if(!m.getLayer('hl')){
-    const source=Object.entries(m.getStyle().sources).find(([,v])=>v.type==='vector')?.[0];
-    if(!source)return;
     m.addLayer({id:'hl',type:'line',source,'source-layer':'transportation',
       filter:['in',['get','class'],['literal',['rail','transit']]],
       paint:{'line-color':['case',['has','service'],'#555555',['==',['get','subclass'],'rail'],'#ff8100',['==',['get','subclass'],'subway'],'#0300c3',['==',['get','subclass'],'tram'],'#d33eb5','#00a814'],
         'line-width':['interpolate',['linear'],['zoom'],6,1.5,11,3,16,6]}},
-      m.getStyle().layers.find(l=>l.type==='symbol')?.id);
+      beforeSym);
   }
-  m.setLayoutProperty('hl','visibility',map.hasLayer(bold)?'visible':'none');
+  if(!m.getLayer('hl-bdr-4')){
+    // Darker sub-national borders (Swiss cantons, UK nations, etc.)
+    m.addLayer({id:'hl-bdr-4',type:'line',source,'source-layer':'boundary',
+      filter:['all',['==',['get','admin_level'],4],['!=',['get','maritime'],1]],
+      layout:{'line-cap':'round','line-join':'round'},
+      paint:{'line-color':isDark?'#b8c4d4':'#2d3540',
+        'line-opacity':0.82,
+        'line-dasharray':[4,2.5],
+        'line-width':['interpolate',['linear'],['zoom'],5,0.9,8,1.5,11,2.1,15,2.7]}},
+      beforeSym);
+    // Subtle contrast halo under international borders so Swiss borders stay crisp over lakes, relief & rail
+    m.addLayer({id:'hl-bdr-2-halo',type:'line',source,'source-layer':'boundary',
+      filter:['all',['==',['get','admin_level'],2],['!=',['get','maritime'],1]],
+      layout:{'line-cap':'round','line-join':'round'},
+      paint:{'line-color':isDark?'#0d1117':'#ffffff',
+        'line-opacity':0.75,
+        'line-width':['interpolate',['linear'],['zoom'],4,3.4,7,4.6,10,5.8,14,7.2]}},
+      beforeSym);
+    // Bold dark international / national borders
+    m.addLayer({id:'hl-bdr-2',type:'line',source,'source-layer':'boundary',
+      filter:['all',['==',['get','admin_level'],2],['!=',['get','maritime'],1]],
+      layout:{'line-cap':'round','line-join':'round'},
+      paint:{'line-color':isDark?'#f8fafc':'#111418',
+        'line-opacity':0.96,
+        'line-width':['interpolate',['linear'],['zoom'],4,1.9,7,2.8,10,3.6,14,4.6]}},
+      beforeSym);
+  }
+  const railVis=map.hasLayer(bold)?'visible':'none';
+  const bdrVis=map.hasLayer(boldBorders)?'visible':'none';
+  m.setLayoutProperty('hl','visibility',railVis);
+  for(const id of ['hl-bdr-4','hl-bdr-2-halo','hl-bdr-2'])if(m.getLayer(id))m.setLayoutProperty(id,'visibility',bdrVis);
 }
 let loaded=false;
 if(window.maplibregl&&L.maplibreGL){
   for(const[label,style]of[['Light grey','positron'],['Streets','bright'],['Detailed','liberty'],['Dark','dark']]){
+    const isDark=style==='dark';
     const layer=bases[label]=L.maplibreGL({style:'https://tiles.openfreemap.org/styles/'+style,pane:'basePane'});
+    layer._isDarkStyle=isDark;
     layer.on('add',()=>{
       // Guarantee the WebGL container sits inside basePane (below rail tiles & map shading)
       const glEl=layer._glContainer||layer.getContainer?.();
       if(glEl&&glEl.parentNode!==basePane)basePane.appendChild(glEl);
-      const m=layer.getMaplibreMap(), go=()=>{loaded=true;warn.remove();highlight(m)};
+      const m=layer.getMaplibreMap(), go=()=>{loaded=true;warn.remove();highlight(m,isDark)};
       m.loaded()?go():m.once('load',go);
     });
   }
@@ -47,7 +84,16 @@ try{first.addTo(map)}catch(e){
   delete bases['Light grey'];delete bases.Streets;delete bases.Detailed;delete bases.Dark;
   (bases['OpenStreetMap standard']=osm()).addTo(map);warn.addTo(map);
 }
-bold.on('add remove',()=>Object.values(bases).forEach(l=>{const m=map.hasLayer(l)&&l.getMaplibreMap?.();if(m&&m.getLayer('hl'))highlight(m)}));
+syncRasterBorder=()=>{
+  if(!chRasterBorder)return;
+  const onOsm=bases['OpenStreetMap standard']&&map.hasLayer(bases['OpenStreetMap standard']);
+  const show=!!(onOsm&&map.hasLayer(boldBorders)&&typeof isCH==='function'&&isCH());
+  if(show)chRasterBorder.addTo(map);else chRasterBorder.remove();
+};
+const refreshVectorOverlays=()=>Object.values(bases).forEach(l=>{const m=map.hasLayer(l)&&l.getMaplibreMap?.();if(m&&m.isStyleLoaded?.())highlight(m,!!l._isDarkStyle)});
+bold.on('add remove',refreshVectorOverlays);
+boldBorders.on('add remove',()=>{refreshVectorOverlays();syncRasterBorder()});
+map.on('baselayerchange',syncRasterBorder);
 const rails={};
 for(const[label,id]of[['Infrastructure','standard'],['Max speeds','maxspeed'],['Signals','signals'],['Electrification','electrification'],['Track gauge','gauge']])
   rails['Rail: '+label]=L.tileLayer(`https://tiles.openrailwaymap.org/${id}/{z}/{x}/{y}.png`,{maxZoom:19,zIndex:5,referrerPolicy:'strict-origin-when-cross-origin',attribution:'<a href="https://www.openrailwaymap.org/">OpenRailwayMap</a> CC-BY-SA 2.0'});
@@ -58,7 +104,8 @@ const tagControl=(ctl,label)=>{
   if(a){a.textContent=label;a.title=label+' layers';a.setAttribute('aria-label',label+' layers')}
 };
 tagControl(L.control.layers(bases,{},{collapsed:true}).addTo(map),'Map');
-tagControl(L.control.layers(rails,{'Bold lines (zoom in)':bold,'Ferry ports & abroad hubs':allPorts},{collapsed:true}).addTo(map),'Rail');
+tagControl(L.control.layers(rails,{'Bold lines (zoom in)':bold,'Dark borders':boldBorders,'Ferry ports & abroad hubs':allPorts},{collapsed:true}).addTo(map),'Rail');
+syncRasterBorder();
 L.control.scale({imperial:false}).addTo(map);
 }
 const canvas=L.canvas();
@@ -123,6 +170,7 @@ function syncMapMode(forceCenter){
     gbHubsLayer.addTo(map);gbPortsLayer.addTo(allPorts);
   }
   showStations();
+  if(typeof syncRasterBorder==='function')syncRasterBorder();
   if(changed||forceCenter){
     const brand=document.querySelector('header .brand');
     const titleStr=m==='CH'?'Hide + Seek: Switzerland':'Hide + Seek: Great Britain';

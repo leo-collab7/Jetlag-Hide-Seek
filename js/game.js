@@ -944,8 +944,9 @@ function parseOsmDepartureClockMins(raw){
 // Returns [] if OSM has no schedule/interval tags (never invents schedules).
 function osmScheduledDepartures(r,fromMs,limit=4){
   if(!r||!r.durationMins||r.footNo)return[];
-  const baseDay=new Date(fromMs);baseDay.setUTCHours(0,0,0,0);
-  const day0=baseDay.getTime(), slots=[];
+  const tzOffMs=tzOffsetMins(displayTz(),fromMs)*60000;
+  const baseDay=new Date(fromMs+tzOffMs);baseDay.setUTCHours(0,0,0,0);
+  const day0=baseDay.getTime()-tzOffMs, slots=[];
   const explicit=parseOsmDepartureClockMins(r.departureRaw);
   if(explicit.length){
     for(let d=0;d<=1&&slots.length<limit;d++){
@@ -960,7 +961,7 @@ function osmScheduledDepartures(r,fromMs,limit=4){
   const iv=r.intervalMins;
   if(!iv)return[];
   for(let d=0;d<=1&&slots.length<limit;d++){
-    const dStart=day0+d*86400000, dow=new Date(dStart).getUTCDay();
+    const dStart=day0+d*86400000, dow=new Date(baseDay.getTime()+d*86400000).getUTCDay();
     const wins=r.openingHours?parseOsmOpeningWindows(r.openingHours,dow):[[0,1440]];
     if(!wins)return[];
     for(const[wStart,wEnd]of wins){
@@ -1800,7 +1801,7 @@ function trimPath(pts,maxKm){
   return out;
 }
 const BUS_LIMIT=10/1.609344; // miles
-const hm=ms=>{const o={timeZone:'UTC'}, d=new Date(ms);return d.toLocaleDateString('en-GB',o)===new Date(utcNow()).toLocaleDateString('en-GB',o)?d.toLocaleTimeString('en-GB',{...o,hour:'2-digit',minute:'2-digit'}):uk(ms)};
+const hm=ms=>{const o={timeZone:displayTz()}, d=new Date(ms);return d.toLocaleDateString('en-GB',o)===new Date(utcNow()).toLocaleDateString('en-GB',o)?d.toLocaleTimeString('en-GB',{...o,hour:'2-digit',minute:'2-digit'}):uk(ms)};
 async function offer(to,dest){
   const who=ROLE, p=G.p[who], box=document.createElement('div');
   if(!p)return;
@@ -1998,7 +1999,7 @@ function showPreview(id){
   if(q.r)ring(here,q.r,preview);
   if(q.m){ring(here,q.m,preview);const end=ahead(G.p.S,q.m);if(end)divider(here,end,preview)}
 }
-const second=ms=>new Date(ms).toLocaleTimeString('en-GB',{timeZone:'UTC'});
+const second=ms=>new Date(ms).toLocaleTimeString('en-GB',{timeZone:displayTz()});
 function showLive(){
   live.clearLayers();if(!G)return;
   if(G.pending?.r)ring(G.pending.from,G.pending.r,live);
@@ -2919,7 +2920,7 @@ function ferryBoardHtml(here,ll,p,canSailNow,reserveMode,canBook,fromMs,etaHere,
   let out='';
   const hiderSeek=G.phase==='seek'&&!G.moveUntil&&ROLE==='H';
   if(lastFerryBoard.length){
-    out+=`<p class="mut" style="margin:6px 0 4px"><b>Scheduled ferry departures (UTC)</b> · ${reserveMode&&canBook?'tap any sailing to early-book':'tap any sailing to board at departure time'}</p><div class="board">`;
+    out+=`<p class="mut" style="margin:6px 0 4px"><b>Scheduled ferry departures (${esc(displayTzShort())})</b> · ${reserveMode&&canBook?'tap any sailing to early-book':'tap any sailing to board at departure time'}</p><div class="board">`;
     out+=lastFerryBoard.map((it,idx)=>{
       const isB=bookedIds.has(it.id);
       const pastLim=hiding()&&it.arr>deadline();
@@ -2969,7 +2970,8 @@ function clock(){
   const el=$('clock');
   const ukEl=$('ukTime');
   if(ukEl){
-    ukEl.textContent=utcSec(utcNow())+' UTC';
+    const nowClk=utcNow();
+    ukEl.textContent=utcSec(nowClk)+' '+displayTzLabel(nowClk);
     ukEl.title=utcSynced?`Synced via ${utcSource} (offset ${utcOffset>=0?'+':''}${Math.round(utcOffset)} ms vs device clock)`:'Waiting for network UTC sync (using device clock)';
   }
   const syncEl=$('utcSync');
@@ -3138,7 +3140,7 @@ function render(forceDom){
   }
   const hider=ROLE==='H', p=me, mine=!G.paused&&!G.pausing&&ROLE===active(), q=G.pending, off=G.paused||G.pausing||q||p.trip?'disabled':'';
   const pinBox=pinBanner?`<div class="pin-banner"><p style="margin:0 0 6px">${pinBanner}</p><div class="q" style="margin:0"><button data-do="copypin">Copy PIN</button><button data-do="dismisspin">Dismiss</button></div></div>`:'';
-  let h=`<p class="mut">UTC time <span id="ukTime" class="mono"></span><span id="utcSync"></span>${G.pausedTotal?` · Total paused ${durText(G.pausedTotal)}`:''}</p>`+pinBox+pauseBanner()+`<h2>${hider?'Hider':'Seeker'}</h2>`;
+  let h=`<p class="mut">${isCH()?'Swiss time':'UTC time'} <span id="ukTime" class="mono"></span><span id="utcSync"></span>${G.pausedTotal?` · Total paused ${durText(G.pausedTotal)}`:''}</p>`+pinBox+pauseBanner()+`<h2>${hider?'Hider':'Seeker'}</h2>`;
   if(G.over){
     const nextR=(G.round||1)+1, newRole=hider?'Seeker':'Hider';
     const pSw=hider?G.partnerRematch:G.rematch;
