@@ -56,10 +56,14 @@ function save(force){
   }
   cloudPushHider(G,force);
 }
-function log(t,priv){
+function pushLogH(t,priv,ts){
   if(ROLE!=='H'||!G)return;
-  G.log.unshift(logEntry(t,priv));
+  G.log.unshift(logEntry(t,priv,ts));
   if(G.log.length>150)G.log.length=150;
+}
+function log(t,priv,ts){
+  if(ROLE!=='H'||!G)return;
+  pushLogH(t,priv,ts);
   save();
 }
 
@@ -629,7 +633,7 @@ async function beginSeek(early){
   const finalLL=G.p.H.pos;
   G.seekStart=early?utcNow():Math.max(G.hideStart+hideDurMs(),G.p.H.arrived||0);
   G.phase='seek';G.p.H.res=[];settleHideStation(finalLL);
-  sel=board=null;map.closePopup();log('Hiding is over. The seeker’s clock is running.');syncLobby();render();
+  sel=board=null;map.closePopup();log('Hiding is over. The seeker’s clock is running.',false,early?utcNow():G.seekStart);syncLobby();render();
 }
 
 const RAIL='HIGHSPEED_RAIL,LONG_DISTANCE,NIGHT_RAIL,REGIONAL_RAIL,SUBURBAN'; // the API's "RAIL" also includes the Underground
@@ -1251,7 +1255,7 @@ async function boardCustomFerry({id,fromLL,endLL,fromName,destName,operator,geom
     const resObj={
       rid:'r'+now.toString(36)+Math.random().toString(36).slice(2,6),
       id,kind:'ferry',fromName,fromCode:null,fromLL,headsign:destName,num:operator||srcLabel,
-      dep,arr,label:destName,anchors,geom:geom||[]
+      dep,arr,bookedAt:now,label:destName,anchors,geom:geom||[]
     };
     const msg=`${who==='S'?'Seeker booked':'Booked'} ${uk(dep)} ${srcLabel} ferry to ${destName} (arr ${hm(arr)}).`;
     hover.clearLayers();sel=null;map.closePopup();
@@ -1319,7 +1323,7 @@ function etaForStation(p,st){
 }
 function nearResStation(pos,r){
   const d=km(pos,r.fromLL);
-  return d<=(r.kind==='ferry'?1:.5)||(!!r.fromCode&&station(pos).c===r.fromCode&&d<=1);
+  return d<=(r.kind==='ferry'?1.5:.8)||(!!r.fromCode&&station(pos).c===r.fromCode&&d<=1.2);
 }
 async function reserve(i){
   const who=ROLE, p=G.p[who], game=G, {t,dep,stops,kind}=sel;
@@ -1350,7 +1354,7 @@ async function reserve(i){
   const r={
     rid:'r'+utcNow().toString(36)+Math.random().toString(36).slice(2,6),
     id:t.tripId,kind,fromName:fromSt?fromSt.n:(t.place.name||station(anchors[0].ll).n),fromCode:fromSt?fromSt.c:null,fromLL:anchors[0].ll,
-    headsign:t.headsign||'',num:number(t),dep,arr,label:stops[i].name,anchors,geom:[]
+    headsign:t.headsign||'',num:number(t),dep,arr,bookedAt:utcNow(),label:stops[i].name,anchors,geom:[]
   };
   sel=null;
   const msg=`${who==='S'?'Seeker booked':'Booked'} ${uk(dep)} from ${r.fromName} to ${r.label} (arr ${hm(arr)}).`;
@@ -1386,75 +1390,206 @@ function cancelRes(rid){
   const [r]=list.splice(idx,1);
   log(`Cancelled booked ${uk(r.dep)} from ${r.fromName} to ${r.label}.`,true);render();
 }
-function boardReservationFor(p,who,rid,now=utcNow()){
+function boardReservationFor(p,who,rid,atMs=utcNow(),opts={}){
   const list=p?.res;if(!p||p.trip||!list?.length)return false;
   const idx=list.findIndex(r=>r.rid===rid);if(idx<0)return false;
-  const r=list[idx];
-  if(now>=r.dep||!nearResStation(p.pos,r))return false;
-  const dist=km(p.pos,r.fromLL), walk=dist>.05?dist/WALK*3600000:0, reach=now+walk;
+  const r=list[idx], liveNow=opts.liveNow??utcNow();
+  if(atMs>=r.dep||!nearResStation(p.pos,r))return false;
+  const dist=km(p.pos,r.fromLL), walk=dist>.05?dist/WALK*3600000:0, reach=atMs+walk;
   if(reach>r.dep)return false;
   list.splice(idx,1);
-  const start={ll:p.pos,t:now};
-  const lead=[start,{ll:reach>now?r.fromLL:p.pos,t:reach}];
+  const start={ll:p.pos,t:atMs};
+  const lead=[start,{ll:reach>atMs?r.fromLL:p.pos,t:reach}];
   const tr={id:r.id,kind:r.kind,anchors:r.anchors,geom:r.geom||[],label:r.label,checked:0,lead,dep:r.dep,reach};
   tr.path=tr.geom.length?[...lead,...timed(tr.geom,tr.anchors)]:[...lead,...r.anchors];
   p.trip=tr;
   const msg=`${who==='S'?'Seeker auto-boarded':'Auto-boarded'} reserved ${uk(r.dep)} from ${r.fromName} to ${r.label}.`;
+  const logTs=Math.min(liveNow,atMs+1);
   if(who==='S'){
     if(r.kind!=='bus'&&r.kind!=='ferry')p.trains=(p.trains||0)+1;
-    (p.logS||=[]).unshift(logEntry(msg,false));
+    (p.logS||=[]).unshift(logEntry(msg,false,logTs));
   }else{
-    log(msg,true);
+    if(opts.deferSave)pushLogH(msg,true,logTs);
+    else log(msg,true,logTs);
   }
-  refresh(tr,who);
+  // Only refresh live/active trips (never async-mutate already-finished offline trips)
+  if(tr.path.at(-1).t>liveNow)refresh(tr,who);
   return true;
 }
-function tryAutoBoardHider(now){
-  const p=G.p.H, list=p?.res;
-  if(!p||!list?.length)return false;
-  let changed=false;
-  for(let i=list.length-1;i>=0;i--){
-    const r=list[i];
-    if(now>=r.dep){list.splice(i,1);log(`Missed reserved ${uk(r.dep)} from ${r.fromName} to ${r.label} (already departed).`,true);changed=true;continue}
-    if(hiding()&&r.arr>deadline()){list.splice(i,1);log(`Dropped reserved ${uk(r.dep)} to ${r.label} (arrives after hiding deadline).`,true);changed=true;continue}
-    if(G.phase==='seek'&&!G.moveUntil&&(G.locked||km(r.anchors.at(-1).ll,G.zone.ll)>G.zoneR)){list.splice(i,1);log(`Dropped reserved ${uk(r.dep)} to ${r.label} (outside zone / endgame).`,true);changed=true;continue}
+function cursesAt(t){
+  return(G?.curses||[]).filter(c=>!c.until||c.until>t);
+}
+function seekerBoardBlockedAt(s,t){
+  if((s?.jam||0)>t)return true;
+  return cursesAt(t).some(c=>c.block==='board'||c.block==='both'||c.name==='Jammed Door');
+}
+function finishHiderTrip(p,tr){
+  const last=tr.path.at(-1);
+  p.from=tr.path.at(-2)?.ll;p.pos=last.ll;p.arrived=last.t;p.trip=null;
+  if(inUK(last.ll)){
+    if(tr.kind==='ferry')rememberPort(p,last.ll,tr.label);
+    else if(tr.kind==='tube'||(tr.kind==='rail'&&km(last.ll,station(last.ll).ll)>0.35))rememberMetro(p,last.ll,tr.label);
   }
-  if(p.trip||!canAct('H')||!list.length)return changed;
-  for(let i=0;i<list.length;i++){
-    const r=list[i];
-    if(!nearResStation(p.pos,r))continue;
-    const dist=km(p.pos,r.fromLL), walk=dist>.05?dist/WALK*3600000:0;
-    if(now+walk>r.dep){list.splice(i,1);i--;log(`Missed reserved ${uk(r.dep)} from ${r.fromName} to ${r.label} (not enough time to reach platform).`,true);changed=true;continue}
-    if(boardReservationFor(p,'H',r.rid,now))return true;
+  if(G.phase==='hide'||G.moveUntil)pushLogH(`Arrived at ${tr.label}.`,true,last.t);
+  return last.t;
+}
+function finishSeekerTrip(s,tr){
+  const last=tr.path.at(-1);
+  s.from=tr.path.at(-2)?.ll;s.pos=last.ll;s.arrived=last.t;
+  if(tr.kind==='rail'){
+    (s.completedRails||=[]).push({key:tr.id+'_'+last.t,path:compactPath(tr.path,tr.anchors),label:tr.label});
+  }else if(tr.walk){
+    (s.recentWalks||=[]).push({ll:roundLL(last.ll),t:last.t});
+  }
+  s.trip=null;
+  (s.logS||=[]).unshift(logEntry(`Seeker arrived at ${tr.label}.`,false,last.t));
+  return last.t;
+}
+// Chronologically replays completed Hider trips & onward booked connections up to `now` (works identically offline & online)
+function replayHiderTo(now){
+  const p=G.p.H;if(!p)return false;
+  let changed=false, simT=Math.min(now,p.arrived||G.hideStart||now);
+  const hideEnd=G.hideStart+hideDurMs();
+  for(let step=0;step<24;step++){
+    if(p.trip){
+      const last=p.trip.path.at(-1);
+      if(last.t<=now){
+        simT=finishHiderTrip(p,p.trip);
+        changed=true;
+      }else{
+        if(p.trip.id&&now-p.trip.checked>60000)refresh(p.trip,'H');
+        break;
+      }
+    }
+    const list=p.res;
+    if(!list?.length||!canAct('H'))break;
+    list.sort((a,b)=>a.dep-b.dep);
+    let boarded=false;
+    for(let i=0;i<list.length;i++){
+      const r=list[i];
+      const tTry=Math.min(now,Math.max(simT,r.bookedAt||0));
+      // Stop boarding if hiding or Move card had already ended while Hider was at a valid hiding spot
+      if(G.phase==='hide'&&tTry>=hideEnd&&canHideHere(p.pos,p))break;
+      if(G.moveUntil&&tTry>=G.moveUntil&&canHideHere(p.pos,p))break;
+      const dl=G.moveUntil?G.moveUntil:(G.phase==='hide'?((tTry<hideEnd||canHideHere(p.pos,p))?hideEnd:Infinity):Infinity);
+      if(hiding()&&r.arr>dl){
+        list.splice(i,1);i--;
+        pushLogH(`Dropped reserved ${uk(r.dep)} to ${r.label} (arrives after hiding deadline).`,true,Math.min(now,tTry+1));
+        changed=true;continue;
+      }
+      if(G.phase==='seek'&&!G.moveUntil&&(G.locked||km(r.anchors.at(-1).ll,G.zone.ll)>G.zoneR)){
+        list.splice(i,1);i--;
+        pushLogH(`Dropped reserved ${uk(r.dep)} to ${r.label} (outside zone / endgame).`,true,Math.min(now,tTry+1));
+        changed=true;continue;
+      }
+      if(tTry>=r.dep){
+        list.splice(i,1);i--;
+        pushLogH(`Missed reserved ${uk(r.dep)} from ${r.fromName} to ${r.label} (already departed).`,true,Math.min(now,Math.max(tTry,r.dep)));
+        changed=true;continue;
+      }
+      if(!nearResStation(p.pos,r))continue;
+      const dist=km(p.pos,r.fromLL), walk=dist>.05?dist/WALK*3600000:0;
+      if(tTry+walk>r.dep){
+        list.splice(i,1);i--;
+        pushLogH(`Missed reserved ${uk(r.dep)} from ${r.fromName} to ${r.label} (not enough time to reach platform).`,true,Math.min(now,tTry+1));
+        changed=true;continue;
+      }
+      if(boardReservationFor(p,'H',r.rid,tTry,{liveNow:now,deferSave:true})){
+        boarded=true;changed=true;break;
+      }
+    }
+    if(!boarded)break;
+  }
+  // Clean up any remaining reservations whose departure passed while we were elsewhere or aboard another trip
+  const list=p.res;
+  if(list?.length){
+    for(let i=list.length-1;i>=0;i--){
+      const r=list[i];
+      if(now>=r.dep){
+        list.splice(i,1);
+        pushLogH(`Missed reserved ${uk(r.dep)} from ${r.fromName} to ${r.label} (already departed).`,true,Math.min(now,r.dep));
+        changed=true;
+      }else if(hiding()&&r.arr>deadline()){
+        list.splice(i,1);
+        pushLogH(`Dropped reserved ${uk(r.dep)} to ${r.label} (arrives after hiding deadline).`,true,now);
+        changed=true;
+      }else if(G.phase==='seek'&&!G.moveUntil&&(G.locked||km(r.anchors.at(-1).ll,G.zone.ll)>G.zoneR)){
+        list.splice(i,1);
+        pushLogH(`Dropped reserved ${uk(r.dep)} to ${r.label} (outside zone / endgame).`,true,now);
+        changed=true;
+      }
+    }
+  }
+  return changed;
+}
+function tryAutoBoardHider(now){
+  return replayHiderTo(now);
+}
+// Chronologically replays completed Seeker trips & onward booked connections up to `now`
+function replaySeekerTo(s,now){
+  if(!s)return false;
+  let changed=false, simT=Math.min(now,s.arrived||G.seekStart||G.hideStart||now);
+  for(let step=0;step<24;step++){
+    if(s.trip){
+      const last=s.trip.path.at(-1);
+      if(last.t<=now){
+        simT=finishSeekerTrip(s,s.trip);
+        changed=true;
+      }else{
+        if(s.trip.id&&now-s.trip.checked>60000)refresh(s.trip,'S');
+        else if(s.trip.walk){
+          const curPos=where(s), lastW=(s.recentWalks||[]).at(-1);
+          if(!lastW||km(lastW.ll,curPos)>=.12){
+            (s.recentWalks||=[]).push({ll:roundLL(curPos),t:now});
+            if(s.recentWalks.length>25)s.recentWalks.shift();
+            changed=true;
+          }
+        }
+        break;
+      }
+    }
+    const list=s.res;
+    if(!list?.length||!canAct('S'))break;
+    list.sort((a,b)=>a.dep-b.dep);
+    let boarded=false;
+    for(let i=0;i<list.length;i++){
+      const r=list[i];
+      let tTry=Math.min(now,Math.max(simT,r.bookedAt||0));
+      if(G.seekStart&&tTry<G.seekStart)tTry=Math.min(now,G.seekStart);
+      if(tTry>=r.dep){
+        list.splice(i,1);i--;
+        (s.logS||=[]).unshift(logEntry(`Seeker missed reserved ${uk(r.dep)} from ${r.fromName} to ${r.label} (already departed).`,false,Math.min(now,Math.max(tTry,r.dep))));
+        changed=true;continue;
+      }
+      if(!nearResStation(s.pos,r))continue;
+      const dist=km(s.pos,r.fromLL), walk=dist>.05?dist/WALK*3600000:0;
+      if(tTry+walk>r.dep){
+        list.splice(i,1);i--;
+        (s.logS||=[]).unshift(logEntry(`Seeker missed reserved ${uk(r.dep)} from ${r.fromName} to ${r.label} (not enough time to reach platform).`,false,Math.min(now,tTry+1)));
+        changed=true;continue;
+      }
+      if(seekerBoardBlockedAt(s,tTry))continue;
+      if(boardReservationFor(s,'S',r.rid,tTry,{liveNow:now})){
+        boarded=true;changed=true;break;
+      }
+    }
+    if(!boarded)break;
+  }
+  const list=s.res;
+  if(list?.length){
+    for(let i=list.length-1;i>=0;i--){
+      const r=list[i];
+      if(now>=r.dep){
+        list.splice(i,1);
+        (s.logS||=[]).unshift(logEntry(`Seeker missed reserved ${uk(r.dep)} from ${r.fromName} to ${r.label} (already departed).`,false,Math.min(now,r.dep)));
+        changed=true;
+      }
+    }
   }
   return changed;
 }
 function tryAutoBoardSeeker(s,now){
-  const list=s?.res;
-  if(!s||!list?.length)return false;
-  let changed=false;
-  for(let i=list.length-1;i>=0;i--){
-    const r=list[i];
-    if(now>=r.dep){
-      list.splice(i,1);
-      (s.logS||=[]).unshift(logEntry(`Seeker missed reserved ${uk(r.dep)} from ${r.fromName} to ${r.label} (already departed).`,false));
-      changed=true;continue;
-    }
-  }
-  if(s.trip||!canAct('S')||!list.length)return changed;
-  for(let i=0;i<list.length;i++){
-    const r=list[i];
-    if(!nearResStation(s.pos,r))continue;
-    const dist=km(s.pos,r.fromLL), walk=dist>.05?dist/WALK*3600000:0;
-    if(now+walk>r.dep){
-      list.splice(i,1);i--;
-      (s.logS||=[]).unshift(logEntry(`Seeker missed reserved ${uk(r.dep)} from ${r.fromName} to ${r.label} (not enough time to reach platform).`,false));
-      changed=true;continue;
-    }
-    if(blocked('board')||curses().some(c=>c.name==='Jammed Door'))return changed;
-    if(boardReservationFor(s,'S',r.rid,now))return true;
-  }
-  return changed;
+  return replaySeekerTo(s,now);
 }
 async function rollAndBoardRes(rid){
   if(ROLE!=='S'||!G||G.over||G.paused||G.pausing||!SDOC)return;
@@ -2357,25 +2492,23 @@ function tick(){
       const target=Math.max(G.pausing,...transit.map(tr=>tr.path.at(-1).t));
       if(now>=target){effNow=target;pauseNow=true}
     }
-    // Hider only ticks its OWN trip authoritatively (and Seeker's arrival only if pausing to lock pause timestamp)
-    for(const k of (G.pausing?['H','S']:['H'])){
-      const p=G.p[k], tr=p?.trip;if(!tr)continue;
-      const last=tr.path.at(-1);
-      if(effNow>=last.t){
-        p.from=tr.path.at(-2)?.ll;p.pos=last.ll;p.arrived=last.t;p.trip=null;changed=true;
-        if(k==='H'&&inUK(last.ll)){
-          if(tr.kind==='ferry')rememberPort(p,last.ll,tr.label);
-          else if(tr.kind==='tube'||(tr.kind==='rail'&&km(last.ll,station(last.ll).ll)>0.35))rememberMetro(p,last.ll,tr.label);
-        }
-        if(k==='H'&&(G.phase==='hide'||G.moveUntil))log(`Arrived at ${tr.label}.`,true);
-      }else if(k==='H'&&tr.id&&!pauseNow&&now-tr.checked>60000)refresh(tr,'H');
-    }
-    if(pauseNow)return finishPause(effNow);
-    if(!G.pausing){
-      if(tryAutoBoardHider(now))changed=true;
-      if(G.phase==='hide'&&now>=G.hideStart+hideDurMs()&&!G.p.H.trip&&canHideHere(G.p.H.pos,G.p.H))return beginSeek();
+    if(G.pausing){
+      for(const k of ['H','S']){
+        const p=G.p[k], tr=p?.trip;if(!tr)continue;
+        const last=tr.path.at(-1);
+        if(effNow>=last.t){
+          if(k==='H')finishHiderTrip(p,tr);
+          else{p.from=tr.path.at(-2)?.ll;p.pos=last.ll;p.arrived=last.t;p.trip=null}
+          changed=true;
+        }else if(k==='H'&&tr.id&&!pauseNow&&now-tr.checked>60000)refresh(tr,'H');
+      }
+      if(pauseNow)return finishPause(effNow);
+    }else{
+      if(replayHiderTo(now))changed=true;
+      if(G.phase==='hide'&&now>=G.hideStart+hideDurMs()&&!G.p.H.trip&&canHideHere(G.p.H.pos,G.p.H)){if(changed)save();return beginSeek()}
       if(G.moveUntil&&now>=G.moveUntil&&!G.p.H.trip&&canHideHere(G.p.H.pos,G.p.H)){
-        G.p.H.res=[];settleHideStation(G.p.H.pos);G.seekStart+=now-G.moveAt;G.moveUntil=0;log('Hider has settled. The seeker may move again.');changed=true;
+        const settleAt=Math.max(G.moveUntil,G.p.H.arrived||0);
+        G.p.H.res=[];settleHideStation(G.p.H.pos);G.seekStart+=settleAt-G.moveAt;G.moveUntil=0;pushLogH('Hider has settled. The seeker may move again.',false,settleAt);changed=true;
       }
       if(G.p.S?.trip?.kind==='rail'&&now>=G.p.S.trip.path.at(-1).t&&G.traps?.length){
         const tr=G.p.S.trip, tkey=tr.id+'_'+tr.path.at(-1).t;
@@ -2403,7 +2536,7 @@ function tick(){
     if(G.jam&&now>=G.jam){G.jam=0;changed=true}
     for(let i=G.curses.length-1;i>=0;i--){
       const c=G.curses[i];
-      if(c.until&&now>=c.until){G.curses.splice(i,1);log(`Curse of the ${c.name} has expired.`);changed=true;continue}
+      if(c.until&&now>=c.until){G.curses.splice(i,1);pushLogH(`Curse of the ${c.name} has expired.`,false,c.until);changed=true;continue}
       if(c.retryAt&&now>=c.retryAt){c.retryAt=0;changed=true}
       if(c.target&&km(where(G.p.S),c.target)<=.04){G.curses.splice(i,1);log('Seeker reached the Unguided Tourist spot and cleared the curse!');changed=true;continue}
       if(c.rewind&&G.last){const nr=km(where(G.p.S),G.last)<=.3;if(nr!==!!c.near){c.near=nr;changed=true}}
@@ -2431,33 +2564,17 @@ function tick(){
         return;
       }
     }
-    if(tr){
-      const last=tr.path.at(-1);
-      if(now>=last.t){
-        SDOC.from=tr.path.at(-2)?.ll;SDOC.pos=last.ll;SDOC.arrived=last.t;
-        if(tr.kind==='rail'){
-          (SDOC.completedRails||=[]).push({key:tr.id+'_'+last.t,path:compactPath(tr.path,tr.anchors),label:tr.label});
-        }else if(tr.walk){
-          (SDOC.recentWalks||=[]).push({ll:roundLL(last.ll),t:last.t});
-        }
-        SDOC.trip=null;
-        (SDOC.logS||=[]).unshift(logEntry(`Seeker arrived at ${tr.label}.`,false,last.t));
-        sDirty=true;
-      }else if(tr.id&&now-tr.checked>60000){
-        refresh(tr,'S');
-      }else if(tr.walk){
-        // Periodically sample Seeker walk position so offline Hider catches Endgame/Win accurately
-        const curPos=where(SDOC), lastW=(SDOC.recentWalks||[]).at(-1);
-        if(!lastW||km(lastW.ll,curPos)>=.12){
-          (SDOC.recentWalks||=[]).push({ll:roundLL(curPos),t:now});
-          if(SDOC.recentWalks.length>25)SDOC.recentWalks.shift();
-          sDirty=true;
-        }
+    if(G.pausing||SDOC.agreedPausing){
+      if(tr){
+        const last=tr.path.at(-1);
+        if(now>=last.t){finishSeekerTrip(SDOC,tr);sDirty=true}
+        else if(tr.id&&now-tr.checked>60000)refresh(tr,'S');
       }
+    }else if(replaySeekerTo(SDOC,now)){
+      sDirty=true;
     }
-    if(!G.pausing&&!SDOC.agreedPausing&&tryAutoBoardSeeker(SDOC,now))sDirty=true;
     if(SDOC.jam&&now>=SDOC.jam){
-      SDOC.jam=0;(SDOC.logS||=[]).unshift(logEntry('Jammed Door 15-min wait is over.',false));sDirty=true;
+      const jt=SDOC.jam;SDOC.jam=0;(SDOC.logS||=[]).unshift(logEntry('Jammed Door 15-min wait is over.',false,jt));sDirty=true;
     }
     // Auto-clear Unguided Tourist / update Queue display / check Rewind
     const sp=where(SDOC);
@@ -2674,4 +2791,4 @@ if(ROLE==='H'){
 if(typeof initShadeCache==='function')initShadeCache();
 try{mapLayers()}catch(e){console.error(e);warn.addTo(map)}
 initNet();
-render(true);if(G?.over)summary();setInterval(tick,1000);
+if(G&&!G.over)tick();render(true);if(G?.over)summary();setInterval(tick,1000);
