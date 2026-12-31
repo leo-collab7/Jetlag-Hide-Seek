@@ -46,7 +46,7 @@ const LEGACY_CURSE_MAP={
 // Automatically upgrades any saved game started in an older version so removed physical curses
 // (like Queue, Egg Partner, Cairn, etc.) are replaced 1-to-1 with enforceable curses across hand/deck/draw/discard/active.
 function migrateLegacyCurses(g){
-  if(!g)return false;
+  if(!g||g.mode==='CH')return false;
   let changed=false;
   const piles=[g.hand,g.deck,g.discard,g.draw?.cards,...(g.drawQueue||[]).map(q=>q?.cards)].filter(Array.isArray);
   const used=new Set();
@@ -95,9 +95,11 @@ const curses=()=>(G?.curses||[]).filter(c=>!c.until||c.until>nowMs());
 const isFrozen=()=>curses().some(c=>c.frozenUntil&&c.frozenUntil>nowMs());
 function seekerAtStation(sp){
   if(!sp)return false;
-  if(km(sp,station(sp).ll)<=0.15)return true;
-  if(typeof METROS!=='undefined'&&METROS.some(m=>km(sp,m.ll)<=0.15))return true;
-  if(typeof PORTS!=='undefined'&&PORTS.some(pt=>km(sp,pt.ll)<=0.15))return true;
+  const stFn=typeof activeStationOf==='function'?activeStationOf:station;
+  if(km(sp,stFn(sp).ll)<=0.15)return true;
+  if(!(typeof isCH==='function'&&isCH())&&typeof METROS!=='undefined'&&METROS.some(m=>km(sp,m.ll)<=0.15))return true;
+  const pts=typeof activePorts==='function'?activePorts():(typeof PORTS!=='undefined'?PORTS:[]);
+  if(pts.some(pt=>km(sp,pt.ll)<=0.15))return true;
   return false;
 }
 function askBlockReason(){
@@ -119,6 +121,16 @@ function askBlockReason(){
       if(!c.grassOk||!c.grassAt||!sp||km(sp,c.grassAt)>0.06)return'Grass-Toucher: move at least 75 m away from any named street and verify below to ask.';
       continue;
     }
+    if(c.osmCurse){
+      const tol=(c.osmCurse.rad||100)/1000+0.04;
+      if(!c.osmOk||!c.osmAt||!sp||km(sp,c.osmAt)>tol)return`${c.name}: move within ${c.osmCurse.rad} m of a ${c.osmCurse.label} and verify below to ask.`;
+      continue;
+    }
+    if(c.swissClock)return'Swiss Clock Curse: complete the 15.0 s (±0.5 s) blind clap stopwatch below to ask.';
+    if(c.williamTell)return'William Tell Curse: hit the 3 m apple target below to ask.';
+    if(c.swissCheese)return'Swiss Cheese Curse: plug all 6 holes in the cheese puzzle below to continue.';
+    if(c.walkMin)return`${c.name}: complete a single continuous walk of at least ${Math.round(c.walkMin*1000)} m before asking.`;
+    if(c.ransom)return'Ransom Note: unscramble the 6-letter Swiss transit word below to ask.';
     if(c.block==='ask')return`Blocked by Curse of the ${c.name} — clear it first.`;
     if(c.urban&&(onTransit||seekerAtStation(sp)))return'Urban Explorer: leave transit and move >150 m from any rail/metro station to ask.';
     if(c.freewheel>0&&!onTransit)return`Freewheeler: board moving transit to ask (${c.freewheel} question${c.freewheel===1?'':'s'} left).`;
@@ -131,7 +143,7 @@ const blocked=kind=>{
   if(kind==='board')return isFrozen()||curses().some(c=>c.block==='board'||c.block==='both')||(G?.jam||0)>nowMs();
   return false;
 };
-const bonusMinutes=el=>Math.round(G.hand.reduce((n,c)=>n+(c.k==='bonus'?c.v:c.k==='pct'?el*c.v/6e6:0),(G.trapMins||0)+(G.curseMins||0)));
+const bonusMinutes=el=>typeof isCH==='function'&&isCH()?Math.round((G.shopMins||0)+(G.trapMins||0)+(G.curseMins||0)):Math.round(G.hand.reduce((n,c)=>n+(c.k==='bonus'?c.v:c.k==='pct'?el*c.v/6e6:0),(G.trapMins||0)+(G.curseMins||0)));
 const die=()=>1+(Math.random()*6|0);
 
 // Offline-safe deterministic hash for Hidden Hangman, Long Shot & Unguided Tourist (never leaks secrets in pub!)
@@ -265,13 +277,15 @@ function openFreeDice(){
 }
 async function checkJammedDoor(service){
   if((G.jam||0)>nowMs()){window.alert(`Jammed Door: blocked from boarding until ${uk(G.jam)}.`);return false}
-  if(!curses().some(c=>c.name==='Jammed Door'))return true;
-  const res=await rollDice(2,'Curse of the Jammed Door',`Roll 2 dice before boarding${service?' '+service:''}. You need 7 or higher; under 7 blocks boarding for 15 min.`,
-    (total,rolls)=>total>=7?[`Rolled ${rolls[0]} + ${rolls[1]} = ${total} — Door opens!`,'ok']:[`Rolled ${rolls[0]} + ${rolls[1]} = ${total} — Door jammed! Wait 15 min.`,'bad']);
+  const jamC=curses().find(c=>c.name==='Jammed Door');
+  if(!jamC)return true;
+  const jMins=jamC.jamMins||15;
+  const res=await rollDice(2,'Curse of the Jammed Door',`Roll 2 dice before boarding${service?' '+service:''}. You need 7 or higher; under 7 blocks boarding for ${jMins} min.`,
+    (total,rolls)=>total>=7?[`Rolled ${rolls[0]} + ${rolls[1]} = ${total} — Door opens!`,'ok']:[`Rolled ${rolls[0]} + ${rolls[1]} = ${total} — Door jammed! Wait ${jMins} min.`,'bad']);
   if(!res)return false;
   const msg=`Jammed Door (${service||'boarding'}): rolled ${res.rolls[0]} + ${res.rolls[1]} = ${res.total}.`;
   if(res.total<7){
-    const until=utcNow()+900000;
+    const until=utcNow()+jMins*60000;
     if(ROLE==='S'){
       seekerMutate(s=>{s.jam=until},msg);
     }else{
@@ -656,7 +670,7 @@ async function finishTouristCast(file){
 }
 function cancelTouristCast(){
   if(ROLE!=='H'||!G?.touristPick)return;
-  returnDiscardedCurse('Unguided Tourist');
+  if(!(typeof isCH==='function'&&isCH()))returnDiscardedCurse('Unguided Tourist');
   G.touristPick=null;
   save();render(true);
 }
@@ -735,6 +749,7 @@ function showCurseTip(btn){
   if(box&&html){box.innerHTML=html;box.hidden=false}
 }
 function handPanel(){
+  if(typeof isCH==='function'&&isCH()&&typeof swissHiderShopPanel==='function')return swissHiderShopPanel();
   let h=`<h2>Your cards (${G.hand.length} of ${G.max})${G.noDraws?' · <span class="mut">Empty Mind (no draws)</span>':''}</h2>`;
   if(G.touristPick){
     const sp=G.touristPick.spot;
@@ -878,8 +893,10 @@ function submitLongShot(idx,raw){
   const q=String(raw||'').trim();
   if(!q){window.alert('Enter a station name or 3-letter code first.');return}
   const ql=q.toLowerCase();
-  const stMatch=STATIONS.find(x=>x.c.toLowerCase()===ql||x.n.toLowerCase()===ql)||STATIONS.find(x=>x.n.toLowerCase().includes(ql));
-  const ptMatch=!stMatch&&typeof PORTS!=='undefined'?(PORTS.find(x=>x.c.toLowerCase()===ql||x.n.toLowerCase()===ql)||PORTS.find(x=>x.n.toLowerCase().includes(ql))):null;
+  const stList=typeof activeStations==='function'?activeStations():STATIONS;
+  const ptList=typeof activePorts==='function'?activePorts():(typeof PORTS!=='undefined'?PORTS:[]);
+  const stMatch=stList.find(x=>x.c.toLowerCase()===ql||x.n.toLowerCase()===ql)||stList.find(x=>x.n.toLowerCase().includes(ql));
+  const ptMatch=!stMatch?(ptList.find(x=>x.c.toLowerCase()===ql||x.n.toLowerCase()===ql)||ptList.find(x=>x.n.toLowerCase().includes(ql))):null;
   const candidates=new Set([normPlace(q),ql.replace(/[^a-z0-9]/g,'')]);
   if(stMatch){candidates.add(stMatch.c.toLowerCase());candidates.add(normPlace(stMatch.n))}
   if(ptMatch){candidates.add(ptMatch.c.toLowerCase());candidates.add(normPlace(ptMatch.n))}
@@ -918,6 +935,10 @@ function hiderCurseStatus(){
     if(c.name==='Jammed Door'&&(G.jam||0)>nowMs())extra+=`<br><span class="mono">Locked out until ${uk(G.jam)}</span>`;
     if(c.disabledCat)extra+=`<br><span class="mut">Disabled category: <b>${esc(c.disabledCat)}</b></span>`;
     if(c.chalice>0)extra+=`<br><span class="mut">+1 draw card on next ${c.chalice} question${c.chalice===1?'':'s'}</span>`;
+    if(c.chaliceCoins>0)extra+=`<br><span class="mut">+50% bonus coins on next ${c.chaliceCoins} question${c.chaliceCoins===1?'':'s'}</span>`;
+    if(c.blackout)extra+=`<br><span class="mut">Seeker’s map shading &amp; timetables are blacked out</span>`;
+    if(c.osmCurse)extra+=`<br><span class="mut">Must verify within ${c.osmCurse.rad} m of a ${esc(c.osmCurse.label)}${c.osmCurse.repeat?' before each question':''}</span>`;
+    if(c.walkMin)extra+=`<br><span class="mut">Must walk ≥ ${Math.round(c.walkMin*1000)} m continuously</span>`;
     if(c.freewheel>0)extra+=`<br><span class="mut">${c.freewheel} transit question${c.freewheel===1?'':'s'} remaining</span>`;
     if(c.chasm>0)extra+=`<br><span class="mut">${c.chasm} randomized-roll question${c.chasm===1?'':'s'} remaining</span>`;
     if(c.voidLeft>0)extra+=`<br><span class="mut">${c.voidLeft} auto-veto roll${c.voidLeft===1?'':'s'} remaining</span>`;
@@ -995,6 +1016,43 @@ function cursePanel(){
     }
     if(c.voidLeft>0){
       return`<div class="alert">${body}<br><span class="mut">${c.voidLeft} auto-veto roll${c.voidLeft===1?'':'s'} remaining.</span></div>`;
+    }
+    if(c.swissClock){
+      const wait=c.retryAt&&c.retryAt>now;
+      return`<div class="alert">${body}<br>${wait?`<span class="mono">Next try at ${uk(c.retryAt)}</span> `:''}<button class="btn-s" data-do="swissclock" data-v="${idx}" ${wait||G?.paused||G?.pausing?'disabled':''}>Start 15s Blind Clap</button></div>`;
+    }
+    if(c.williamTell){
+      const wait=c.retryAt&&c.retryAt>now;
+      return`<div class="alert">${body}<br>${wait?`<span class="mono">Next try at ${uk(c.retryAt)}</span> `:''}<button class="btn-s" data-do="williamtell" data-v="${idx}" ${wait||G?.paused||G?.pausing?'disabled':''}>Aim at Apple (3 m)</button></div>`;
+    }
+    if(c.swissCheese){
+      const wait=c.retryAt&&c.retryAt>now;
+      return`<div class="alert">${body}<br>${wait?`<span class="mono">Next try at ${uk(c.retryAt)}</span> `:''}<button class="btn-s" data-do="swisscheese" data-v="${idx}" ${wait||G?.paused||G?.pausing?'disabled':''}>Plug Swiss Cheese Holes</button></div>`;
+    }
+    if(c.osmCurse){
+      const tol=(c.osmCurse.rad||100)/1000+0.04;
+      const ok=c.osmOk&&c.osmAt&&sp&&km(sp,c.osmAt)<=tol;
+      return`<div class="alert">${body}${c.disabledCat?`<br>Disabled category: <b>${esc(c.disabledCat)}</b>`:''}${c.until?`<br><span class="mut">Until ${uk(c.until)}</span>`:''}<br>${ok?`<b style="color:var(--teal)">Verified at ${esc(c.osmCurse.label)} — ask your question here!</b>`:`<button class="btn-s" data-do="verifyosm" data-v="${idx}"${dis}>Verify within ${c.osmCurse.rad} m of ${esc(c.osmCurse.label)}</button>`}</div>`;
+    }
+    if(c.walkMin){
+      return`<div class="alert">${body}<br><span class="mut">Click the map and complete a continuous walk of at least <b>${Math.round(c.walkMin*1000)} m</b> to auto-clear.</span></div>`;
+    }
+    if(c.ransom){
+      const wait=c.ransom.retryAt&&c.ransom.retryAt>now;
+      return`<div class="alert">${body}<br>Scrambled word: <b class="mono" style="letter-spacing:3px;font-size:16px">${esc(c.ransom.scrambled)}</b> <span class="mut">(${c.ransom.wrong||0}/3 wrong)</span><br>${wait?`<span class="mono">Cooldown until ${uk(c.ransom.retryAt)}</span>`:`<div class="q" style="margin:6px 0 0"><input id="ransomInput" class="mono" maxlength="8" placeholder="Unscramble 6 letters" style="flex:1;min-width:140px"${dis}><button class="btn-s" data-do="ransomsub" data-v="${idx}"${dis}>Submit</button></div>`}</div>`;
+    }
+    if(c.egg){
+      if(c.frozenUntil&&c.frozenUntil>now)return`<div class="alert">${body}<br><b style="color:var(--red)">FROZEN until ${uk(c.frozenUntil)}</b></div>`;
+      return`<div class="alert">${body}<br><span class="mut">Active until ${uk(c.until)} (walk speed 3.0 km/h; cancelling rides early freezes 10 min).</span><div class="q" style="margin:6px 0 0"><button data-do="dropegg" data-v="${idx}"${dis}>Drop egg (take 15 min freeze)</button></div></div>`;
+    }
+    if(c.threeLeg){
+      return`<div class="alert">${body}<br><span class="mut">Active until next question or ${uk(c.until)} (walking speed 2.25 km/h, max 500 m per walk).</span></div>`;
+    }
+    if(c.blackout){
+      return`<div class="alert">${body}<br><b style="color:var(--red)">Map shading, departure boards &amp; route planner hidden until ${uk(c.until)}.</b></div>`;
+    }
+    if(c.chaliceCoins>0){
+      return`<div class="alert">${body}<br><span class="mut">${c.chaliceCoins} question${c.chaliceCoins===1?'':'s'} remaining (+50% coins to Hider).</span></div>`;
     }
     return`<div class="alert">${body}${c.until?`<br><span class="mut">Until ${uk(c.until)}</span>`:''}</div>`;
   }).join('');

@@ -475,3 +475,7 @@ for(const[label,range,filter]of[['Museums',2,_pf('Museum')],['Libraries',2,_pf('
     return x?(x.el.tags?.name||'an unnamed one').split(':')[0]:'None in range';
   });
 const RULE=Object.fromEntries(Q.map(q=>[q.id,q]));
+if(typeof initSwissQuestions==='function')initSwissQuestions();
+const lookupRule=id=>(typeof CH_RULE!=='undefined'&&CH_RULE[id])||RULE[id];
+const activeQ=()=>typeof isCH==='function'&&isCH()&&typeof CH_Q!=='undefined'?CH_Q:Q;
+const activeCats=()=>typeof isCH==='function'&&isCH()&&typeof CH_CATS!=='undefined'?CH_CATS:CATS;

@@ -48,3 +48,14 @@ Either player can click **Pause** in the header; once the other player clicks **
 - `js/core.js`, `stations.js`, `questions.js`, `cards.js`, `map.js`, `shade.js`, `game.js`: Core rules, map, timetables, deck & UI
 
 Train and bus data: https://transitous.org/sources/ (open-source, non-commercial use only).
+
+## Switzerland Mode (Season 9 Ruleset — Metric & Browser-Enforced)
+Select **Switzerland** on the lobby or Hider setup screen to play across Switzerland using live Transitous timetables (SBB, BLS, RhB, MGB, PostAuto, trams, cable cars, and Swiss lake boats):
+- **Start & Zone:** Starts at **Luzern** (or Zürich HB, Bern, Basel SBB, Genève), 3-hour default hiding time (1–6 hours selectable), and an **800 m** hiding zone strictly inside Switzerland.
+- **Combined Question Menu (Coins & Metric):** Relative (40 Coins), Radar + Thermometers (30 Coins), Photos (15 Coins, disabled inside 800 m zone), Oddball + 800 m Trace + Tentacles (10 Coins, disabled inside 800 m zone), and Precision (10 Coins).
+- **Coin Shop:** Spend earned coins directly on `+5 / +10 / +15 / +20 / +30 Min` time bonuses, `Randomize Question` (50), `Veto Question` (60), `Double Next Payout` (75), and `Relocate Hiding Zone (30 min)` (250).
+- **30-Spot Curse Dice Table (50 Coins/Die, 1–5 Dice):** Roll 1d6–5d6 to trigger the exact sum across all 30 browser-enforced metric curses (including blind 15.0 s Swiss Clock stopwatch, 3 m William Tell target, 5×5 Swiss Cheese memory puzzle, OSM-verified landmarks, Blackout, Change Location 15–60 min, Ransom Note, and more).
+
+## Complete Swiss Rail Network & End-of-Game Role Switch (Carry & Release)
+- **Full ~1,700-station Swiss network:** Switzerland mode automatically hydrates the entire Swiss railway station & halt network from the official SBB / opentransportdata.swiss DiDok dataset (with OSM Overpass and Transitous fallbacks) and caches it in `localStorage` for instant zero-latency reloads on the map and in distance/zone calculations.
+- **Role Switch with Carry & Release (GB & Switzerland):** At the end of any round, either player can click **Switch roles** to start the next round in a fresh linked room with swapped Hider/Seeker roles starting from the previous Hider’s ending location. The hiding clock does **not** start immediately — instead, the new Seeker can carry the new Hider with them via train, bus, ferry, or walking to leave remote areas, and the hiding clock starts only once the Seeker clicks **Let go of Hider here**.

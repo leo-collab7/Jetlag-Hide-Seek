@@ -84,6 +84,7 @@ function watchLobby(onRooms,onStatus){
       room:code,
       host:String(data.host||'Anonymous').slice(0,24),
       note:String(data.note||'').slice(0,60),
+      mode:data.mode==='CH'?'CH':'GB',
       phase:data.phase||'waiting',
       hideEnd:Number(data.hideEnd)||0,
       createdAt:Number(data.createdAt)||prev?.createdAt||_now(),

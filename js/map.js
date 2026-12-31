@@ -61,18 +61,77 @@ tagControl(L.control.layers(bases,{},{collapsed:true}).addTo(map),'Map');
 tagControl(L.control.layers(rails,{'Bold lines (zoom in)':bold,'Ferry ports & abroad hubs':allPorts},{collapsed:true}).addTo(map),'Rail');
 L.control.scale({imperial:false}).addTo(map);
 }
-Object.values(S).forEach(s=>L.circleMarker(s.ll,{radius:5,bubblingMouseEvents:false,color:'#1d2024',weight:2,fillColor:'#fff',fillOpacity:1}).bindTooltip(`${s.n} (${s.c})`).on('click',()=>stationMenu(STATIONS.find(x=>x.c===s.c))).addTo(map));
-// every station, drawn once zoomed in
-const canvas=L.canvas(), allStations=L.layerGroup(STATIONS.map(x=>L.circleMarker(x.ll,{renderer:canvas,radius:4,bubblingMouseEvents:false,color:'#c8102e',weight:2,fillColor:'#fff',fillOpacity:1}).bindTooltip(`${x.n} (${x.c})`).on('click',()=>stationMenu(x))));
+const canvas=L.canvas();
+const gbHubsLayer=L.layerGroup(Object.values(S).map(s=>L.circleMarker(s.ll,{radius:5,bubblingMouseEvents:false,color:'#1d2024',weight:2,fillColor:'#fff',fillOpacity:1}).bindTooltip(`${s.n} (${s.c})`).on('click',()=>stationMenu(STATIONS.find(x=>x.c===s.c)))));
+const gbAllStations=L.layerGroup(STATIONS.map(x=>L.circleMarker(x.ll,{renderer:canvas,radius:4,bubblingMouseEvents:false,color:'#c8102e',weight:2,fillColor:'#fff',fillOpacity:1}).bindTooltip(`${x.n} (${x.c})`).on('click',()=>stationMenu(x))));
+const gbPortsLayer=L.layerGroup();
 if(typeof PORTS!=='undefined')PORTS.forEach(x=>{
   const ukPort=typeof inUK==='function'?inUK(x.ll):(x.k==='England'||x.k==='Scotland'||x.k==='Wales'||x.k==='Northern Ireland');
   L.circleMarker(x.ll,{radius:5,bubblingMouseEvents:false,color:ukPort?'#1d6fa5':'#62666c',weight:2,fillColor:ukPort?'#e6f4ff':'#ecebe5',fillOpacity:1})
     .bindTooltip(ukPort?`${x.n} (UK ferry port)`:`${x.n} (Transit ferry port — outside UK, cannot hide)`)
-    .on('click',()=>portMenu(x)).addTo(allPorts);
+    .on('click',()=>portMenu(x)).addTo(gbPortsLayer);
 });
 if(typeof TRANSIT_HUBS!=='undefined')TRANSIT_HUBS.forEach(x=>L.circleMarker(x.ll,{radius:4,bubblingMouseEvents:false,color:'#62666c',weight:2,fillColor:'#fff',fillOpacity:1})
   .bindTooltip(`${x.n} (Transit rail hub — outside UK, cannot hide)`)
-  .on('click',()=>stationMenu(x)).addTo(allPorts));
+  .on('click',()=>stationMenu(x)).addTo(gbPortsLayer));
+
+const chHubsLayer=L.layerGroup(typeof CH_HUBS!=='undefined'?Object.values(CH_HUBS).map(s=>L.circleMarker(s.ll,{radius:5,bubblingMouseEvents:false,color:'#1d2024',weight:2,fillColor:'#fff',fillOpacity:1}).bindTooltip(`${s.n} (${s.c})`).on('click',()=>stationMenu(CH_STATIONS.find(x=>x.c===s.c)||s))):[]);
+let chAllStations=L.layerGroup();
+function rebuildChStationsLayer(){
+  const wasOn=map.hasLayer(chAllStations);
+  chAllStations.clearLayers();
+  if(typeof CH_STATIONS!=='undefined'){
+    for(let i=0;i<CH_STATIONS.length;i++){
+      const x=CH_STATIONS[i];
+      L.circleMarker(x.ll,{renderer:canvas,radius:4,bubblingMouseEvents:false,color:'#c8102e',weight:2,fillColor:'#fff',fillOpacity:1})
+        .bindTooltip(x.k&&x.k!=='Switzerland'?`${x.n} (${x.k})`:x.n)
+        .on('click',()=>stationMenu(x)).addTo(chAllStations);
+    }
+  }
+  if(wasOn||(typeof isCH==='function'&&isCH()&&map.getZoom()>=9))chAllStations.addTo(map);
+}
+rebuildChStationsLayer();
+const chPortsLayer=L.layerGroup();
+if(typeof CH_PORTS!=='undefined')CH_PORTS.forEach(x=>{
+  L.circleMarker(x.ll,{radius:5,bubblingMouseEvents:false,color:'#1d6fa5',weight:2,fillColor:'#e6f4ff',fillOpacity:1})
+    .bindTooltip(`${x.n} (Swiss lake ferry pier)`)
+    .on('click',()=>portMenu(x)).addTo(chPortsLayer);
+});
+
+let activeMapMode='';
+function showStations(){
+  const ch=typeof isCH==='function'&&isCH();
+  const z=map.getZoom();
+  if(ch){
+    gbAllStations.remove();
+    if(z>=9)chAllStations.addTo(map);else chAllStations.remove();
+  }else{
+    chAllStations.remove();
+    if(z>=9)gbAllStations.addTo(map);else gbAllStations.remove();
+  }
+}
+function syncMapMode(forceCenter){
+  const m=typeof gameMode==='function'?gameMode():'GB';
+  const changed=m!==activeMapMode;
+  activeMapMode=m;
+  if(m==='CH'){
+    gbHubsLayer.remove();gbPortsLayer.remove();
+    chHubsLayer.addTo(map);chPortsLayer.addTo(allPorts);
+    if(typeof ensureAllChStations==='function')ensureAllChStations();
+  }else{
+    chHubsLayer.remove();chPortsLayer.remove();
+    gbHubsLayer.addTo(map);gbPortsLayer.addTo(allPorts);
+  }
+  showStations();
+  if(changed||forceCenter){
+    const brand=document.querySelector('header .brand');
+    const titleStr=m==='CH'?'Hide + Seek: Switzerland':'Hide + Seek: Great Britain';
+    if(brand)brand.textContent=titleStr;
+    document.title=(window.ROLE==='H'?'Hider — ':window.ROLE==='S'?'Seeker — ':'')+titleStr;
+    if(m==='CH')map.setView([46.82,8.23],8);
+    else map.setView([54.7,-4.3],5.5);
+  }
+}
 allPorts.addTo(map);
-const showStations=()=>map.getZoom()>=9?allStations.addTo(map):allStations.remove();
+syncMapMode(false);
 map.on('zoomend',showStations);

@@ -242,8 +242,8 @@ function compileShadeSpec(spec){
     };
   }
   if(spec.t==='tline'){
-    const{yes,pts}=spec;
-    return p=>{for(let i=0;i<pts.length;i++)if(km(p,pts[i])<=2)return yes;return!yes};
+    const{yes,pts}=spec, rad=typeof defaultZoneR==='function'?defaultZoneR():2;
+    return p=>{for(let i=0;i<pts.length;i++)if(km(p,pts[i])<=rad)return yes;return!yes};
   }
   if(spec.t==='poly'){
     const{yes,rings}=spec;
@@ -290,18 +290,42 @@ function compileShadeSpec(spec){
 
 // Instant (zero-network) clue test: Radar, Thermometer, Station length, Country, Region, Borders & Coastline
 function instantRegion(c){
-  const q=RULE[c?.id];
+  const q=lookupRule(c?.id);
   if(!q||!validLL(c.from))return null;
   const s=c.from, yes=c.label==='Yes';
-  if(q.cat==='Radar'){
+  if(q.isPhoto||q.isRhyme)return null;
+  if(q.cat==='Radar'&&!q.isTherm){
     const r=Number(c.r);
     if(!Number.isFinite(r)||r<=0)return null;
     return p=>(km(p,s)<=r)===yes;
   }
-  if(q.cat==='Thermometer'){
+  if(q.cat==='Thermometer'||q.isTherm){
     if(!validLL(c.to))return null;
     return p=>(km(p,c.to)<km(p,s))===(c.label==='Hotter');
   }
+  if(q.chInstant==='geo'&&typeof chGeoRegion==='function'){
+    const r=chGeoRegion(s);return p=>(chGeoRegion(p)===r)===yes;
+  }
+  if(q.chInstant==='lang'&&typeof chLangRegion==='function'){
+    const r=chLangRegion(s);return p=>(chLangRegion(p)===r)===yes;
+  }
+  if(q.chInstant==='party'&&typeof chPoliticalParty==='function'){
+    const r=chPoliticalParty(s);return p=>(chPoliticalParty(p)===r)===yes;
+  }
+  if(q.chInstant==='lat'){
+    const north=c.label==='North';return p=>(p[0]>=s[0])===north;
+  }
+  if(q.chInstant==='lon'){
+    const east=c.label==='East';return p=>(p[1]>=s[1])===east;
+  }
+  if(q.chInstant==='airport'&&typeof nearestChAirport==='function'){
+    const code=nearestChAirport(s).ap.c;return p=>(nearestChAirport(p).ap.c===code)===yes;
+  }
+  if(q.isTentacle){
+    if(c.label==='Not within range')return p=>km(p,s)>q.tentRange;
+    return undefined;
+  }
+  if(q.swiss&&!q.adminLevel&&!q.measFilter&&!q.isTransitLine)return null;
   if(q.cat==='Matching'&&q.label==='Station name’s length'){
     const n=station(s).n.length;
     return p=>(fastStation(p).n.length===n)===yes;
@@ -343,7 +367,41 @@ function instantRegion(c){
 
 // Compute a serializable, cloud-storable shadeSpec for any network-dependent clue
 async function computeShadeSpec(c){
-  const q=RULE[c.id], s=c.from, yes=c.label==='Yes';
+  const q=lookupRule(c.id), s=c.from, yes=c.label==='Yes';
+  if(!q)return{t:'none'};
+  if(q.isTentacle){
+    const list=(await osm(`nwr(around:${Math.round(q.tentRange*1000)},${s})${q.tentFilter};out center;`))
+      .map(e=>{const pt=centre(e);return pt?[r5(pt[0]),r5(pt[1]),(e.tags?.name||'an unnamed one').split(':')[0]]:null})
+      .filter(Boolean);
+    return{t:'tent',s:[r5(s[0]),r5(s[1])],r:q.tentRange,ans:c.label,pts:list.slice(0,800)};
+  }
+  if(q.isTransitLine){
+    if(!c.ride||String(c.ride).startsWith('osm:'))return{t:'none'};
+    const stops=(await trip(c.ride)).flatMap(l=>[l.from,...(l.intermediateStops||[]),l.to]).map(x=>[r4(x.lat),r4(x.lon)]);
+    return{t:'tline',yes,pts:stops};
+  }
+  if(q.adminLevel){
+    const found=await areas(s,'["boundary"="administrative"]');
+    const a=found.find(x=>x.tags?.admin_level==q.adminLevel);
+    if(!a)return{t:'none'};
+    const id=a.id>=3600000000?'R'+(a.id-3600000000):'W'+(a.id-2400000000);
+    const rings=compactRings(await nomRings(id));
+    return rings?.length?{t:'poly',yes,rings}:{t:'none'};
+  }
+  if(q.measFilter){
+    const cl=c.label==='Closer';
+    const ds=(await nearest(s,q.measFilter,'center','nwr')).d;
+    const span=Math.min(75,Math.max(18,ds*3));
+    const evalB=[s[0]-span/111,s[1]-span/75,s[0]+span/111,s[1]+span/75];
+    const padKm=ds+1, dLat=padKm/111, dLon=padKm/65;
+    const box=evalB.map(r4), fetchB=[evalB[0]-dLat,evalB[1]-dLon,evalB[2]+dLat,evalB[3]+dLon].map(r4);
+    const els=await osm(`nwr${q.measFilter}(${fetchB});out center;`);
+    const pts=[];
+    for(const e of els){const pt=centre(e);if(pt)pts.push([r4(pt[0]),r4(pt[1])])}
+    if(pts.length<=2000)return{t:'mpts',box,ds:+ds.toFixed(4),cl,pts};
+    const within=buildWithinGrid(ds,pts,null);
+    return{t:'mask',box,w:288,h:288,cl,b64:encodeMask(box,within,288,288)};
+  }
   if(q.cat==='Tentacle'){
     const[,name,range]=q.label.match(/^(.*) within (\d+)/), f=placeFilter(SINGULAR[name]);
     const list=(await osm(`nwr(around:${Math.round(+range*1000)},${s})${f};out center;`))
@@ -565,8 +623,9 @@ shadeStatus.onAdd=()=>{
 shadeStatus.addTo(map);
 
 function clueShortName(c){
-  const q=RULE[c.id];
-  return q?`${q.cat}: ${q.label}${c.r?` (${c.r} km)`:''} → ${c.label}`:`${c.id} → ${c.label}`;
+  const q=lookupRule(c.id);
+  const rTxt=c.r?(c.r<1?` (${Math.round(c.r*1000)} m)`:` (${c.r} km)`):'';
+  return q?`${q.cat}: ${q.label}${rTxt} → ${c.label}`:`${c.id} → ${c.label}`;
 }
 
 function updateShadeStatus(){
@@ -655,7 +714,8 @@ function ensureShadePane(){
   return p;
 }
 function applyShade(){
-  tests=(G?.clues||[]).filter(c=>!mutedShadeKeys.has(clueKey(c))).map(c=>readyRegions.get(clueKey(c))).filter(Boolean);
+  const blackedOut=typeof ROLE!=='undefined'&&ROLE==='S'&&typeof curses==='function'&&curses().some(c=>c.blackout);
+  tests=blackedOut?[]:(G?.clues||[]).filter(c=>!mutedShadeKeys.has(clueKey(c))).map(c=>readyRegions.get(clueKey(c))).filter(Boolean);
   ensureShadePane();
   if(!shadeLayer)shadeLayer=new Shade({pane:'shadePane',zIndex:10}).addTo(map);
   else shadeLayer.redraw();
@@ -684,11 +744,11 @@ function isClueSubjectToIntegrityCheck(c){
   return true;
 }
 async function verifyClueAnswerTruth(c,hSpot){
-  const q=RULE[c?.id];
+  const q=lookupRule(c?.id);
   if(!q||!hSpot||!validLL(c.from))return null;
   try{
-    if(q.cat==='Radar')return km(hSpot,c.from)<=c.r?'Yes':'No';
-    if(q.cat==='Thermometer'&&validLL(c.to))return miles(hSpot,c.to)<miles(hSpot,c.from)?'Hotter':'Colder';
+    if(q.cat==='Radar'&&!q.isTherm)return km(hSpot,c.from)<=c.r?'Yes':'No';
+    if((q.cat==='Thermometer'||q.isTherm)&&validLL(c.to))return miles(hSpot,c.to)<miles(hSpot,c.from)?'Hotter':'Colder';
     if(typeof q.ans==='function')return await q.ans({h:hSpot,s:c.from,ride:c.ride});
   }catch(e){return null}
   return null;

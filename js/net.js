@@ -14,6 +14,14 @@ const DEFAULT_CLOUD_DB=''; // Optional: paste your Firebase RTDB URL here, e.g. 
 const ROLE=(window.ROLE==='H'||window.ROLE==='S')?window.ROLE:'H';
 const cleanRoom=s=>(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,10);
 const randRoom=()=>{const ch='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';return Array.from({length:6},()=>ch[Math.random()*ch.length|0]).join('')};
+function nextRoundRoom(room,gid){
+  const ch='ABCDEFGHJKLMNPQRSTUVWXYZ23456789', s=`${room||'R'}|${gid||0}|switch-v38`;
+  let h1=2166136261, h2=0x9e3779b9;
+  for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);h1=Math.imul(h1^c,16777619);h2=Math.imul(h2^(c+i),2246822519)}
+  let out='', x1=h1>>>0, x2=h2>>>0;
+  for(let i=0;i<6;i++){const v=(i%2?x2:x1);out+=ch[v%ch.length];if(i%2)x2=Math.floor(x2/ch.length)+(x1&31);else x1=Math.floor(x1/ch.length)+(x2&31)}
+  return out===room?out.slice(0,5)+ch[(ch.indexOf(out[5])+1)%ch.length]:out;
+}
 const qs=new URLSearchParams(location.search);
 let ROOM=cleanRoom(qs.get('room'));
 if(ROLE==='H'&&!ROOM){
@@ -741,6 +749,13 @@ function buildPubDoc(g){
   });
   return{
     v:13,
+    mode:g.mode||'GB',
+    startCode:g.startCode||'',
+    startSpot:g.startSpot?{ll:roundLL(g.startSpot.ll),name:g.startSpot.name||''}:null,
+    carryStart:g.carryStart||0,
+    releasedAt:g.releasedAt||0,
+    round:g.round||1,
+    rematch:g.rematch||null,
     gid:g.gid||g.hideStart,
     rev:g.rev||1,
     updatedAt:g.updatedAt||utcNow(),
@@ -788,6 +803,16 @@ function buildHiderDoc(g){
   if(!g)return{cleared:true,ts:utcNow(),by:CLIENT_ID};
   return{
     v:13,
+    mode:g.mode||'GB',
+    startCode:g.startCode||'',
+    startSpot:g.startSpot?{ll:roundLL(g.startSpot.ll),name:g.startSpot.name||''}:null,
+    carryStart:g.carryStart||0,
+    releasedAt:g.releasedAt||0,
+    round:g.round||1,
+    rematch:g.rematch||null,
+    coins:g.coins||0,
+    shopMins:g.shopMins||0,
+    doubleNext:!!g.doubleNext,
     gid:g.gid||g.hideStart,
     rev:g.rev||1,
     updatedAt:g.updatedAt||utcNow(),
@@ -887,6 +912,8 @@ function buildSeekerDocPayload(s){
     pauseDeclineTs:s.pauseDeclineTs||0,
     agreedPauseAt:s.agreedPauseAt||0,
     agreedPausing:s.agreedPausing||0,
+    releaseReq:s.releaseReq||null,
+    rematch:s.rematch||null,
     sAuth:s.sAuth||seekerAuth||null,
     logS:(s.logS||[]).slice(0,100)
   };
@@ -1342,7 +1369,8 @@ function initNet(){
       open:!!roomMeta.pub&&!isPartnerLive()&&!G?.over&&!G?.paused&&!G?.pausing,
       host:roomMeta.host||'Hider',
       note:roomMeta.note||'',
-      phase:G?(G.phase==='hide'?'hide':'seek'):'waiting',
+      mode:typeof gameMode==='function'?gameMode():'GB',
+      phase:G?(G.phase==='carry'?'carry':G.phase==='hide'?'hide':'seek'):'waiting',
       hideEnd:G&&G.phase==='hide'?G.hideStart+hideDurMs():0,
       createdAt:roomMeta.createdAt
     }));
