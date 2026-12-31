@@ -1795,6 +1795,11 @@ async function offer(to,dest){
 map.on('click',e=>{
   const pt=[+e.latlng.lat.toFixed(5),+e.latlng.lng.toFixed(5)];
   if(ROLE==='H'&&G&&!G.over&&!G.paused&&!G.pausing){
+    if(traceBuild&&G.pending&&traceBuild.qid===G.pending.id){
+      if(traceBuild.mode==='street')selectStreetAt(pt);
+      else extendTraceTo(pt);
+      return;
+    }
     if(G.touristPick){
       if(km(pt,G.touristPick.center)>G.touristPick.r){
         window.alert('Pick a spot within 500 m of the Seeker (inside the dashed amber circle).');return;
@@ -2022,13 +2027,144 @@ async function sendPhoto(file){
   G.photos.unshift({label:RULE[G.pending.id].label,url:c.toDataURL('image/jpeg',.58)});
   answer('Photo sent');
 }
-let tracingPhoto=false;
-async function generateStreetTrace(mode){
+let tracingPhoto=false, traceBuild=null;
+function renderTraceCanvas(pts){
+  if(!pts||pts.length<2)return{url:'',totalKm:0};
+  const W=480, H=480, pad=44;
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;
+  const ctx=cv.getContext('2d');
+  ctx.fillStyle='#ffffff';ctx.fillRect(0,0,W,H);
+  const meanLat=pts.reduce((s,p)=>s+p[0],0)/pts.length;
+  const cosL=Math.cos(meanLat*Math.PI/180);
+  const xs=pts.map(p=>p[1]*cosL), ys=pts.map(p=>p[0]);
+  const minX=Math.min(...xs), maxX=Math.max(...xs), minY=Math.min(...ys), maxY=Math.max(...ys);
+  const span=Math.max(maxX-minX,maxY-minY,0.0005);
+  const scale=(W-2*pad)/span;
+  const ox=(W-(maxX-minX)*scale)/2, oy=(H-(maxY-minY)*scale)/2;
+  const px=p=>[ox+(p[1]*cosL-minX)*scale, H-(oy+(p[0]-minY)*scale)];
+  ctx.strokeStyle='#111111';ctx.lineWidth=5;ctx.lineCap='round';ctx.lineJoin='round';
+  ctx.beginPath();
+  pts.forEach((p,i)=>{const[x,y]=px(p);if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y)});
+  ctx.stroke();
+  for(const endP of [pts[0],pts.at(-1)]){
+    const[x,y]=px(endP);
+    ctx.fillStyle='#c8102e';ctx.beginPath();ctx.arc(x,y,5,0,Math.PI*2);ctx.fill();
+  }
+  const totalKm=pts.reduce((n,p,i)=>i?n+km(pts[i-1],p):0,0);
+  ctx.fillStyle='#1d2024';ctx.font='bold 14px monospace';
+  ctx.fillText('N ↑',16,26);
+  ctx.fillText(`${totalKm<1?Math.round(totalKm*1000)+' m':totalKm.toFixed(2)+' km'}`,W-92,26);
+  return{url:cv.toDataURL('image/jpeg',.82),totalKm};
+}
+function countTraceTurns(pts){
+  let turns=0, prevB=null;
+  for(let i=1;i<pts.length;i++){
+    if(km(pts[i-1],pts[i])<0.005)continue;
+    const b=bearingDeg(pts[i-1],pts[i]);
+    if(prevB!=null){
+      const d=Math.abs(((b-prevB+540)%360)-180);
+      if(d>=32)turns++;
+    }
+    prevB=b;
+  }
+  return turns;
+}
+function updateTracePreview(){
+  if(!traceBuild)return;
+  const pts=traceBuild.pts||[];
+  if(pts.length>=2){
+    const {url,totalKm}=renderTraceCanvas(pts);
+    traceBuild.previewUrl=url;
+    traceBuild.dist=totalKm;
+    traceBuild.turns=countTraceTurns(pts);
+  }else{
+    traceBuild.previewUrl='';
+    traceBuild.dist=0;
+    traceBuild.turns=0;
+  }
+}
+function selectStreetAt(ll){
+  if(!traceBuild||traceBuild.mode!=='street')return;
+  const {els,nodeWays}=traceBuild;
+  const nk=p=>`${p.lat.toFixed(5)},${p.lon.toFixed(5)}`;
+  const nearW=closest(ll,els)?.el;
+  const geom=nearW?.geometry||[];
+  if(geom.length<2)return;
+  let bestI=0, bestD=Infinity;
+  geom.forEach((p,i)=>{const d=km(ll,[p.lat,p.lon]);if(d<bestD){bestD=d;bestI=i}});
+  const isInt=i=>(nodeWays.get(nk(geom[i]))?.size||0)>1;
+  let a=bestI, b=bestI;
+  while(a>0&&!(a<bestI&&isInt(a)))a--;
+  while(b<geom.length-1&&!(b>bestI&&isInt(b)))b++;
+  if(b-a<1){a=0;b=geom.length-1}
+  traceBuild.pts=geom.slice(a,b+1).map(p=>[p.lat,p.lon]);
+  traceBuild.streetName=(nearW.tags?.name||nearW.tags?.highway||'street').replace(/_/g,' ');
+  updateTracePreview();
+  render(true);
+}
+// Shortest unvisited road path from current tip to clicked road point (no doubling back!)
+function extendTraceTo(ll){
+  if(!traceBuild||traceBuild.mode!=='1km')return;
+  const {nodeLL,adj,steps}=traceBuild;
+  let targetK=null, bestD=Infinity;
+  for(const[k,p]of nodeLL){const d=km(ll,p);if(d<bestD){bestD=d;targetK=k}}
+  if(!targetK||bestD>0.18){window.alert('Click closer to one of the grey mapped roads.');return}
+  const curKeys=steps.flat();
+  const startK=curKeys.at(-1);
+  if(targetK===startK)return;
+  const usedNodes=new Set(curKeys.slice(0,-1));
+  if(usedNodes.has(targetK)){window.alert('No doubling back: pick a road you haven’t traced yet (or tap Undo).');return}
+  // Dijkstra on unvisited nodes
+  const dist=new Map([[startK,0]]), prev=new Map(), pq=[[0,startK]];
+  const done=new Set();
+  while(pq.length){
+    pq.sort((a,b)=>a[0]-b[0]);
+    const[d,u]=pq.shift();
+    if(done.has(u))continue;
+    done.add(u);
+    if(u===targetK)break;
+    for(const e of (adj.get(u)||[])){
+      if(usedNodes.has(e.to)||done.has(e.to))continue;
+      const nd=d+km(nodeLL.get(u),nodeLL.get(e.to));
+      if(nd<(dist.get(e.to)??Infinity)){
+        dist.set(e.to,nd);prev.set(e.to,u);pq.push([nd,e.to]);
+      }
+    }
+  }
+  if(!prev.has(targetK)){window.alert('Can’t reach that road without doubling back. Pick an adjacent road or tap Undo.');return}
+  const seg=[];
+  for(let cur=targetK;cur&&cur!==startK;cur=prev.get(cur))seg.push(cur);
+  seg.reverse();
+  traceBuild.steps.push(seg);
+  rebuildTracePtsFromSteps();
+  render(true);
+}
+function rebuildTracePtsFromSteps(){
+  if(!traceBuild)return;
+  const {nodeLL,steps}=traceBuild;
+  const keys=steps.flat();
+  const raw=keys.map(k=>nodeLL.get(k)).filter(Boolean);
+  traceBuild.pts=raw;
+  updateTracePreview();
+}
+function undoTraceStep(){
+  if(!traceBuild||traceBuild.mode!=='1km'||traceBuild.steps.length<=1)return;
+  traceBuild.steps.pop();
+  rebuildTracePtsFromSteps();
+  render(true);
+}
+function resetTraceSteps(){
+  if(!traceBuild||traceBuild.mode!=='1km')return;
+  traceBuild.steps=[traceBuild.steps[0]];
+  rebuildTracePtsFromSteps();
+  render(true);
+}
+async function openTraceBuilder(mode){
   if(ROLE!=='H'||!G?.pending||!G?.hide?.ll||tracingPhoto)return;
   tracingPhoto=true;render(true);
   try{
     const h=G.hide.ll;
-    const rad=mode==='1km'?900:260;
+    const rad=mode==='1km'?1100:320;
     const els=await osm(`way(around:${rad},${h[0]},${h[1]})["highway"]["highway"!~"motorway|motorway_link|trunk|proposed|construction"];out geom;`);
     if(!els?.length)throw Error('no mapped streets found nearby');
     const nk=p=>`${p.lat.toFixed(5)},${p.lon.toFixed(5)}`;
@@ -2048,105 +2184,60 @@ async function generateStreetTrace(mode){
         }
       }
     }
-    let pts=[];
+    traceBuild={mode,qid:G.pending.id,els,nodeLL,adj,nodeWays,steps:[],pts:[],dist:0,turns:0,streetName:'',previewUrl:''};
     if(mode==='street'){
-      // Nearest street way, trimmed intersection-to-intersection around closest point
-      const nearW=closest(h,els)?.el;
-      const geom=nearW?.geometry||[];
-      if(geom.length<2)throw Error('street geometry too short');
-      let bestI=0, bestD=Infinity;
-      geom.forEach((p,i)=>{const d=km(h,[p.lat,p.lon]);if(d<bestD){bestD=d;bestI=i}});
-      const isInt=i=>(nodeWays.get(nk(geom[i]))?.size||0)>1;
-      let a=bestI, b=bestI;
-      while(a>0&&!(a<bestI&&isInt(a)))a--;
-      while(b<geom.length-1&&!(b>bestI&&isInt(b)))b++;
-      if(b-a<1){a=0;b=geom.length-1}
-      pts=geom.slice(a,b+1).map(p=>[p.lat,p.lon]);
+      selectStreetAt(h);
     }else{
-      // Continuous 1 km walk with turns, no doubling back
       let startK=null, bestD=Infinity;
       for(const[k,ll]of nodeLL){const d=km(h,ll);if(d<bestD){bestD=d;startK=k}}
       if(!startK)throw Error('no road node found');
-      let bestPath=[nodeLL.get(startK)], bestScore=-1;
-      for(let trial=0;trial<14;trial++){
-        const visited=new Set([startK]), path=[nodeLL.get(startK)];
-        let cur=startK, prevB=null, dist=0, turns=0;
-        while(dist<1.0){
-          const nbrs=(adj.get(cur)||[]).filter(e=>!visited.has(e.to));
-          if(!nbrs.length)break;
-          // Prefer turning when turns < 5, slight randomness across trials
-          const scored=nbrs.map(e=>{
-            const b=bearingDeg(nodeLL.get(cur),nodeLL.get(e.to));
-            const turn=prevB==null?0:Math.abs(((b-prevB+540)%360)-180);
-            const isTurn=turn>=28?1:0;
-            const sc=(turns<5?isTurn*3:0)+Math.random()*1.6;
-            return{e,b,isTurn,sc};
-          }).sort((x,y)=>y.sc-x.sc);
-          const pick=scored[0];
-          const aLL=nodeLL.get(cur), bLL=nodeLL.get(pick.e.to), seg=km(aLL,bLL);
-          if(dist+seg>=1.0){
-            const f=seg?(1.0-dist)/seg:0;
-            path.push([aLL[0]+(bLL[0]-aLL[0])*f,aLL[1]+(bLL[1]-aLL[1])*f]);
-            dist=1.0;if(pick.isTurn)turns++;break;
-          }
-          dist+=seg;if(pick.isTurn)turns++;
-          prevB=pick.b;cur=pick.e.to;visited.add(cur);path.push(bLL);
-        }
-        const score=dist*100+Math.min(turns,6)*12;
-        if(score>bestScore){bestScore=score;bestPath=path}
-        if(dist>=0.98&&turns>=5)break;
-      }
-      pts=bestPath;
+      traceBuild.steps=[[startK]];
+      rebuildTracePtsFromSteps();
     }
-    if(pts.length<2)throw Error('could not build road trace');
-    // Render crisp, north-up, label-free black-and-white trace on 480x480 canvas
-    const W=480, H=480, pad=44;
-    const cv=document.createElement('canvas');cv.width=W;cv.height=H;
-    const ctx=cv.getContext('2d');
-    ctx.fillStyle='#ffffff';ctx.fillRect(0,0,W,H);
-    const meanLat=pts.reduce((s,p)=>s+p[0],0)/pts.length;
-    const cosL=Math.cos(meanLat*Math.PI/180);
-    const xs=pts.map(p=>p[1]*cosL), ys=pts.map(p=>p[0]);
-    const minX=Math.min(...xs), maxX=Math.max(...xs), minY=Math.min(...ys), maxY=Math.max(...ys);
-    const span=Math.max(maxX-minX,maxY-minY,0.0005);
-    const scale=(W-2*pad)/span;
-    const ox=(W-(maxX-minX)*scale)/2, oy=(H-(maxY-minY)*scale)/2;
-    const px=p=>[ox+(p[1]*cosL-minX)*scale, H-(oy+(p[0]-minY)*scale)];
-    // Faint context roads? No — pure trace only (just like the official rulebook!)
-    ctx.strokeStyle='#111111';ctx.lineWidth=5;ctx.lineCap='round';ctx.lineJoin='round';
-    ctx.beginPath();
-    pts.forEach((p,i)=>{const[x,y]=px(p);if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y)});
-    ctx.stroke();
-    // Start & end markers
-    for(const endP of [pts[0],pts.at(-1)]){
-      const[x,y]=px(endP);
-      ctx.fillStyle='#c8102e';ctx.beginPath();ctx.arc(x,y,5,0,Math.PI*2);ctx.fill();
-    }
-    // North arrow & total length (no place names!)
-    const totalKm=pts.reduce((n,p,i)=>i?n+km(pts[i-1],p):0,0);
-    ctx.fillStyle='#1d2024';ctx.font='bold 14px monospace';
-    ctx.fillText('N ↑',16,26);
-    ctx.fillText(`${totalKm<1?Math.round(totalKm*1000)+' m':totalKm.toFixed(2)+' km'}`,W-92,26);
-    const url=cv.toDataURL('image/jpeg',.82);
-    G.photos.unshift({label:RULE[G.pending.id].label,url});
-    answer('Photo sent');
+    map.setView(h,mode==='1km'?15:16);
   }catch(e){
-    window.alert('Auto-trace failed ('+e.message+'). You can upload a manual trace image instead.');
+    window.alert('Could not load nearby roads ('+e.message+'). You can upload a manual trace image instead.');
   }finally{
     tracingPhoto=false;if(G)render(true);
   }
+}
+function sendBuiltTrace(){
+  if(ROLE!=='H'||!G?.pending||!traceBuild?.previewUrl)return;
+  G.photos.unshift({label:RULE[G.pending.id].label,url:traceBuild.previewUrl});
+  traceBuild=null;
+  answer('Photo sent');
 }
 function hiderPanel(){
   const q=G.pending;
   let h=`<p class="big">${esc(G.hide.name)}</p>`;
   h+='<h2>Incoming question</h2>';
-  if(!q)h+='<p class="mut">No question waiting.</p>';
+  if(!q){traceBuild=null;h+='<p class="mut">No question waiting.</p>';}
   else{
+    if(traceBuild&&traceBuild.qid!==q.id)traceBuild=null;
     const c=RULE[q.id];
     h+=`<div class="alert"><p><b>${c.cat}:</b> ${esc(c.label)}${q.r?` (${q.r} km)`:''}</p><p class="mut">${esc(c.note)} ${G.paused?'Answer deadline frozen while paused.':`Answer by ${uk(q.at+CATS[c.cat][1]*60000)}; late time is taken off your score.`}</p>`;
     if(c.cat==='Photo'){
-      const traceBtn=c.trace?`<div class="q" style="margin:6px 0"><button class="btn-h" data-do="autotrace" data-v="${c.trace}" ${G.paused||tracingPhoto?'disabled':''}>${tracingPhoto?'Generating road trace…':'Auto-generate & send road trace'}</button></div>`:'';
-      h+=`${traceBtn}<p style="margin:6px 0"><a target="_blank" href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${G.hide.ll}">Open Street View at your spot ↗</a><br><span class="mut">Tip: crop out Google’s top-left address bar and road labels before uploading.</span></p><input type="file" accept="image/*" id="photo" ${G.paused?'disabled':''}> <button data-do="cannot" ${G.paused?'disabled':''}>I can’t take this one</button>`;
+      let traceUi='';
+      if(c.trace){
+        if(!traceBuild){
+          traceUi+=`<div class="q" style="margin:6px 0"><button class="btn-h" data-do="autotrace" data-v="${c.trace}" ${G.paused||tracingPhoto?'disabled':''}>${tracingPhoto?'Loading roads on map…':'Trace roads on map'}</button></div>`;
+        }else{
+          const is1k=traceBuild.mode==='1km';
+          const info=is1k
+            ?`Distance: <b class="mono">${traceBuild.dist.toFixed(2)} km</b> · Turns: <b class="mono">${traceBuild.turns}</b><br><span class="mut">Click along the grey mapped roads on the map to choose your exact path &amp; turns (no doubling back).</span>`
+            :`Selected: <b>${esc(traceBuild.streetName||'street')}</b> (<span class="mono">${traceBuild.dist<1?Math.round(traceBuild.dist*1000)+' m':traceBuild.dist.toFixed(2)+' km'}</span>)<br><span class="mut">Click any grey road on the map to switch streets.</span>`;
+          traceUi+=`<div style="margin:8px 0;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg)">
+            <p style="margin:0 0 6px">${info}</p>
+            ${traceBuild.previewUrl?`<img src="${traceBuild.previewUrl}" alt="Trace preview" style="width:100%;max-width:260px;display:block;border:1px solid var(--line);border-radius:4px;margin:4px 0 8px">`:'<p class="mut">Click a road on the map to start tracing…</p>'}
+            <div class="q" style="margin:0">
+              ${is1k?`<button data-do="traceundo" ${traceBuild.steps.length<=1?'disabled':''}>Undo</button><button data-do="tracereset" ${traceBuild.steps.length<=1?'disabled':''}>Reset</button>`:''}
+              <button class="btn-h" data-do="tracesend" ${G.paused||!traceBuild.previewUrl?'disabled':''}>Send this trace</button>
+              <button data-do="traceclear">Cancel</button>
+            </div>
+          </div>`;
+        }
+      }
+      h+=`${traceUi}<p style="margin:6px 0"><a target="_blank" href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${G.hide.ll}">Open Street View at your spot ↗</a><br><span class="mut">Tip: crop out Google’s top-left address bar and road labels before uploading.</span></p><input type="file" accept="image/*" id="photo" ${G.paused?'disabled':''}> <button data-do="cannot" ${G.paused?'disabled':''}>I can’t take this one</button>`;
     }
     else{
       if(!q.label&&!q.error)work(q);
@@ -2671,6 +2762,19 @@ function render(forceDom){
   route.clearLayers();showLive();
   G.traps.forEach(t=>L.circleMarker(STATIONS.find(x=>x.c===t.c).ll,{radius:9,color:'#ffb000',weight:3}).bindTooltip(`Time trap: ${Math.floor((nowMs()-t.at)/360000)} min so far`).addTo(route));
   if(G.last&&curses().some(c=>c.rewind))L.circleMarker(G.last,{radius:8,color:'#ffb000',weight:2,dashArray:'4 3'}).bindTooltip('Rewind target (within 300 m)').addTo(route);
+  if(ROLE==='H'&&traceBuild&&G.pending&&traceBuild.qid===G.pending.id){
+    for(const w of (traceBuild.els||[])){
+      const g=(w.geometry||[]).map(p=>[p.lat,p.lon]);
+      if(g.length>=2)L.polyline(g,{color:'#62666c',weight:3,opacity:.45,interactive:false}).addTo(route);
+    }
+    if(traceBuild.pts?.length>=2){
+      L.polyline(traceBuild.pts,{color:'#c8102e',weight:5,interactive:false}).addTo(route);
+      L.circleMarker(traceBuild.pts[0],{radius:6,color:'#fff',weight:2,fillColor:'#007a78',fillOpacity:1,interactive:false}).addTo(route);
+      L.circleMarker(traceBuild.pts.at(-1),{radius:6,color:'#fff',weight:2,fillColor:'#c8102e',fillOpacity:1,interactive:false}).addTo(route);
+    }else if(traceBuild.pts?.length===1){
+      L.circleMarker(traceBuild.pts[0],{radius:6,color:'#fff',weight:2,fillColor:'#007a78',fillOpacity:1,interactive:false}).addTo(route);
+    }
+  }
   if(ROLE==='H'&&G.touristPick){
     L.circle(G.touristPick.center,{radius:500,color:'#ffb000',weight:2,dashArray:'6 4',fillOpacity:.06,interactive:false}).addTo(route);
     if(G.touristPick.spot)L.circleMarker(G.touristPick.spot,{radius:7,color:'#c8102e',weight:2,fillColor:'#ffb000',fillOpacity:.9}).bindTooltip('Chosen Unguided Tourist spot').addTo(route);
@@ -3055,7 +3159,11 @@ $('panel').onclick=e=>{
   if(act==='confirmmta'&&ROLE==='H')confirmMtaCast();
   if(act==='cancelmta'&&ROLE==='H')cancelMtaCast();
   if(act==='empick'&&ROLE==='H')pickEmptyMindCard(+v);
-  if(act==='autotrace'&&ROLE==='H')generateStreetTrace(v);
+  if(act==='autotrace'&&ROLE==='H')openTraceBuilder(v);
+  if(act==='traceundo'&&ROLE==='H')undoTraceStep();
+  if(act==='tracereset'&&ROLE==='H')resetTraceSteps();
+  if(act==='tracesend'&&ROLE==='H')sendBuiltTrace();
+  if(act==='traceclear'&&ROLE==='H'){traceBuild=null;render(true)}
   if(act==='retry'&&ROLE==='H'){G.pending.error='';render(true)}
   if(act==='cannot'&&ROLE==='H')answer('Cannot be answered');
   if(act==='thermsend')thermSend();
