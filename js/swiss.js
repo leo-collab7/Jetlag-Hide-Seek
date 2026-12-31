@@ -496,7 +496,9 @@ async function ensureAllChStations(){
 function gameMode(){
   if(typeof G!=='undefined'&&G?.mode)return G.mode;
   if(typeof PUB!=='undefined'&&PUB?.mode)return PUB.mode;
-  const m=typeof qs!=='undefined'?(qs.get('mode')||'').toUpperCase():'';
+  let m='';
+  if(typeof qs!=='undefined'&&qs)m=(qs.get('mode')||'').toUpperCase();
+  else if(typeof location!=='undefined')try{m=(new URLSearchParams(location.search).get('mode')||'').toUpperCase()}catch{}
   return m==='CH'?'CH':'GB';
 }
 const isCH=()=>gameMode()==='CH';
