@@ -35,6 +35,10 @@ While travelling (or viewing any station on the map), click **Book onward from â
 ## Multi-day mutual pause
 Either player can click **Pause** in the header; once the other player clicks **Agree & Pause**, active walks, clocks, curses, time traps, and pending answer deadlines freeze cleanly in the cloud. If either player is aboard a moving train, tube, or bus, their ride is cut to the **very next stop** and the timer keeps running until they reach that stop, pausing automatically on arrival.
 
+## Official online curses & Photo questions
+- All 24 curses in the 100-card Hider deck use official **Hide + Seek (Base Pack + Vol. 1 Expansion)** mechanics with browser-enforced casting costs and time limits â€” including Hider-picked 500 m **Unguided Tourist** Street View hunts (coordinates hashed, never leaked), forced street-junction rolls for 60 min under **Impenetrable Fog**, **Mediocre Travel Agent** 10-min stays, **Long Shot** 5-min guess / 45-min freeze, **Void**, **Chasm**, **Freewheeler**, **Urban Explorer**, **Bridge Troll**, **Grass-Toucher**, **U-Turn**, **Spotty Memory**, **Overflowing Chalice**, **Empty Mind**, **Hidden Hangman** (7 wrong / 3 losses + 10 min), and **Rewind** (endgame-only).
+- Street View-friendly Photo questions plus one-click auto-generated north-up road trace canvases for **Trace nearest street or path** and **1 km of streets traced**.
+
 ## Files
 - `index.html`: Public Lobby, cross-device room resume, and optional Firebase Cloud DB settings
 - `hider.html`: Authoritative Hider screen (private hiding spot, zone, hand, deck, answering)

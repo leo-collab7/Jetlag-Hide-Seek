@@ -720,13 +720,20 @@ function buildPubDoc(g){
   const over=!!g.over;
   const pubCurses=(g.curses||[]).map(c=>{
     const out={...c};
+    if(out.tourist&&out.target){
+      out.targetCells=typeof touristTargetCells==='function'?touristTargetCells(c.cid||c.name,out.target):[];
+      delete out.target;
+    }
     if(out.hang){
       const w=out.hang.word||'';
       const hashes=out.hang.hashes||(w?[...w].map((ch,i)=>hangHash(c.cid||c.name,i,ch)):[]);
       out.hang={
+        salt:out.hang.salt||c.cid||c.name,
         hashes,
         guessed:[...(out.hang.guessed||[])],
         wrong:out.hang.wrong||0,
+        losses:out.hang.losses||0,
+        retryAt:out.hang.retryAt||0,
         note:out.hang.note||''
       };
     }
@@ -835,6 +842,12 @@ function buildHiderDoc(g){
     gilded:g.gilded||null,
     gildPick:!!g.gildPick,
     banPick:g.banPick||0,
+    banCats:g.banCats||[],
+    lastEndgame:!!g.lastEndgame,
+    touristPick:g.touristPick||null,
+    mtaPick:g.mtaPick||null,
+    emptyMindPick:g.emptyMindPick||0,
+    noDraws:!!g.noDraws,
     free:!!g.free,
     pay:g.pay||null,
     last:roundLL(g.last)||null,
@@ -861,6 +874,7 @@ function buildSeekerDocPayload(s){
     jam:s.jam||0,
     therm:s.therm?{...s.therm,start:roundLL(s.therm.start)}:null,
     pendingReq:s.pendingReq||null,
+    voidedReqs:(s.voidedReqs||[]).slice(-20),
     curseOps:s.curseOps||{},
     completedRails:(s.completedRails||[]).slice(-15),
     recentWalks:(s.recentWalks||[]).slice(-25),

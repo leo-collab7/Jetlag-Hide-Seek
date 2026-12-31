@@ -38,7 +38,7 @@ function makeSeekerDoc(gid){
   return{
     v:13,gid,rev:1,updatedAt:utcNow(),
     pos:S.KGX.ll,from:null,arrived:0,trip:null,res:[],
-    trains:0,jam:0,therm:null,pendingReq:null,
+    trains:0,jam:0,therm:null,pendingReq:null,voidedReqs:[],
     curseOps:{},completedRails:[],recentWalks:[],appliedPatches:[],
     pauseIntent:null,pauseDeclineTs:0,agreedPauseAt:0,agreedPausing:0,
     logS:[]
@@ -108,12 +108,20 @@ function effectiveSeekerCurses(pubCurses,curseOps){
     if(op?.cleared)continue;
     const copy={...c};
     if(op){
-      if(op.egg==='carry'&&copy.egg==='get'){copy.block=null;copy.egg='carry'}
-      if(op.waterGot&&copy.waterCarry){copy.block=null;copy.carrying=true}
-      if(op.pongRetryAt)copy.retryAt=Math.max(copy.retryAt||0,op.pongRetryAt);
-      if(op.queued!==undefined){copy.queued=op.queued;copy.joined=op.joined||0}
+      if(op.retryAt!==undefined)copy.retryAt=op.retryAt;
       if(op.tries)copy.tries=Math.max(copy.tries||0,op.tries);
+      if(op.voidLeft!==undefined)copy.voidLeft=Math.min(copy.voidLeft||0,op.voidLeft);
       if(op.hang&&copy.hang)copy.hang={...copy.hang,...op.hang};
+      if(op.bridgeOk){copy.bridgeOk=true;copy.bridgeAt=op.bridgeAt}
+      if(op.grassOk){copy.grassOk=true;copy.grassAt=op.grassAt}
+      if(op.mtaStayed!==undefined)copy.mtaStayed=Math.max(copy.mtaStayed||0,op.mtaStayed);
+      if(op.mtaArrived!==undefined)copy.mtaArrived=op.mtaArrived;
+      if(op.longshotGuess)copy.guess=op.longshotGuess;
+      if(op.frozenUntil)copy.frozenUntil=Math.max(copy.frozenUntil||0,op.frozenUntil);
+      if(op.fogAtJunction!==undefined)copy.fogAtJunction=op.fogAtJunction;
+      if(op.freewheel!==undefined)copy.freewheel=Math.min(copy.freewheel||0,op.freewheel);
+      if(op.chasm!==undefined)copy.chasm=Math.min(copy.chasm||0,op.chasm);
+      if(op.disabledCat)copy.disabledCat=op.disabledCat;
     }
     out.push(copy);
   }
@@ -161,7 +169,7 @@ function buildSeekerG(){
     penalty:PUB.penalty||0,
     curses:effectiveSeekerCurses(PUB.curses,SDOC.curseOps),
     banned:PUB.banned||[],
-    vetoed:PUB.vetoed||[],
+    vetoed:[...new Set([...(PUB.vetoed||[]),...(SDOC.voidedReqs||[]).map(x=>x.id)])],
     traps:PUB.traps||[],
     trapMins:PUB.trapMins||0,
     curseMins:PUB.curseMins||0,
@@ -204,12 +212,14 @@ function applyPatchesToSeekerDoc(sdoc,patches){
       if(sdoc.curseOps){
         for(const cid in sdoc.curseOps){
           const op=sdoc.curseOps[cid];
-          if(op.pongRetryAt)op.pongRetryAt+=dt;
-          if(op.joined)op.joined+=dt;
+          if(op.retryAt)op.retryAt+=dt;
+          if(op.frozenUntil)op.frozenUntil+=dt;
+          if(op.mtaArrived)op.mtaArrived+=dt;
+          if(op.hang?.retryAt)op.hang.retryAt+=dt;
         }
       }
       sdoc.agreedPauseAt=0;sdoc.agreedPausing=0;sdoc.pauseIntent=null;
-    }else if(pt.type==='express'&&sdoc.trip&&sdoc.trip.id===pt.tripId){
+    }else if((pt.type==='express'||pt.type==='uturn')&&sdoc.trip&&sdoc.trip.id===pt.tripId){
       sdoc.trip.anchors=pt.anchors;
       sdoc.trip.label=pt.label;
       sdoc.trip.path=sdoc.trip.geom?.length?[...sdoc.trip.lead,...timed(sdoc.trip.geom,pt.anchors)]:[...sdoc.trip.lead,...pt.anchors];
@@ -229,7 +239,7 @@ function applyPendingPatchesPreview(sSnap,appliedSet,patches){
       if(out.arrived)out.arrived+=pt.dt;
       if(out.jam)out.jam+=pt.dt;
       if(out.trip)shiftTrip(out.trip,pt.dt);
-    }else if(pt.type==='express'&&out.trip&&out.trip.id===pt.tripId){
+    }else if((pt.type==='express'||pt.type==='uturn')&&out.trip&&out.trip.id===pt.tripId){
       out.trip.anchors=pt.anchors;out.trip.label=pt.label;
       out.trip.path=[...out.trip.lead,...pt.anchors];
     }else if(pt.type==='pauseCut'){
@@ -307,6 +317,12 @@ function onCloudHider(doc){
     gilded:doc.gilded||null,
     gildPick:!!doc.gildPick,
     banPick:doc.banPick||0,
+    banCats:doc.banCats||[],
+    lastEndgame:!!doc.lastEndgame,
+    touristPick:doc.touristPick||null,
+    mtaPick:doc.mtaPick||null,
+    emptyMindPick:doc.emptyMindPick||0,
+    noDraws:!!doc.noDraws,
     free:!!doc.free,
     pay:doc.pay||null,
     last:doc.last||null,
@@ -491,25 +507,40 @@ function mergeSeekerIntoHider(sdoc){
   for(let i=G.curses.length-1;i>=0;i--){
     const c=G.curses[i], cid=c.cid||c.name, op=ops[cid];
     if(!op)continue;
-    if(op.egg==='carry'&&c.egg==='get'){c.block=null;c.egg='carry';hChanged=true}
-    if(op.egg==='broke'&&c.egg){G.curseMins=(G.curseMins||0)+60;G.curses.splice(i,1);hChanged=true;continue}
-    if(op.waterGot&&c.waterCarry&&!c.carrying){c.block=null;c.carrying=true;hChanged=true}
-    if(op.pongRetryAt&&(op.pongRetryAt>(c.retryAt||0))){c.retryAt=op.pongRetryAt;hChanged=true}
-    if(op.queued!==undefined&&(op.queued!==c.queued||(op.joined||0)!==(c.joined||0))){c.queued=op.queued;c.joined=op.joined||0;hChanged=true}
+    if(op.retryAt!==undefined&&op.retryAt!==c.retryAt){c.retryAt=op.retryAt;hChanged=true}
     if(op.tries&&op.tries>(c.tries||0)){c.tries=op.tries;hChanged=true}
+    if(op.voidLeft!==undefined&&op.voidLeft<(c.voidLeft||0)){c.voidLeft=op.voidLeft;if(c.voidLeft<=0){G.curses.splice(i,1);hChanged=true;continue}hChanged=true}
+    if(op.bridgeOk&&!c.bridgeOk){c.bridgeOk=true;c.bridgeAt=op.bridgeAt;hChanged=true}
+    if(op.grassOk&&!c.grassOk){c.grassOk=true;c.grassAt=op.grassAt;hChanged=true}
+    if(op.mtaStayed!==undefined&&op.mtaStayed>(c.mtaStayed||0)){c.mtaStayed=op.mtaStayed;hChanged=true}
+    if(op.mtaArrived!==undefined&&op.mtaArrived!==c.mtaArrived){c.mtaArrived=op.mtaArrived;hChanged=true}
+    if(op.longshotGuess&&!c.guess){c.guess=op.longshotGuess;hChanged=true}
+    if(op.frozenUntil&&op.frozenUntil>(c.frozenUntil||0)){c.frozenUntil=op.frozenUntil;hChanged=true}
+    if(op.freewheel!==undefined&&op.freewheel<(c.freewheel||0)){c.freewheel=op.freewheel;if(c.freewheel<=0){G.curses.splice(i,1);hChanged=true;continue}hChanged=true}
+    if(op.chasm!==undefined&&op.chasm<(c.chasm||0)){c.chasm=op.chasm;if(c.chasm<=0){G.curses.splice(i,1);hChanged=true;continue}hChanged=true}
+    if(op.disabledCat&&op.disabledCat!==c.disabledCat){c.disabledCat=op.disabledCat;hChanged=true}
     if(op.hang&&c.hang){
       const prevLen=(c.hang.guessed||[]).length, nextLen=(op.hang.guessed||[]).length;
-      if(nextLen!==prevLen||op.hang.salt!==c.hang.salt||(op.hang.wrong||0)!==(c.hang.wrong||0)){
+      if(nextLen!==prevLen||op.hang.salt!==c.hang.salt||(op.hang.wrong||0)!==(c.hang.wrong||0)||(op.hang.losses||0)!==(c.hang.losses||0)||(op.hang.retryAt||0)!==(c.hang.retryAt||0)){
         c.hang={...c.hang,...op.hang};
-        if(op.hang.salt&&op.hang.salt!==c.cid)delete c.hang.word; // new locally generated word after 6 misses
+        if(op.hang.salt&&op.hang.salt!==c.cid)delete c.hang.word;
         hChanged=true;
       }
     }
     if(op.cleared){G.curses.splice(i,1);hChanged=true}
   }
 
-  // Adopt Seeker pending question request (even if asked while Hider was offline!)
+  // Adopt Seeker Void-vetoed question requests (even if rolled while Hider was offline!)
   if(!G.handledReqs)G.handledReqs=[];
+  for(const vr of (sdoc.voidedReqs||[])){
+    if(!vr?.reqId||G.handledReqs.includes(vr.reqId))continue;
+    G.handledReqs.push(vr.reqId);
+    if(vr.id&&!(G.vetoed||[]).includes(vr.id))(G.vetoed||=[]).push(vr.id);
+    G.asked=(G.asked||0)+1;
+    hChanged=true;
+  }
+
+  // Adopt Seeker pending question request (even if asked while Hider was offline!)
   const req=sdoc.pendingReq;
   if(req&&req.reqId&&!G.handledReqs.includes(req.reqId)&&!G.pending&&!G.over&&!G.moveUntil){
     G.handledReqs.push(req.reqId);
@@ -1421,7 +1452,7 @@ function cursesAt(t){
 }
 function seekerBoardBlockedAt(s,t){
   if((s?.jam||0)>t)return true;
-  return cursesAt(t).some(c=>c.block==='board'||c.block==='both'||c.name==='Jammed Door');
+  return cursesAt(t).some(c=>c.block==='board'||c.block==='both'||c.name==='Jammed Door'||(c.frozenUntil&&c.frozenUntil>t));
 }
 function finishHiderTrip(p,tr){
   const last=tr.path.at(-1);
@@ -1440,6 +1471,13 @@ function finishSeekerTrip(s,tr){
     (s.completedRails||=[]).push({key:tr.id+'_'+last.t,path:compactPath(tr.path,tr.anchors),label:tr.label});
   }else if(tr.walk){
     (s.recentWalks||=[]).push({ll:roundLL(last.ll),t:last.t});
+    if(tr.fogStop){
+      const fogC=curses().find(c=>c.fog);
+      if(fogC){
+        if(!s.curseOps)s.curseOps={};
+        s.curseOps[fogC.cid||fogC.name]={...(s.curseOps[fogC.cid||fogC.name]||{}),fogAtJunction:true,updatedAt:last.t};
+      }
+    }
   }
   s.trip=null;
   (s.logS||=[]).unshift(logEntry(`Seeker arrived at ${tr.label}.`,false,last.t));
@@ -1655,26 +1693,42 @@ async function offer(to,dest){
       b.innerHTML=`<span>${esc(left)}</span><span class="mono">${esc(right)}</span>`;
       b.disabled=!!disabled;b.onclick=fn;
     };
-    // walking is always possible, at 4.5 km/h along paths where a route is found
+    // walking is always possible (unless frozen by Long Shot), with Impenetrable Fog & Right Turn enforced
     const route=(j.direct||[]).find(it=>it.legs.every(l=>l.mode==='WALK'));
-    const way=route?[from,...route.legs.flatMap(l=>decode(l.legGeometry)),to]:[from,to];
-    const length=way.reduce((n,x,i)=>i?n+km(way[i-1],x):0,0), eta=utcNow()+length/WALK*3600000;
-    addRow(`Walk ${length.toFixed(1)} km${route?'':' (direct)'}`,`arr ${hm(eta)}`,async()=>{
-      if(!G||!canAct(who)||(G.p[who].trip&&!G.p[who].trip.walk))return;
-      let line=[where(G.p[who]),...way.slice(1)], note=who==='S'?'Seeker set off on foot.':'Set off on foot.';
-      if(who==='S'&&curses().some(c=>c.name==='Gambler’s Feet')){
-        const roll=await rollDice(1,'Curse of the Gambler’s Feet','Roll 1 die before walking (caps this walk to 50 m × roll).',
-          total=>[`Rolled ${total} — walk up to ${total*50} m.`,'ok'],{cancel:true});
-        if(!roll||!G||!canAct(who)||(G.p[who].trip&&!G.p[who].trip.walk))return;
-        line=trimPath([where(G.p[who]),...way.slice(1)],roll.total*.05);
-        note=`Gambler’s Feet: rolled ${roll.total}, walking up to ${roll.total*50} m.`;
-      }
-      let t=utcNow();
-      const tr={walk:true,label:'your walking destination',path:line.map((x,i)=>({ll:x,t:i?t+=km(line[i-1],x)/WALK*3600000:t}))};
-      sel=null;map.closePopup();
-      if(who==='S')seekerMutate(s=>{s.trip=tr},note);
-      else{if(hideSt?.kind==='tube')rememberMetro(G.p.H,hideSt.ll,hideSt.name);else if(hideSt?.kind==='ferry')rememberPort(G.p.H,hideSt.ll,hideSt.name);G.p.H.trip=tr;log(note,true);render()}
-    },hiding()&&eta>deadline());
+    let way=route?[from,...route.legs.flatMap(l=>decode(l.legGeometry)),to]:[from,to];
+    const fogC=who==='S'?curses().find(c=>c.fog):null;
+    const rtActive=who==='S'&&curses().some(c=>c.rightTurn);
+    const walkSpeed=rtActive?3.0:WALK;
+    if(fogC&&!fogC.fogAtJunction)way=trimWalkForFog(way);
+    const leftBlocked=rtActive&&rightTurnBlocked(p.from,from,way[1]||to);
+    const length=way.reduce((n,x,i)=>i?n+km(way[i-1],x):0,0), eta=utcNow()+length/walkSpeed*3600000;
+    if(who==='S'&&isFrozen()){
+      const m=list.appendChild(document.createElement('span'));m.className='mut';
+      m.textContent='Long Shot: you are frozen and cannot walk until the 45 min penalty ends.';
+    }else if(fogC&&fogC.fogAtJunction){
+      addRow('Roll die at street junction (Impenetrable Fog)','Required',()=>{map.closePopup();fogJunctionRoll()});
+    }else if(leftBlocked){
+      const m=list.appendChild(document.createElement('span'));m.className='mut';
+      m.textContent='Right Turn curse: sharp left turns are blocked — walk straight ahead, turn right, or turn 180° back.';
+    }else{
+      const wLabel=fogC?`Walk ${(length*1000).toFixed(0)} m to next junction (Fog)`:`Walk ${length.toFixed(1)} km${rtActive?' (Right Turn)':route?'':' (direct)'}`;
+      addRow(wLabel,`arr ${hm(eta)}`,async()=>{
+        if(!G||!canAct(who)||(G.p[who].trip&&!G.p[who].trip.walk))return;
+        let line=[where(G.p[who]),...way.slice(1)], note=who==='S'?'Seeker set off on foot.':'Set off on foot.';
+        if(who==='S'&&curses().some(c=>c.name==='Gambler’s Feet')){
+          const roll=await rollDice(1,'Curse of the Gambler’s Feet','Roll 1 die before walking (caps this walk to 50 m × roll).',
+            total=>[`Rolled ${total} — walk up to ${total*50} m.`,'ok'],{cancel:true});
+          if(!roll||!G||!canAct(who)||(G.p[who].trip&&!G.p[who].trip.walk))return;
+          line=trimPath([where(G.p[who]),...way.slice(1)],roll.total*.05);
+          note=`Gambler’s Feet: rolled ${roll.total}, walking up to ${roll.total*50} m.`;
+        }
+        let t=utcNow();
+        const tr={walk:true,fogStop:!!fogC,label:fogC?'next street junction':'your walking destination',path:line.map((x,i)=>({ll:x,t:i?t+=km(line[i-1],x)/walkSpeed*3600000:t}))};
+        sel=null;map.closePopup();
+        if(who==='S')seekerMutate(s=>{s.trip=tr},note);
+        else{if(hideSt?.kind==='tube')rememberMetro(G.p.H,hideSt.ll,hideSt.name);else if(hideSt?.kind==='ferry')rememberPort(G.p.H,hideSt.ll,hideSt.name);G.p.H.trip=tr;log(note,true);render()}
+      },hiding()&&eta>deadline());
+    }
     if(noBoard){
       const m=list.appendChild(document.createElement('span'));m.className='mut';
       m.textContent=(G.jam||0)>utcNow()?`Transit blocked (Jammed Door) until ${hm(G.jam)}.`:'Transit blocked until curse is cleared.';
@@ -1739,8 +1793,26 @@ async function offer(to,dest){
   }catch(e){box.textContent=`Couldn’t plan a route (${e.message}).`;if(pop.isOpen())pop.update()}
 }
 map.on('click',e=>{
-  if(!G||G.over||!canAct(ROLE)||!G.p[ROLE]||(G.p[ROLE].trip&&!G.p[ROLE].trip.walk))return;
-  offer([+e.latlng.lat.toFixed(5),+e.latlng.lng.toFixed(5)]);
+  const pt=[+e.latlng.lat.toFixed(5),+e.latlng.lng.toFixed(5)];
+  if(ROLE==='H'&&G&&!G.over&&!G.paused&&!G.pausing){
+    if(G.touristPick){
+      if(km(pt,G.touristPick.center)>G.touristPick.r){
+        window.alert('Pick a spot within 500 m of the Seeker (inside the dashed amber circle).');return;
+      }
+      G.touristPick.spot=pt;save();render(true);return;
+    }
+    if(G.mtaPick){
+      if(km(pt,G.mtaPick.center)>G.mtaPick.r){
+        window.alert('Pick a spot within 800 m of the Seeker (inside the dashed amber circle).');return;
+      }
+      if(G.hide?.ll&&km(pt,G.hide.ll)<=km(G.mtaPick.center,G.hide.ll)){
+        window.alert('Mediocre Travel Agent casting cost: the chosen spot must be further from your hiding spot than the Seeker’s current location.');return;
+      }
+      G.mtaPick.spot=pt;save();render(true);return;
+    }
+  }
+  if(!G||G.over||!canAct(ROLE)||!G.p[ROLE]||(ROLE==='S'&&isFrozen())||(G.p[ROLE].trip&&!G.p[ROLE].trip.walk))return;
+  offer(pt);
 });
 
 const preview=L.layerGroup().addTo(map), live=L.layerGroup().addTo(map), working=new WeakSet();
@@ -1785,17 +1857,89 @@ function showLive(){
   const m=RULE[t.id].m, gone=km(start,end);ring(start,m,live);
   if($('gone')){$('gone').textContent=gone.toFixed(2);$('tsend').disabled=gone<m||!!G.pending||blocked('ask')}
 }
-function send(id,extra){
+async function send(id,extra){
   if(G.paused||G.pausing||G.pending||blocked('ask')||G.moveUntil||G.count[id]||G.banned.includes(id)||G.vetoed?.includes(id))return;
-  const c=RULE[id];
+  const spotC=curses().find(x=>x.spotty&&x.disabledCat);
+  if(spotC&&RULE[id]?.cat===spotC.disabledCat){window.alert(`Spotty Memory: ${spotC.disabledCat} questions are currently disabled.`);return}
+  let useId=id, useExtra={...(extra||{})}, rollLogs=[];
+  // 1. Curse of the Void (Vol. 1): roll 1 die; 1-4 = auto-vetoed!
+  const voidC=ROLE==='S'?curses().find(x=>x.voidLeft>0):null;
+  if(voidC){
+    const vr=await rollDice(1,'Curse of the Void','Roll 1 die. On 1–4 this question is automatically vetoed (removed, no answer or hider reward); on 5–6 it goes through.',
+      total=>total<=4?[`Rolled ${total} — Question automatically vetoed!`,'bad']:[`Rolled ${total} — Question goes through!`,'ok']);
+    if(!vr||!G||G.paused||G.pausing||G.pending)return;
+    if(vr.total<=4){
+      const now=utcNow(), reqId='v'+now.toString(36)+Math.random().toString(36).slice(2,5);
+      const nextSpotCat=spotC?CAT_LIST[die()-1]:null;
+      const vcid=voidC.cid||voidC.name, remV=voidC.voidLeft-1;
+      preview.clearLayers();map.closePopup();
+      seekerMutate(s=>{
+        if(useExtra?.fromTherm)s.therm=null;
+        (s.voidedReqs||=[]).push({reqId,id:useId,at:now});
+        if(!s.curseOps)s.curseOps={};
+        s.curseOps[vcid]={...(s.curseOps[vcid]||{}),voidLeft:remV,cleared:remV<=0,updatedAt:now};
+        for(const cur of curses()){
+          const cid=cur.cid||cur.name;
+          if(cur.bridge||cur.grass||cur.rewind)s.curseOps[cid]={...(s.curseOps[cid]||{}),cleared:true,updatedAt:now};
+          else if(cur.freewheel>0){const r=cur.freewheel-1;s.curseOps[cid]={...(s.curseOps[cid]||{}),freewheel:r,cleared:r<=0,updatedAt:now}}
+          else if(cur.spotty&&nextSpotCat)s.curseOps[cid]={...(s.curseOps[cid]||{}),disabledCat:nextSpotCat,updatedAt:now};
+        }
+      },`Curse of the Void: rolled ${vr.total} — “${RULE[useId].label}” automatically vetoed.${nextSpotCat?` Spotty Memory re-rolled: ${nextSpotCat} disabled.`:''}`);
+      return;
+    }
+    rollLogs.push(`Curse of the Void: rolled ${vr.total} — question not vetoed.`);
+  }
+  // 2. Curse of the Chasm (Vol. 1): roll 1 die; 1-4 = auto-randomized within category!
+  const chasmC=ROLE==='S'?curses().find(x=>x.chasm>0):null;
+  if(chasmC){
+    const res=await rollDice(1,'Curse of the Chasm','Roll 1 die. On 1–4 this question is automatically randomized within its category; on 5–6 you ask it as chosen.',
+      total=>total<=4?[`Rolled ${total} — Question randomized!`,'bad']:[`Rolled ${total} — Question kept!`,'ok']);
+    if(!res||!G||G.paused||G.pausing||G.pending)return;
+    if(res.total<=4){
+      const cat=RULE[id].cat;
+      const pool=Q.filter(q=>q.cat===cat&&q.id!==id&&!G.count[q.id]&&!G.banned.includes(q.id)&&!G.vetoed?.includes(q.id)&&(!q.riding||SDOC.trip?.id)&&q.r!==0);
+      if(pool.length){
+        const pickQ=pool[Math.random()*pool.length|0];
+        useId=pickQ.id;
+        if(pickQ.cat==='Radar')useExtra.r=pickQ.r;
+        rollLogs.push(`Curse of the Chasm: rolled ${res.total} — randomized to ${pickQ.label}!`);
+      }else{
+        rollLogs.push(`Curse of the Chasm: rolled ${res.total} (no other unasked ${cat} question available).`);
+      }
+    }else{
+      rollLogs.push(`Curse of the Chasm: rolled ${res.total} — question kept.`);
+    }
+  }
+  const c=RULE[useId];
   if(ROLE==='S'){
     preview.clearLayers();map.closePopup();
     const now=utcNow(), reqId='q'+now.toString(36)+Math.random().toString(36).slice(2,5);
-    const req={reqId,id,from:where(G.p.S),ride:SDOC.trip?.id,at:now,...extra};
+    const req={reqId,id:useId,from:where(G.p.S),ride:SDOC.trip?.id,at:now,...useExtra};
+    const nextSpotCat=spotC?CAT_LIST[die()-1]:null;
+    if(nextSpotCat)rollLogs.push(`Spotty Memory re-rolled: ${nextSpotCat} is now disabled.`);
     seekerMutate(s=>{
-      if(extra?.fromTherm)s.therm=null;
+      if(useExtra?.fromTherm)s.therm=null;
       s.pendingReq=req;
-    });
+      if(!s.curseOps)s.curseOps={};
+      // Consume single-question / counter curses on ask
+      for(const cur of curses()){
+        const cid=cur.cid||cur.name;
+        if(cur.bridge||cur.grass||cur.rewind){
+          s.curseOps[cid]={...(s.curseOps[cid]||{}),cleared:true,updatedAt:now};
+        }else if(cur.freewheel>0){
+          const rem=cur.freewheel-1;
+          s.curseOps[cid]={...(s.curseOps[cid]||{}),freewheel:rem,cleared:rem<=0,updatedAt:now};
+        }else if(cur.chasm>0&&chasmC&&(cur.cid||cur.name)===(chasmC.cid||chasmC.name)){
+          const rem=cur.chasm-1;
+          s.curseOps[cid]={...(s.curseOps[cid]||{}),chasm:rem,cleared:rem<=0,updatedAt:now};
+        }else if(cur.voidLeft>0&&voidC&&(cur.cid||cur.name)===(voidC.cid||voidC.name)){
+          const rem=cur.voidLeft-1;
+          s.curseOps[cid]={...(s.curseOps[cid]||{}),voidLeft:rem,cleared:rem<=0,updatedAt:now};
+        }else if(cur.spotty&&nextSpotCat){
+          s.curseOps[cid]={...(s.curseOps[cid]||{}),disabledCat:nextSpotCat,updatedAt:now};
+        }
+      }
+    },rollLogs.join(' ')||null);
     return;
   }
   if(id===G.gilded){
@@ -1808,7 +1952,8 @@ function send(id,extra){
 }
 function ask(id){
   if(G.paused||G.pausing||G.pending||blocked('ask')||G.moveUntil||G.count[id]||G.banned.includes(id)||G.vetoed?.includes(id))return;
-  const q=RULE[id];
+  const q=RULE[id], spotC=curses().find(x=>x.spotty&&x.disabledCat);
+  if(spotC&&q.cat===spotC.disabledCat){window.alert(`Spotty Memory: ${spotC.disabledCat} questions are currently disabled.`);return}
   if(q.cat==='Thermometer'){
     const startPos=where(G.p.S);
     if(ROLE==='S'){
@@ -1852,9 +1997,17 @@ function answer(label){
   log(`Hider answers “${label}” to: ${c.label}`);
   G.pending=null;
   G.last=q.from;
+  G.lastEndgame=!!G.locked;
   if(G.free)G.free=false;
-  else{
-    const rew={cards:take(draws*times),keep:keeps*times};
+  else if(!G.noDraws){
+    let extraDraw=0;
+    const chIdx=G.curses.findIndex(x=>x.chalice>0);
+    if(chIdx>=0){
+      extraDraw=1;
+      G.curses[chIdx].chalice--;
+      if(G.curses[chIdx].chalice<=0)G.curses.splice(chIdx,1);
+    }
+    const rew={cards:take(draws*times+extraDraw),keep:keeps*times};
     if(!G.draw)G.draw=rew;
     else(G.drawQueue||=[]).push(rew);
   }
@@ -1869,6 +2022,120 @@ async function sendPhoto(file){
   G.photos.unshift({label:RULE[G.pending.id].label,url:c.toDataURL('image/jpeg',.58)});
   answer('Photo sent');
 }
+let tracingPhoto=false;
+async function generateStreetTrace(mode){
+  if(ROLE!=='H'||!G?.pending||!G?.hide?.ll||tracingPhoto)return;
+  tracingPhoto=true;render(true);
+  try{
+    const h=G.hide.ll;
+    const rad=mode==='1km'?900:260;
+    const els=await osm(`way(around:${rad},${h[0]},${h[1]})["highway"]["highway"!~"motorway|motorway_link|trunk|proposed|construction"];out geom;`);
+    if(!els?.length)throw Error('no mapped streets found nearby');
+    const nk=p=>`${p.lat.toFixed(5)},${p.lon.toFixed(5)}`;
+    const nodeLL=new Map(), adj=new Map(), nodeWays=new Map();
+    for(const w of els){
+      const geom=w.geometry||[];
+      for(let i=0;i<geom.length;i++){
+        const k=nk(geom[i]);
+        if(!nodeLL.has(k))nodeLL.set(k,[geom[i].lat,geom[i].lon]);
+        if(!adj.has(k))adj.set(k,[]);
+        if(!nodeWays.has(k))nodeWays.set(k,new Set());
+        nodeWays.get(k).add(w.id);
+        if(i>0){
+          const pk=nk(geom[i-1]);
+          adj.get(k).push({to:pk,wid:w.id});
+          adj.get(pk).push({to:k,wid:w.id});
+        }
+      }
+    }
+    let pts=[];
+    if(mode==='street'){
+      // Nearest street way, trimmed intersection-to-intersection around closest point
+      const nearW=closest(h,els)?.el;
+      const geom=nearW?.geometry||[];
+      if(geom.length<2)throw Error('street geometry too short');
+      let bestI=0, bestD=Infinity;
+      geom.forEach((p,i)=>{const d=km(h,[p.lat,p.lon]);if(d<bestD){bestD=d;bestI=i}});
+      const isInt=i=>(nodeWays.get(nk(geom[i]))?.size||0)>1;
+      let a=bestI, b=bestI;
+      while(a>0&&!(a<bestI&&isInt(a)))a--;
+      while(b<geom.length-1&&!(b>bestI&&isInt(b)))b++;
+      if(b-a<1){a=0;b=geom.length-1}
+      pts=geom.slice(a,b+1).map(p=>[p.lat,p.lon]);
+    }else{
+      // Continuous 1 km walk with turns, no doubling back
+      let startK=null, bestD=Infinity;
+      for(const[k,ll]of nodeLL){const d=km(h,ll);if(d<bestD){bestD=d;startK=k}}
+      if(!startK)throw Error('no road node found');
+      let bestPath=[nodeLL.get(startK)], bestScore=-1;
+      for(let trial=0;trial<14;trial++){
+        const visited=new Set([startK]), path=[nodeLL.get(startK)];
+        let cur=startK, prevB=null, dist=0, turns=0;
+        while(dist<1.0){
+          const nbrs=(adj.get(cur)||[]).filter(e=>!visited.has(e.to));
+          if(!nbrs.length)break;
+          // Prefer turning when turns < 5, slight randomness across trials
+          const scored=nbrs.map(e=>{
+            const b=bearingDeg(nodeLL.get(cur),nodeLL.get(e.to));
+            const turn=prevB==null?0:Math.abs(((b-prevB+540)%360)-180);
+            const isTurn=turn>=28?1:0;
+            const sc=(turns<5?isTurn*3:0)+Math.random()*1.6;
+            return{e,b,isTurn,sc};
+          }).sort((x,y)=>y.sc-x.sc);
+          const pick=scored[0];
+          const aLL=nodeLL.get(cur), bLL=nodeLL.get(pick.e.to), seg=km(aLL,bLL);
+          if(dist+seg>=1.0){
+            const f=seg?(1.0-dist)/seg:0;
+            path.push([aLL[0]+(bLL[0]-aLL[0])*f,aLL[1]+(bLL[1]-aLL[1])*f]);
+            dist=1.0;if(pick.isTurn)turns++;break;
+          }
+          dist+=seg;if(pick.isTurn)turns++;
+          prevB=pick.b;cur=pick.e.to;visited.add(cur);path.push(bLL);
+        }
+        const score=dist*100+Math.min(turns,6)*12;
+        if(score>bestScore){bestScore=score;bestPath=path}
+        if(dist>=0.98&&turns>=5)break;
+      }
+      pts=bestPath;
+    }
+    if(pts.length<2)throw Error('could not build road trace');
+    // Render crisp, north-up, label-free black-and-white trace on 480x480 canvas
+    const W=480, H=480, pad=44;
+    const cv=document.createElement('canvas');cv.width=W;cv.height=H;
+    const ctx=cv.getContext('2d');
+    ctx.fillStyle='#ffffff';ctx.fillRect(0,0,W,H);
+    const meanLat=pts.reduce((s,p)=>s+p[0],0)/pts.length;
+    const cosL=Math.cos(meanLat*Math.PI/180);
+    const xs=pts.map(p=>p[1]*cosL), ys=pts.map(p=>p[0]);
+    const minX=Math.min(...xs), maxX=Math.max(...xs), minY=Math.min(...ys), maxY=Math.max(...ys);
+    const span=Math.max(maxX-minX,maxY-minY,0.0005);
+    const scale=(W-2*pad)/span;
+    const ox=(W-(maxX-minX)*scale)/2, oy=(H-(maxY-minY)*scale)/2;
+    const px=p=>[ox+(p[1]*cosL-minX)*scale, H-(oy+(p[0]-minY)*scale)];
+    // Faint context roads? No — pure trace only (just like the official rulebook!)
+    ctx.strokeStyle='#111111';ctx.lineWidth=5;ctx.lineCap='round';ctx.lineJoin='round';
+    ctx.beginPath();
+    pts.forEach((p,i)=>{const[x,y]=px(p);if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y)});
+    ctx.stroke();
+    // Start & end markers
+    for(const endP of [pts[0],pts.at(-1)]){
+      const[x,y]=px(endP);
+      ctx.fillStyle='#c8102e';ctx.beginPath();ctx.arc(x,y,5,0,Math.PI*2);ctx.fill();
+    }
+    // North arrow & total length (no place names!)
+    const totalKm=pts.reduce((n,p,i)=>i?n+km(pts[i-1],p):0,0);
+    ctx.fillStyle='#1d2024';ctx.font='bold 14px monospace';
+    ctx.fillText('N ↑',16,26);
+    ctx.fillText(`${totalKm<1?Math.round(totalKm*1000)+' m':totalKm.toFixed(2)+' km'}`,W-92,26);
+    const url=cv.toDataURL('image/jpeg',.82);
+    G.photos.unshift({label:RULE[G.pending.id].label,url});
+    answer('Photo sent');
+  }catch(e){
+    window.alert('Auto-trace failed ('+e.message+'). You can upload a manual trace image instead.');
+  }finally{
+    tracingPhoto=false;if(G)render(true);
+  }
+}
 function hiderPanel(){
   const q=G.pending;
   let h=`<p class="big">${esc(G.hide.name)}</p>`;
@@ -1877,7 +2144,10 @@ function hiderPanel(){
   else{
     const c=RULE[q.id];
     h+=`<div class="alert"><p><b>${c.cat}:</b> ${esc(c.label)}${q.r?` (${q.r} km)`:''}</p><p class="mut">${esc(c.note)} ${G.paused?'Answer deadline frozen while paused.':`Answer by ${uk(q.at+CATS[c.cat][1]*60000)}; late time is taken off your score.`}</p>`;
-    if(c.cat==='Photo')h+=`<p><a target="_blank" href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${G.hide.ll}">Open Street View at your spot</a></p><input type="file" accept="image/*" id="photo" ${G.paused?'disabled':''}> <button data-do="cannot" ${G.paused?'disabled':''}>I can’t take this one</button>`;
+    if(c.cat==='Photo'){
+      const traceBtn=c.trace?`<div class="q" style="margin:6px 0"><button class="btn-h" data-do="autotrace" data-v="${c.trace}" ${G.paused||tracingPhoto?'disabled':''}>${tracingPhoto?'Generating road trace…':'Auto-generate & send road trace'}</button></div>`:'';
+      h+=`${traceBtn}<p style="margin:6px 0"><a target="_blank" href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${G.hide.ll}">Open Street View at your spot ↗</a><br><span class="mut">Tip: crop out Google’s top-left address bar and road labels before uploading.</span></p><input type="file" accept="image/*" id="photo" ${G.paused?'disabled':''}> <button data-do="cannot" ${G.paused?'disabled':''}>I can’t take this one</button>`;
+    }
     else{
       if(!q.label&&!q.error)work(q);
       h+=q.label?`<p>Truthful answer: <b>${esc(q.label)}</b></p><button data-do="answer" ${G.paused?'disabled':''}>Send answer</button>`:q.error?`<p>Couldn’t work it out: ${esc(q.error)}</p><button data-do="retry">Try again</button> <button data-do="cannot">Can’t answer</button>`:'<p>Working out the answer…</p>';
@@ -1888,19 +2158,24 @@ function hiderPanel(){
 }
 function deck(){
   const t=G.therm, [format,mins,draws,keeps]=CATS[qtab];
+  const spotC=curses().find(x=>x.spotty&&x.disabledCat);
+  const tabDisabled=spotC&&spotC.disabledCat===qtab;
+  const curseWhy=askBlockReason();
   let busyWhy='';
   if(G.paused)busyWhy='Game is paused.';
   else if(G.pausing)busyWhy='Game is pausing at the next stop.';
   else if(G.moveUntil)busyWhy='Hider played Move — questions are paused until they settle.';
   else if(G.pending)busyWhy='Waiting for the Hider to answer your current question (you can keep travelling meanwhile).';
   else if(t)busyWhy='Finish or cancel your active Thermometer before asking another question.';
-  else if(blocked('ask'))busyWhy='Blocked by an active curse above — clear it first to ask questions.';
+  else if(curseWhy)busyWhy=curseWhy;
+  else if(tabDisabled)busyWhy=`Spotty Memory: ${qtab} questions are disabled until you ask a question from another category.`;
   const busy=!!busyWhy;
-  let h=cursePanel()+G.photos.map(p=>`<figure><img src="${p.url}" alt="${esc(p.label)}"><figcaption class="mut">${esc(p.label)}</figcaption></figure>`).join('')+'<h2>Question deck</h2>';
+  const visPhotos=(G.photos||[]).filter(p=>!p.hidden);
+  let h=cursePanel()+visPhotos.map(p=>`<figure><img src="${p.url}" alt="${esc(p.label)}"><figcaption class="mut">${esc(p.label)}</figcaption></figure>`).join('')+'<h2>Question deck</h2>';
   if(t){const m=RULE[t.id].m, gone=km(t.start,where(G.p.S));
-    h+=`<div class="alert">Thermometer: <span id="gone">${gone.toFixed(2)}</span> of ${m} km${gone>=m?' — <b>ready!</b>':''}<br><button id="tsend" data-do="thermsend" ${gone<m||!!G.pending||blocked('ask')?'disabled':''}>Ask now</button> <button data-do="thermstop">Cancel</button><br><label class="chk"><input type="checkbox" id="tauto" ${t.auto?'checked':''}> Auto-ask as soon as ${m} km is reached</label></div>`}
+    h+=`<div class="alert">Thermometer: <span id="gone">${gone.toFixed(2)}</span> of ${m} km${gone>=m?' — <b>ready!</b>':''}<br><button id="tsend" data-do="thermsend" ${gone<m||!!G.pending||blocked('ask')||(spotC&&spotC.disabledCat==='Thermometer')?'disabled':''}>Ask now</button> <button data-do="thermstop">Cancel</button><br><label class="chk"><input type="checkbox" id="tauto" ${t.auto?'checked':''}> Auto-ask as soon as ${m} km is reached</label></div>`}
   if(busyWhy&&!t)h+=`<p class="mut deck-hint">${esc(busyWhy)}</p>`;
-  h+=`<div class="q">${Object.keys(CATS).map(c=>`<button data-do="qtab" data-v="${c}" class="${c===qtab?'on':''}">${c}</button>`).join('')}</div><p>${format}</p><p class="mut">${mins} min to answer. Hider draws ${draws}, keeps ${keeps}.</p>`;
+  h+=`<div class="q">${Object.keys(CATS).map(c=>`<button data-do="qtab" data-v="${c}" class="${c===qtab?'on':''}">${c}${spotC&&spotC.disabledCat===c?' ✕':''}</button>`).join('')}</div><p>${format}</p><p class="mut">${mins} min to answer. Hider draws ${draws}, keeps ${keeps}.</p>`;
   return h+`<div class="q">${Q.filter(q=>q.cat===qtab).map(q=>`<button data-do="ask" data-q="${q.id}" data-v="${q.id}" title="${esc(q.note)}" ${busy||G.count[q.id]||G.banned.includes(q.id)||G.vetoed?.includes(q.id)||(q.riding&&!G.p.S.trip?.id)?'disabled':''}>${esc(q.label)}${G.count[q.id]?' (asked)':''}</button>`).join('')}</div>`;
 }
 
@@ -2029,7 +2304,10 @@ function doResume(now){
   (G.curses||[]).forEach(c=>{
     if(c.until)c.until+=dt;
     if(c.retryAt)c.retryAt+=dt;
-    if(c.joined)c.joined+=dt;
+    if(c.deadline)c.deadline+=dt;
+    if(c.frozenUntil)c.frozenUntil+=dt;
+    if(c.mtaArrived)c.mtaArrived+=dt;
+    if(c.hang?.retryAt)c.hang.retryAt+=dt;
   });
   for(const k in G.p){
     const p=G.p[k];
@@ -2393,6 +2671,24 @@ function render(forceDom){
   route.clearLayers();showLive();
   G.traps.forEach(t=>L.circleMarker(STATIONS.find(x=>x.c===t.c).ll,{radius:9,color:'#ffb000',weight:3}).bindTooltip(`Time trap: ${Math.floor((nowMs()-t.at)/360000)} min so far`).addTo(route));
   if(G.last&&curses().some(c=>c.rewind))L.circleMarker(G.last,{radius:8,color:'#ffb000',weight:2,dashArray:'4 3'}).bindTooltip('Rewind target (within 300 m)').addTo(route);
+  if(ROLE==='H'&&G.touristPick){
+    L.circle(G.touristPick.center,{radius:500,color:'#ffb000',weight:2,dashArray:'6 4',fillOpacity:.06,interactive:false}).addTo(route);
+    if(G.touristPick.spot)L.circleMarker(G.touristPick.spot,{radius:7,color:'#c8102e',weight:2,fillColor:'#ffb000',fillOpacity:.9}).bindTooltip('Chosen Unguided Tourist spot').addTo(route);
+  }
+  if(ROLE==='H'&&G.mtaPick){
+    L.circle(G.mtaPick.center,{radius:800,color:'#ffb000',weight:2,dashArray:'6 4',fillOpacity:.06,interactive:false}).addTo(route);
+    if(G.mtaPick.spot)L.circleMarker(G.mtaPick.spot,{radius:7,color:'#c8102e',weight:2,fillColor:'#ffb000',fillOpacity:.9}).bindTooltip('Chosen Mediocre Travel Agent spot').addTo(route);
+  }
+  for(const c of curses()){
+    if(c.tourist&&c.center){
+      L.circle(c.center,{radius:(c.r||0.5)*1000,color:'#ffb000',weight:2,dashArray:'6 4',fillOpacity:.05,interactive:false}).addTo(route);
+      if(ROLE==='H'&&c.target)L.circleMarker(c.target,{radius:7,color:'#c8102e',weight:2,fillColor:'#ffb000',fillOpacity:.9}).bindTooltip('Unguided Tourist target (hidden from Seeker)').addTo(route);
+    }
+    if(c.mta&&c.target){
+      L.circle(c.target,{radius:50,color:'#ffb000',weight:2,fillOpacity:.15,interactive:false}).addTo(route);
+      L.circleMarker(c.target,{radius:7,color:'#ffb000',weight:2,fillColor:'#ffb000',fillOpacity:.85}).bindTooltip('Mediocre Travel Agent — stay 10 min').addTo(route);
+    }
+  }
   const me=G.p[ROLE];
   if(me?.trip)L.polyline(me.trip.path.map(x=>x.ll),{color:'#007a78',weight:4,interactive:false}).addTo(route);
   for(const r of (me?.res||[])){
@@ -2535,13 +2831,32 @@ function tick(){
       G.hide.ll=where(G.p.H);
     }
     if(G.jam&&now>=G.jam){G.jam=0;changed=true}
+    const spH=where(G.p.S);
     for(let i=G.curses.length-1;i>=0;i--){
       const c=G.curses[i];
       if(c.until&&now>=c.until){G.curses.splice(i,1);pushLogH(`Curse of the ${c.name} has expired.`,false,c.until);changed=true;continue}
       if(c.retryAt&&now>=c.retryAt){c.retryAt=0;changed=true}
-      if(c.target&&km(where(G.p.S),c.target)<=.04){G.curses.splice(i,1);log('Seeker reached the Unguided Tourist spot and cleared the curse!');changed=true;continue}
-      if(c.rewind&&G.last){const nr=km(where(G.p.S),G.last)<=.3;if(nr!==!!c.near){c.near=nr;changed=true}}
-      if(c.queue&&c.joined&&now-rendered>3000)changed=true;
+      if(c.hang?.retryAt&&now>=c.hang.retryAt){
+        if((c.hang.losses||0)>=3){G.curses.splice(i,1);pushLogH('Hidden Hangman cleared after 3 losses and 10 min wait.',false,c.hang.retryAt);changed=true;continue}
+        c.hang.retryAt=0;changed=true;
+      }
+      if(c.tourist&&touristHit(c,spH)){G.curses.splice(i,1);pushLogH('Seeker found the Unguided Tourist location and cleared the curse!',false,now);changed=true;continue}
+      if(c.mta&&c.target){
+        const inMta=km(spH,c.target)<=.05;
+        if(inMta&&!c.mtaArrived){c.mtaArrived=now;changed=true}
+        else if(!inMta&&c.mtaArrived){c.mtaStayed=(c.mtaStayed||0)+Math.max(0,now-c.mtaArrived);c.mtaArrived=0;changed=true}
+        if(mtaStayedMs(c,spH)>=600000){G.curses.splice(i,1);pushLogH('Seeker finished 10 min at the Mediocre Travel Agent spot — curse cleared!',false,now);changed=true;continue}
+        if(inMta&&now-rendered>5000)changed=true;
+      }
+      if(c.longshot){
+        if(c.frozenUntil&&now>=c.frozenUntil){G.curses.splice(i,1);pushLogH('Curse of the Long Shot 45-min freeze has ended.',false,c.frozenUntil);changed=true;continue}
+        if(!c.frozenUntil&&c.deadline&&now>=c.deadline){
+          c.frozenUntil=c.deadline+45*60000;
+          pushLogH(`Curse of the Long Shot: 5 min expired without a guess — Seeker frozen until ${uk(c.frozenUntil)}.`,false,c.deadline);
+          changed=true;
+        }
+      }
+      if(c.rewind&&G.last){const nr=km(spH,G.last)<=.3;if(nr!==!!c.near){c.near=nr;changed=true}}
     }
     dots.H.setLatLng(where(G.p.H));dots.S.setLatLng(where(G.p.S));
     showLive();
@@ -2577,17 +2892,57 @@ function tick(){
     if(SDOC.jam&&now>=SDOC.jam){
       const jt=SDOC.jam;SDOC.jam=0;(SDOC.logS||=[]).unshift(logEntry('Jammed Door 15-min wait is over.',false,jt));sDirty=true;
     }
-    // Auto-clear Unguided Tourist / update Queue display / check Rewind
+    // Auto-update & clear async Seeker curses (Unguided Tourist, MTA, Hangman, Long Shot, Rewind, cooldowns)
     const sp=where(SDOC);
     for(const c of curses()){
       const cid=c.cid||c.name;
-      if(c.target&&km(sp,c.target)<=.04){
-        if(!SDOC.curseOps)SDOC.curseOps={};
-        SDOC.curseOps[cid]={...(SDOC.curseOps[cid]||{}),cleared:true,updatedAt:now};
-        (SDOC.logS||=[]).unshift(logEntry('Seeker reached the Unguided Tourist spot and cleared the curse!',false));
-        sDirty=true;
+      if(!SDOC.curseOps)SDOC.curseOps={};
+      if(c.retryAt&&now>=c.retryAt){
+        SDOC.curseOps[cid]={...(SDOC.curseOps[cid]||{}),retryAt:0,updatedAt:now};sDirty=true;
       }
-      if(c.queue&&c.joined&&now-rendered>3000)changed=true;
+      if(c.hang?.retryAt&&now>=c.hang.retryAt){
+        if((c.hang.losses||0)>=3){
+          SDOC.curseOps[cid]={...(SDOC.curseOps[cid]||{}),cleared:true,updatedAt:now};
+          (SDOC.logS||=[]).unshift(logEntry('Hidden Hangman cleared after 3 losses and 10 min wait.',false,c.hang.retryAt));
+        }else{
+          SDOC.curseOps[cid]={...(SDOC.curseOps[cid]||{}),hang:{...c.hang,retryAt:0},updatedAt:now};
+        }
+        sDirty=true;continue;
+      }
+      if(c.tourist&&touristHit(c,sp)){
+        SDOC.curseOps[cid]={...(SDOC.curseOps[cid]||{}),cleared:true,updatedAt:now};
+        (SDOC.logS||=[]).unshift(logEntry('Seeker found the Unguided Tourist location and cleared the curse!',false,now));
+        sDirty=true;continue;
+      }
+      if(c.mta&&c.target){
+        const inMta=km(sp,c.target)<=.05;
+        const curOp=SDOC.curseOps[cid]||{};
+        const baseStayed=Math.max(c.mtaStayed||0,curOp.mtaStayed||0);
+        const arrAt=curOp.mtaArrived!==undefined?curOp.mtaArrived:(c.mtaArrived||0);
+        if(inMta&&!arrAt){
+          SDOC.curseOps[cid]={...curOp,mtaStayed:baseStayed,mtaArrived:now,updatedAt:now};sDirty=true;
+        }else if(!inMta&&arrAt){
+          SDOC.curseOps[cid]={...curOp,mtaStayed:baseStayed+Math.max(0,now-arrAt),mtaArrived:0,updatedAt:now};sDirty=true;
+        }else if(inMta&&baseStayed+(now-arrAt)>=600000){
+          SDOC.curseOps[cid]={...curOp,mtaStayed:600000,mtaArrived:0,cleared:true,updatedAt:now};
+          (SDOC.logS||=[]).unshift(logEntry('Seeker finished 10 min at the Mediocre Travel Agent spot — curse cleared!',false,now));
+          sDirty=true;continue;
+        }else if(inMta&&now-rendered>5000)changed=true;
+      }
+      if(c.longshot){
+        if(c.frozenUntil&&now>=c.frozenUntil){
+          SDOC.curseOps[cid]={...(SDOC.curseOps[cid]||{}),cleared:true,updatedAt:now};
+          (SDOC.logS||=[]).unshift(logEntry('Curse of the Long Shot 45-min freeze has ended.',false,c.frozenUntil));
+          sDirty=true;continue;
+        }
+        if(!c.frozenUntil&&c.deadline&&now>=c.deadline){
+          const freezeEnd=c.deadline+45*60000;
+          SDOC.curseOps[cid]={...(SDOC.curseOps[cid]||{}),frozenUntil:freezeEnd,updatedAt:now};
+          (SDOC.logS||=[]).unshift(logEntry(`Curse of the Long Shot: 5 min expired — Seeker frozen until ${uk(freezeEnd)}.`,false,c.deadline));
+          sDirty=true;continue;
+        }
+        if(!c.frozenUntil&&c.deadline&&now-rendered>1000)changed=true;
+      }
       if(c.rewind&&G.last){const nr=km(sp,G.last)<=.3;if(nr!==!!c.near){c.near=nr;changed=true}}
     }
     if(sDirty){
@@ -2689,35 +3044,18 @@ $('panel').onclick=e=>{
   if(act==='ask')ask(v);
   if(act==='qtab'){qtab=v;showPreview();render(true)}
   if(act==='keep')keep(+v);
-  if(act==='clear')clearCurse(+v);
   if(act==='hang')guessHang(v);
   if(act==='tumble')rollTumble(+v);
-  if(act==='fog')rollFog(+v);
-  if(act==='egg')eggAction(+v);
-  if(act==='watergot'){
-    const c=G.curses[+v];if(!c)return;
-    if(ROLE==='S'){seekerCurseOp(c.cid||c.name,op=>{op.waterGot=true},'Seeker got 2 L of liquid for Water Weight.');return}
-    c.block=null;c.carrying=true;log('Seeker got 2 L of liquid for Water Weight.');render(true);
-  }
-  if(act==='pongmiss'){
-    const c=G.curses[+v];if(!c)return;
-    const until=utcNow()+300000;
-    if(ROLE==='S'){seekerCurseOp(c.cid||c.name,op=>{op.pongRetryAt=until},'Pong Champion: missed — 5 min wait before next try.');return}
-    c.retryAt=until;log('Pong Champion: missed — 5 min wait before next try.');render(true);
-  }
-  if(act==='queue'){
-    const c=G.curses[+v];if(!c)return;
-    if(ROLE==='S'){
-      const cid=c.cid||c.name;
-      seekerCurseOp(cid,op=>{
-        if(c.joined){op.queued=queued(c);op.joined=0}
-        else{op.queued=c.queued||0;op.joined=utcNow()}
-      });
-      return;
-    }
-    if(c.joined){c.queued=queued(c);c.joined=0}else c.joined=utcNow();
-    save();render(true);
-  }
+  if(act==='fog')fogJunctionRoll();
+  if(act==='verifybridge')verifyBridge(+v);
+  if(act==='verifygrass')verifyGrass(+v);
+  if(act==='longshot')submitLongShot(+v,$('lsInput')?.value);
+  if(act==='confirmtourist'&&ROLE==='H')hiderConfirmTourist(+v);
+  if(act==='canceltourist'&&ROLE==='H')cancelTouristCast();
+  if(act==='confirmmta'&&ROLE==='H')confirmMtaCast();
+  if(act==='cancelmta'&&ROLE==='H')cancelMtaCast();
+  if(act==='empick'&&ROLE==='H')pickEmptyMindCard(+v);
+  if(act==='autotrace'&&ROLE==='H')generateStreetTrace(v);
   if(act==='retry'&&ROLE==='H'){G.pending.error='';render(true)}
   if(act==='cannot'&&ROLE==='H')answer('Cannot be answered');
   if(act==='thermsend')thermSend();
@@ -2731,12 +3069,13 @@ $('panel').onclick=e=>{
 };
 $('panel').onmouseover=e=>{const fb=e.target.closest('[data-ferryidx]');if(fb){const it=lastFerryBoard[+fb.dataset.ferryidx];if(it)hoverOsmFerry(it);showPreview();showCurseTip();return}const of=e.target.closest('[data-osmferry]');if(of){hoverOsmFerry(lastOsmFerryList[+of.dataset.osmferry]);showPreview();showCurseTip();return}const b=e.target.closest('[data-do="pick"],[data-do="ride"],[data-do="reserve"]'), v=+b?.dataset.v;
   highlight(!b?null:b.dataset.do==='pick'?board?.list?.[v]:sel&&{tripId:sel.t.tripId,place:sel.t.place,nextStops:sel.stops.slice(0,v+1)});showPreview(e.target.closest('[data-q]')?.dataset.q);showCurseTip(e.target.closest('[data-curse]'))};
-$('panel').onkeydown=e=>{if(e.key==='Enter'&&e.target.id==='unlockPinInput'){if(ROLE==='H')unlockHiderWithPin(e.target.value);else unlockSeekerWithPin(e.target.value)}if(e.key==='Enter'&&e.target.id==='claimPinInput')claimSeekerWithPin(e.target.value)};
+$('panel').onkeydown=e=>{if(e.key==='Enter'&&e.target.id==='unlockPinInput'){if(ROLE==='H')unlockHiderWithPin(e.target.value);else unlockSeekerWithPin(e.target.value)}if(e.key==='Enter'&&e.target.id==='claimPinInput')claimSeekerWithPin(e.target.value);if(e.key==='Enter'&&e.target.id==='lsInput'){const idx=G?.curses?.findIndex(x=>x.longshot);if(idx>=0)submitLongShot(idx,e.target.value)}};
 $('panel').onchange=e=>{
   if(e.target.id==='hideHours'){const sb=$('startBtn');if(sb)sb.textContent=`Start hiding period (up to ${e.target.value} hr${e.target.value==='1'?'':'s'})`;return}
   if(e.target.id==='gild'&&e.target.value&&ROLE==='H'&&!G.paused&&!G.pausing){G.gilded=e.target.value;G.gildPick=false;save();render(true)}
-  if(e.target.id==='ban'&&e.target.value&&ROLE==='H'&&!G.paused&&!G.pausing){G.banned.push(e.target.value);G.banPick--;save();render(true)}
+  if(e.target.id==='ban'&&e.target.value&&ROLE==='H'&&!G.paused&&!G.pausing){G.banned.push(e.target.value);(G.banCats||=[]).push(RULE[e.target.value].cat);G.banPick--;if(G.banPick<=0)G.banCats=[];save();render(true)}
   if(e.target.id==='photo'&&e.target.files[0]&&ROLE==='H')sendPhoto(e.target.files[0]);
+  if(e.target.id==='touristPhoto'&&e.target.files[0]&&ROLE==='H')finishTouristCast(e.target.files[0]);
   if(e.target.id==='tauto'&&G.therm){
     if(ROLE==='S')seekerMutate(s=>{if(s.therm)s.therm.auto=e.target.checked},null,{noRender:true});
     else{G.therm.auto=e.target.checked;save()}

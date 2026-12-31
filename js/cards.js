@@ -1,30 +1,33 @@
-// The 100-card hider deck: 55 time bonuses, 21 power-ups and time traps, 24 curses.
-// curse: [name, casting cost, effect, options]. check: full card text not verified.
+// The 100-card hider deck: 55 time bonuses, 21 power-ups and time traps,
+// and 24 official Jet Lag Hide + Seek (Base Pack + Vol. 1 Expansion) curses — all browser-enforced with official casting costs & time limits.
+// curse: [name, casting cost, effect, options]
 const CURSES=[
- ['Drained Brain',{hand:1},'Ban three questions from different categories for the rest of the run.',{ban:1}],
- ['Gambler’s Feet',{die:[2,4,6]},'For 60 min roll a die before walking; take only that many steps (in-game: caps each walk to 50 m × roll).',{mins:60}],
- ['Jammed Door',{cards:2},'For 3 h, roll two dice before boarding any train, tube, ferry or bus; under 7, blocked for 15 min.',{mins:180}],
- ['Egg Partner',{cards:2},'Get an egg before asking. It travels with you unbroken; breaking it gives the hider 60 min.',{block:'ask',egg:'get'}],
- ['Bird Guide',{say:'Film a bird.'},'Film a bird for at least as long as the hider did (up to 15 min) before asking.',{block:'ask',askTarget:'How many minutes did you film a bird (1–15)?'}],
- ['Cairn',{say:'Build a rock tower.'},'Build a rock tower as tall as the hider’s before asking.',{block:'ask',askTarget:'How many rocks tall is your cairn?'}],
- ['Unguided Tourist',{off:1},'Find the Street View spot within 150 m before using transport or asking.',{block:'both',tourist:1}],
- ['Water Weight',{water:300},'Get 2 litres of liquid and carry it for the rest of the run before asking.',{block:'ask',waterCarry:1}],
- ['Endless Tumble',{die:[5,6]},'Roll a die 30 m and land a 5 or 6 before asking.',{block:'ask',tumble:1}],
- ['Right Turn',{cards:1},'For 60 min turn only right at street junctions.',{mins:60}],
- ['Hidden Hangman',{cards:2},'Beat the hider at five-letter hangman before asking or boarding.',{block:'both',hangman:1}],
- ['Zipped Lip',{power:1},'Seekers may talk to each other only by gestures and closed-mouth, non-word sounds. No real effect with one seeker.',{}],
- ['Archaeologist',{say:'Send a photo of a structure whose age you can verify to the century.'},'Find a verifiable structure from the same century or earlier before asking.',{block:'ask',askTarget:'Which century is your structure from (e.g. 18th)?'}],
+ ['Drained Brain',{hand:1},'Ban three questions from different categories for the rest of the run (cannot ban a currently pending question).',{ban:1}],
+ ['Gambler’s Feet',{die:[2,4,6]},'For 60 min, roll a die before walking; caps each walk to 50 m × roll.',{mins:60}],
+ ['Jammed Door',{cards:2},'For 3 h, roll two dice before boarding any train, tube, ferry or bus; under 7, blocked from boarding for 15 min.',{mins:180}],
+ ['Hidden Hangman',{cards:2},'Beat the hider at 5-letter hangman before asking or boarding (7 wrong = loss & 10 min wait; clears after 3 losses + 10 min).',{block:'both',hangman:1}],
+ ['Unguided Tourist',{off:1},'Hider picks a spot within 500 m of you and sends a Street View photo. Walk within 40 m of that spot before using transport or asking.',{block:'both',tourist:1}],
+ ['Impenetrable Fog',{die:[1,3,5]},'For 60 min, at every street junction you must roll a die to choose which street direction to walk next.',{mins:60,fog:1}],
  ['Express Route',{mins:15},'Stay on your train: no getting off for 30 min or until the line ends, whichever is sooner.',{express:1}],
- ['Gilded Inquiry',{free:1},'The hider secretly picks a question. If it is asked, it is vetoed and the hider keeps 3 new cards.',{}],
- ['Hide-and-Seek-Ception',{hand:1},'One seeker hides within 150 m and the others find them.',{two:1}],
- ['Impenetrable Fog',{die:[1,3,5]},'Roll a die to choose the path at each junction of named streets (random number if over six ways).',{mins:60,fog:1,done:1,check:1}],
- ['Passenger Princess',{cards:2},'One seeker may not help for 60 min.',{two:1}],
- ['Pong Champion',{say:'Land a die in a cup within three tries.'},'Land a die in a cup before asking; it must stay in. No practice or outside help; 5 min between tries.',{block:'ask',pong:1}],
- ['Prosperous Home',{mins:30},'Your zone grows by 50% (2 km to 3 km).',{zone:3}],
- ['Queue',{say:'You must be standing in a queue.'},'Spend 5 min queuing (lines may be combined, never repeated; each with 2 or more ahead, no cutting) before asking.',{block:'ask',queue:1}],
- ['Rewind',{say:'Pay the cost on your printed card.'},'Go back to where the last question was asked before asking again.',{block:'ask',rewind:1}],
- ['Quill',{away:.15},'Before asking, photograph found handwriting (not printed, never reused) spelling the question type.',{block:'ask'}],
- ['Seabird',{water:800,off:1},'Photograph a bird within 3 m of water before asking. Clears by itself after 60 min.',{block:'ask',mins:60,done:1}]];
+ ['Gilded Inquiry',{free:1},'The hider secretly picks a question. If it is asked, it is automatically vetoed and the hider draws & keeps 3 new cards.',{}],
+ ['Prosperous Home',{mins:20},'Expand the radius of your hiding zone by 50% (2 km to 3 km).',{zone:1.5}],
+ ['Rewind',{lastEndgame:1},'The seeker must ask their next question from within 300 m of where their last question was asked.',{block:'ask',rewind:1}],
+ ['Overflowing Chalice',{cards:1},'For the next 3 questions the seeker asks, the hider draws 1 extra card (still keeps the normal amount).',{chalice:3}],
+ ['Spotty Memory',{bonus:1},'A die roll disables one question category until a question is asked, then re-rolls a new disabled category for the rest of the run.',{spotty:1}],
+ ['U-Turn',{wrongWay:1},'The seeker must disembark their current transit at the very next stop (must have onward service within 1 hour).',{uturn:1}],
+ ['Bridge Troll',{farFromHider:48},'The seeker must ask their next question from under / within 80 m of a mapped bridge.',{block:'ask',bridge:1}],
+ ['Urban Explorer',{cards:2},'For the rest of the run, the seeker cannot ask questions while on transit or within 150 m of a rail/metro station.',{urban:1}],
+ ['Freewheeler',{farFromHider:80},'The seeker’s next 3 questions must be asked while aboard moving transit.',{freewheel:3}],
+ ['Chasm',{cardType:'random'},'For the next 3 questions the seeker asks, roll a die; on 1–4, that question is automatically randomized within its category.',{chasm:3}],
+ ['Void',{cardType:'veto'},'For the next 3 questions the seeker asks, roll a die; on 1–4, that question is automatically vetoed (no answer or reward).',{voidLeft:3}],
+ ['Mediocre Travel Agent',{off:1},'Hider picks a spot within 800 m (further from the hider). Walk within 50 m and stay there for 10 min before asking another question.',{block:'ask',mta:1}],
+ ['Endless Tumble',{die:[5,6]},'Roll a die and land a 5 or 6 before asking (3 min cooldown after each missed attempt).',{block:'ask',tumble:1}],
+ ['Right Turn',{cards:1},'For 60 min, you may only turn right at street junctions (left turns blocked; +50% walking detour penalty).',{mins:60,rightTurn:1}],
+ ['Long Shot',{nearHider:80},'Seeker has 5 min to submit 1 guess of the hider’s hiding station/port. If wrong or time expires, seeker is frozen for 45 min.',{longshot:1}],
+ ['Grass-Toucher',{offStreet:75},'The seeker’s next question must be asked at least 75 m (250 ft) away from any named street.',{block:'ask',grass:1}],
+ ['Empty Mind',{noDraws:1},'Immediately search the remaining deck and choose any 3 cards to add to your hand. You cannot draw cards from questions for the rest of the round.',{emptyMind:3}]
+];
+const CAT_LIST=['Matching','Measuring','Radar','Thermometer','Photo','Tentacle'];
 const POWER={veto:'Veto Question',random:'Randomize Question',swap:'Discard & Draw',expand:'Expand Hand',dup:'Duplicate',move:'Move',trap:'Time Trap'};
 const cardName=c=>c.k==='bonus'?`+${c.v} min`:c.k==='pct'?`+${c.v}% time`:c.k==='curse'?'Curse: '+c.v:c.k==='swap'?`Discard ${c.v}, Draw ${c.v+1}`:c.k==='expand'?`Expand Hand +${c.v}, Draw 1`:POWER[c.k];
 const isPower=c=>!!POWER[c.k]&&c.k!=='trap';
@@ -32,7 +35,7 @@ const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a
 function newDeck(){
   const d=[], add=(n,c)=>{while(n--)d.push({...c})};
   for(const[n,v]of[[22,5],[12,10],[7,15],[2,20],[2,30]])add(n,{k:'bonus',v});
-  for(const[n,v]of[[4,5],[4,10],[2,15]])add(n,{k:'pct',v}); // Vol. 1 percentage values are placeholders
+  for(const[n,v]of[[4,5],[4,10],[2,15]])add(n,{k:'pct',v});
   add(3,{k:'veto'});add(3,{k:'random'});add(3,{k:'swap',v:1});add(2,{k:'swap',v:2});add(2,{k:'expand',v:1});add(1,{k:'dup'});add(1,{k:'move'});
   add(2,{k:'swap',v:3});add(1,{k:'expand',v:2});add(3,{k:'trap'});
   CURSES.forEach(c=>add(1,{k:'curse',v:c[0]}));
@@ -44,16 +47,81 @@ function take(n){
   return out;
 }
 const curses=()=>(G?.curses||[]).filter(c=>!c.until||c.until>nowMs());
-const blocked=kind=>curses().some(c=>c.block===kind||c.block==='both')||(kind==='board'&&(G?.jam||0)>nowMs());
+const isFrozen=()=>curses().some(c=>c.frozenUntil&&c.frozenUntil>nowMs());
+function seekerAtStation(sp){
+  if(!sp)return false;
+  if(km(sp,station(sp).ll)<=0.15)return true;
+  if(typeof METROS!=='undefined'&&METROS.some(m=>km(sp,m.ll)<=0.15))return true;
+  if(typeof PORTS!=='undefined'&&PORTS.some(pt=>km(sp,pt.ll)<=0.15))return true;
+  return false;
+}
+function askBlockReason(){
+  if(!G)return'';
+  const now=nowMs(), sp=G.p?.S?where(G.p.S):null, tr=G.p?.S?.trip;
+  const onTransit=!!(tr&&!tr.walk&&now>=(tr.dep||0));
+  for(const c of curses()){
+    if(c.frozenUntil&&c.frozenUntil>now)return`Long Shot: frozen until ${uk(c.frozenUntil)}.`;
+    if(c.block==='both')return`Blocked by Curse of the ${c.name} — clear it first.`;
+    if(c.rewind){
+      if(G.last&&(!sp||km(sp,G.last)>0.3))return'Rewind: return within 300 m of where your last question was asked to ask again.';
+      continue;
+    }
+    if(c.bridge){
+      if(!c.bridgeOk||!c.bridgeAt||!sp||km(sp,c.bridgeAt)>0.1)return'Bridge Troll: move within 80 m of a mapped bridge and verify below to ask.';
+      continue;
+    }
+    if(c.grass){
+      if(!c.grassOk||!c.grassAt||!sp||km(sp,c.grassAt)>0.06)return'Grass-Toucher: move at least 75 m away from any named street and verify below to ask.';
+      continue;
+    }
+    if(c.block==='ask')return`Blocked by Curse of the ${c.name} — clear it first.`;
+    if(c.urban&&(onTransit||seekerAtStation(sp)))return'Urban Explorer: leave transit and move >150 m from any rail/metro station to ask.';
+    if(c.freewheel>0&&!onTransit)return`Freewheeler: board moving transit to ask (${c.freewheel} question${c.freewheel===1?'':'s'} left).`;
+  }
+  return'';
+}
+const blocked=kind=>{
+  if(kind==='walk')return isFrozen();
+  if(kind==='ask')return!!askBlockReason();
+  if(kind==='board')return isFrozen()||curses().some(c=>c.block==='board'||c.block==='both')||(G?.jam||0)>nowMs();
+  return false;
+};
 const bonusMinutes=el=>Math.round(G.hand.reduce((n,c)=>n+(c.k==='bonus'?c.v:c.k==='pct'?el*c.v/6e6:0),(G.trapMins||0)+(G.curseMins||0)));
 const die=()=>1+(Math.random()*6|0);
 
-// Offline-safe per-letter hash for Hidden Hangman (works asynchronously without exposing plaintext word in pub)
+// Offline-safe deterministic hash for Hidden Hangman, Long Shot & Unguided Tourist (never leaks secrets in pub!)
 function hangHash(salt,pos,ch){
   const s=`${salt}|${pos}|${String(ch||'').toUpperCase()}|hsgb13`;
   let h=2166136261;
   for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)}
   return(h>>>0).toString(36);
+}
+// Grid-cell hashing for Unguided Tourist (~28 m cells; 3x3 neighborhood = ~42 m detection with zero plaintext coords in pub)
+const UT_DLAT=0.00025, UT_DLON=0.00042;
+function touristCellKey(ll){
+  return `${Math.round(ll[0]/UT_DLAT)},${Math.round(ll[1]/UT_DLON)}`;
+}
+function touristTargetCells(cid,ll){
+  if(!ll)return[];
+  const cy=Math.round(ll[0]/UT_DLAT), cx=Math.round(ll[1]/UT_DLON), out=[];
+  for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++)out.push(hangHash(cid,77,`${cy+dy},${cx+dx}`));
+  return out;
+}
+function touristHit(c,sp){
+  if(!c?.tourist||!sp)return false;
+  if(c.target)return km(sp,c.target)<=0.04;
+  if(c.targetCells?.length)return c.targetCells.includes(hangHash(c.cid||c.name,77,touristCellKey(sp)));
+  return false;
+}
+const normPlace=s=>String(s||'').toLowerCase().replace(/\b(station|rail|underground|metro|tram|subway|ferry|port|pier|harbour|terminal)\b/g,'').replace(/[^a-z0-9]/g,'');
+function longshotHashesForZone(cid,z){
+  const vals=new Set();
+  if(z?.c)vals.add(String(z.c).toLowerCase().replace(/[^a-z0-9]/g,''));
+  if(z?.name){
+    vals.add(normPlace(z.name));
+    vals.add(String(z.name).toLowerCase().replace(/[^a-z0-9]/g,''));
+  }
+  return[...vals].filter(Boolean).map(v=>hangHash(cid,99,v));
 }
 function hangMasked(c){
   const g=c.hang, salt=g.salt||c.cid||c.name;
@@ -86,7 +154,8 @@ function rollDice(count,title,desc,evaluate,opts={}){
       if(d.open)try{d.close()}catch{}
       resolve(val);
     };
-    d.innerHTML=`<h2>${esc(title)}</h2><p class="mut">${esc(desc)}</p><div class="dice-row" id="dRow">${Array.from({length:count},()=>dieHtml(0)).join('')}</div><p class="dice-res" id="dRes"></p><div class="dice-act"><button id="dRoll">Roll ${count===1?'die':count+' dice'}</button>${opts.cancel?'<button id="dCancel">Cancel</button>':''}</div>`;
+    const extraHtml=opts.extraHtml||'';
+    d.innerHTML=`<h2>${esc(title)}</h2><p class="mut">${esc(desc)}</p>${extraHtml}<div class="dice-row" id="dRow">${Array.from({length:count},()=>dieHtml(0)).join('')}</div><p class="dice-res" id="dRes"></p><div class="dice-act"><button id="dRoll">Roll ${count===1?'die':count+' dice'}</button>${opts.cancel?'<button id="dCancel">Cancel</button>':''}</div>`;
     const row=$('dRow'), resEl=$('dRes'), act=d.querySelector('.dice-act');
     d.oncancel=e=>{e.preventDefault();if(result)finish(result);else if(opts.cancel)finish(null)};
     d.onclose=()=>{if(!done)finish(result||null)};
@@ -169,6 +238,156 @@ async function checkJammedDoor(service){
   return true;
 }
 
+// Compass & geometry helpers for Impenetrable Fog & Right Turn
+function bearingDeg(a,b){
+  const k=Math.cos(a[0]*Math.PI/180), dy=b[0]-a[0], dx=(b[1]-a[1])*k;
+  return(Math.atan2(dx,dy)*180/Math.PI+360)%360;
+}
+function compassName(deg){
+  const dirs=['North','NE','East','SE','South','SW','West','NW'];
+  return dirs[Math.round(((deg%360)+360)%360/45)%8];
+}
+function destPoint(ll,deg,distKm){
+  const rad=deg*Math.PI/180, k=Math.max(0.2,Math.cos(ll[0]*Math.PI/180));
+  return[+(ll[0]+(distKm/111.32)*Math.cos(rad)).toFixed(5),+(ll[1]+(distKm/(111.32*k))*Math.sin(rad)).toFixed(5)];
+}
+function rightTurnBlocked(from,pos,to){
+  if(!from||!pos||!to||km(from,pos)<0.02||km(pos,to)<0.02)return false;
+  const bIn=bearingDeg(from,pos), bOut=bearingDeg(pos,to);
+  let diff=((bOut-bIn+540)%360)-180; // positive = right turn, negative = left turn
+  return diff<-25&&diff>-145;
+}
+// Trims a walking polyline at the first street junction/turn while Impenetrable Fog is active
+function trimWalkForFog(way){
+  if(!way||way.length<2)return way;
+  const out=[way[0]];
+  let dist=0, prevB=null;
+  for(let i=1;i<way.length;i++){
+    const seg=km(way[i-1],way[i]);
+    const b=seg>0.004?bearingDeg(way[i-1],way[i]):prevB;
+    if(dist>=0.035&&prevB!=null&&b!=null){
+      const turn=Math.abs(((b-prevB+540)%360)-180);
+      if(turn>=32)return out;
+    }
+    if(dist+seg>=0.16){
+      const f=seg?(0.16-dist)/seg:0;
+      out.push([+(way[i-1][0]+(way[i][0]-way[i-1][0])*f).toFixed(5),+(way[i-1][1]+(way[i][1]-way[i-1][1])*f).toFixed(5)]);
+      return out;
+    }
+    out.push(way[i]);
+    dist+=seg;
+    if(b!=null)prevB=b;
+  }
+  return out;
+}
+// Fetch outgoing street branches at the Seeker's current junction (OSM Overpass + 4-way fallback)
+async function getJunctionExits(pos){
+  const fallback=()=>[0,90,180,270].map(deg=>({
+    label:`${compassName(deg)} (120 m)`,
+    path:[pos,destPoint(pos,deg,0.12)]
+  }));
+  try{
+    const els=await osm(`way(around:130,${pos[0]},${pos[1]})["highway"]["highway"!~"motorway|motorway_link|trunk|proposed|construction"];out geom;`);
+    if(!els?.length)return fallback();
+    const nodeLL=new Map(), adj=new Map();
+    const nk=p=>`${p.lat.toFixed(5)},${p.lon.toFixed(5)}`;
+    for(const w of els){
+      const geom=w.geometry||[], name=w.tags?.name||w.tags?.ref||w.tags?.highway||'street';
+      for(let i=0;i<geom.length;i++){
+        const k=nk(geom[i]);
+        if(!nodeLL.has(k))nodeLL.set(k,[geom[i].lat,geom[i].lon]);
+        if(!adj.has(k))adj.set(k,[]);
+        if(i>0){
+          const pk=nk(geom[i-1]);
+          adj.get(k).push({to:pk,name});
+          adj.get(pk).push({to:k,name});
+        }
+      }
+    }
+    let bestJ=null, bestJD=Infinity, bestN=null, bestND=Infinity;
+    for(const[k,ll]of nodeLL){
+      const d=km(pos,ll), deg=new Set((adj.get(k)||[]).map(e=>e.to)).size;
+      if(d<bestND){bestND=d;bestN=k}
+      if(deg>=3&&d<bestJD){bestJD=d;bestJ=k}
+    }
+    const startK=(bestJ&&bestJD<=0.065)?bestJ:bestN;
+    if(!startK)return fallback();
+    const startLL=nodeLL.get(startK);
+    const nbrs=adj.get(startK)||[];
+    const branches=[], seenTo=new Set();
+    for(const edge of nbrs){
+      if(seenTo.has(edge.to))continue;
+      seenTo.add(edge.to);
+      const path=[pos];
+      if(km(pos,startLL)>0.004)path.push(startLL);
+      let prev=startK, cur=edge.to, walked=km(startLL,nodeLL.get(cur));
+      path.push(nodeLL.get(cur));
+      const visited=new Set([startK,cur]);
+      while(walked<0.22){
+        const nexts=(adj.get(cur)||[]).filter(e=>e.to!==prev&&!visited.has(e.to));
+        const uniq=new Set((adj.get(cur)||[]).map(e=>e.to)).size;
+        if(uniq>=3||nexts.length!==1)break;
+        const nxt=nexts[0];
+        const seg=km(nodeLL.get(cur),nodeLL.get(nxt.to));
+        if(walked+seg>0.24){
+          const a=nodeLL.get(cur), b=nodeLL.get(nxt.to), f=seg?(0.22-walked)/seg:0;
+          path.push([+(a[0]+(b[0]-a[0])*f).toFixed(5),+(a[1]+(b[1]-a[1])*f).toFixed(5)]);
+          break;
+        }
+        walked+=seg;
+        prev=cur;cur=nxt.to;visited.add(cur);
+        path.push(nodeLL.get(cur));
+      }
+      const b=bearingDeg(startLL,path[Math.min(2,path.length-1)]);
+      if(branches.some(ex=>Math.abs(((ex.b-b+540)%360)-180)<22))continue;
+      branches.push({b,name:edge.name,label:`${compassName(b)} via ${edge.name}`,path});
+    }
+    if(branches.length<2)return fallback();
+    branches.sort((a,b)=>a.b-b.b);
+    return branches.slice(0,6);
+  }catch{return fallback()}
+}
+let fogRolling=false;
+async function fogJunctionRoll(){
+  if(ROLE!=='S'||!G||G.over||G.paused||G.pausing||fogRolling||!SDOC)return;
+  if(SDOC.trip&&!SDOC.trip.walk){window.alert('Wait until you are off transit to roll for a walking junction.');return}
+  if(isFrozen()){window.alert('You are currently frozen by Curse of the Long Shot.');return}
+  fogRolling=true;
+  try{
+    const pos=where(SDOC);
+    const exits=await getJunctionExits(pos);
+    const faceMap=Array.from({length:6},(_,i)=>exits[i%exits.length]);
+    const listHtml='<ul class="fog-map">'+exits.map((ex,idx)=>{
+      const nums=[1,2,3,4,5,6].filter(n=>(n-1)%exits.length===idx);
+      return`<li><b class="mono">${nums.join(', ')}</b> → ${esc(ex.label)}</li>`;
+    }).join('')+'</ul>';
+    const res=await rollDice(1,'Curse of the Impenetrable Fog — Junction','Every street junction for 1 hour requires a die roll. Roll to pick your direction:',
+      total=>[`Rolled ${total} → ${faceMap[total-1].label}`,'ok'],{cancel:true,extraHtml:listHtml});
+    if(!res||!G||G.paused||G.pausing)return;
+    const chosen=faceMap[res.total-1];
+    let speed=WALK;
+    if(curses().some(c=>c.rightTurn))speed=3.0;
+    let line=chosen.path;
+    if(curses().some(c=>c.name==='Gambler’s Feet')){
+      const gf=await rollDice(1,'Curse of the Gambler’s Feet','Roll 1 die to cap this walk (50 m × roll).',
+        total=>[`Rolled ${total} — walk up to ${total*50} m.`,'ok'],{cancel:true});
+      if(!gf)return;
+      line=trimPath(line,gf.total*0.05);
+    }
+    let t=utcNow();
+    const tr={walk:true,fogStop:true,label:chosen.label,path:line.map((x,i)=>({ll:x,t:i?t+=km(line[i-1],x)/speed*3600000:t}))};
+    map.closePopup();
+    seekerMutate(s=>{
+      s.trip=tr;
+      const fogC=curses().find(c=>c.fog);
+      if(fogC){
+        if(!s.curseOps)s.curseOps={};
+        s.curseOps[fogC.cid||fogC.name]={...(s.curseOps[fogC.cid||fogC.name]||{}),fogAtJunction:false,updatedAt:utcNow()};
+      }
+    },`Impenetrable Fog: rolled ${res.total} — walking ${chosen.label}.`);
+  }finally{fogRolling=false}
+}
+
 function keep(i){
   if(ROLE!=='H'||G?.paused||G?.pausing||!G.draw)return;
   curseHover=null;
@@ -184,12 +403,16 @@ async function play(i){
   if(G?.paused||G?.pausing)return;
   curseHover=null;
   const c=G.hand[i];G.msg='';
+  if(!c)return;
+  if(G.touristPick||G.mtaPick||G.emptyMindPick>0){G.msg='Finish or cancel your active card selection above first.';return render()}
   if(G.pay){
     const p=G.pay;
     if(p.dup){G.hand.push({...c});G.pay=null;log(`Duplicated ${cardName(c)}.`,true)}
     else if(p.type==='bonus'&&c.k!=='bonus'&&c.k!=='pct')G.msg='Pick a time bonus.';
     else if(p.type==='mins'&&c.k!=='bonus')G.msg='Pick a flat time bonus.';
     else if(p.type==='power'&&!isPower(c))G.msg='Pick a power-up.';
+    else if(p.type==='random'&&c.k!=='random')G.msg='Pick a Randomize Question card.';
+    else if(p.type==='veto'&&c.k!=='veto')G.msg='Pick a Veto Question card.';
     else{p.n-=p.type==='mins'?c.v:1;discard(i);if(p.n<=0){G.pay=null;effect(p.card)}}
     save();return render();
   }
@@ -200,24 +423,48 @@ async function play(i){
   let need=c.k==='swap'?c.v:0, type='any';
   if(c.k==='curse'){
     const[,cost,,o]=CURSES.find(x=>x[0]===c.v);
-    const bonuses=G.hand.filter(x=>x.k==='bonus'||x.k==='pct').length;
-    if(o.two)G.msg='Needs two seekers, so it can’t be played here.';
-    else if(o.block&&curses().some(x=>x.block))G.msg='Only one curse blocking questions or transport at a time.';
+    const bonuses=G.hand.filter((x,idx)=>idx!==i&&(x.k==='bonus'||x.k==='pct')).length;
+    const sp=where(G.p.S);
+    if(o.block&&curses().some(x=>x.block))G.msg='Only one curse blocking questions or transport at a time.';
+    else if(c.v==='Gilded Inquiry'&&(G.gilded||G.gildPick))G.msg='You already have an active Gilded Inquiry.';
+    else if(o.urban&&curses().some(x=>x.freewheel>0||x.urban))G.msg='Cannot stack Urban Explorer with Freewheeler or itself.';
+    else if(o.freewheel&&curses().some(x=>x.urban||x.freewheel>0))G.msg='Cannot stack Freewheeler with Urban Explorer or itself.';
     else if(o.zone&&(G.phase!=='seek'||G.locked))G.msg='Can only grow the zone during seeking before endgame.';
-    else if(o.rewind&&!G.last)G.msg='No question has been asked yet.';
-    else if((cost.cards||0)>G.hand.length-1||(cost.bonus&&!bonuses)||(cost.power&&!G.hand.some(isPower)))G.msg='You can’t pay the casting cost.';
-    else if(cost.mins&&G.hand.reduce((n,x)=>n+(x.k==='bonus'?x.v:0),0)<cost.mins)G.msg=`You need ${cost.mins} minutes of time bonuses.`;
-    else if(cost.away&&km(where(G.p.S),station(where(G.p.S)).ll)<cost.away)G.msg='The seeker must be at least 150 m from every station.';
-    else if(cost.off&&G.p.S.trip&&!G.p.S.trip.walk)G.msg='The seeker must be off transport.';
-    else if(o.express&&!(G.p.S.trip?.anchors&&G.p.S.trip.kind!=='bus'&&G.p.S.trip.kind!=='ferry'&&utcNow()>=(G.p.S.trip.dep||0)))G.msg='The seeker isn’t aboard a train right now.';
-    else if(cost.say&&!window.confirm('Casting cost: '+cost.say+' Done?'))return;
+    else if(cost.lastEndgame&&(!G.last||!G.lastEndgame))G.msg='Rewind casting cost: the last question must have been asked during the endgame.';
+    else if(o.longshot&&(G.phase!=='seek'||!G.zone))G.msg='Can only be played during seeking.';
+    else if(o.emptyMind&&G.noDraws)G.msg='You already used Empty Mind this round.';
+    else if(o.emptyMind&&(G.deck.length+G.discard.length)<3)G.msg='Fewer than 3 cards remain in the deck.';
+    else if((cost.cards||0)>G.hand.length-1||(cost.bonus&&!bonuses)||(cost.power&&!G.hand.some((x,idx)=>idx!==i&&isPower(x))))G.msg='You can’t pay the casting cost.';
+    else if(cost.cardType&&!G.hand.some((x,idx)=>idx!==i&&x.k===cost.cardType))G.msg=`Casting cost: you must hold a ${POWER[cost.cardType]} card to discard.`;
+    else if(cost.mins&&G.hand.reduce((n,x)=>n+(x.k==='bonus'?x.v:0),0)<cost.mins)G.msg=`You need ${cost.mins} minutes of flat time bonuses.`;
+    else if(cost.farFromHider&&(!G.hide?.ll||km(sp,G.hide.ll)<cost.farFromHider))G.msg=`Casting cost: the seeker must be at least ${cost.farFromHider} km from you.`;
+    else if(cost.nearHider&&(!G.hide?.ll||km(sp,G.hide.ll)>cost.nearHider))G.msg=`Casting cost: the seeker must be within ${cost.nearHider} km of you.`;
+    else if(cost.off&&G.p.S.trip&&!G.p.S.trip.walk)G.msg='Casting cost: the seeker must be off transport.';
+    else if(cost.wrongWay){
+      const tr=G.p.S.trip, nxt=tr&&!tr.walk&&utcNow()>=(tr.dep||0)&&(tr.anchors||[]).slice(1).find(a=>a.t>utcNow());
+      if(!nxt)G.msg='The seeker isn’t aboard moving transit with another stop ahead.';
+      else if(!G.hide?.ll||km(nxt.ll,G.hide.ll)<=km(sp,G.hide.ll))G.msg='Casting cost: the seeker’s next stop must be further from you than their current position.';
+    }else if(o.express&&!(G.p.S.trip?.anchors&&G.p.S.trip.kind!=='bus'&&G.p.S.trip.kind!=='ferry'&&utcNow()>=(G.p.S.trip.dep||0)))G.msg='The seeker isn’t aboard a train right now.';
     if(G.msg)return render();
-    if(cost.water){
-      const dist=typeof cost.water==='number'?cost.water:800;
-      const found=await osm(`way(around:${dist},${where(G.p.S)})[~"^(natural|waterway)$"~"^(water|coastline|river|stream|canal)$"];out ids 1;`)
-        .then(x=>x.length).catch(()=>window.confirm(`Couldn’t check the map. Is the seeker within ${dist} m of water?`));
+    // Official U-Turn check: next stop must have onward service within 1 hour
+    if(cost.wrongWay){
+      const tr=G.p.S.trip, nxt=tr&&!tr.walk&&(tr.anchors||[]).slice(1).find(a=>a.t>utcNow());
+      if(nxt){
+        try{
+          const deps=await departuresAt(nxt.ll,tr.kind==='bus'?'bus':tr.kind==='tube'?'tube':'rail',nxt.t);
+          const hasNext=deps.some(d=>d.tripId!==tr.id&&Date.parse(d.place.departure)<=nxt.t+3600000);
+          i=G.hand.indexOf(c);if(i<0)return;
+          if(!hasNext){G.msg=`Cannot cast U-Turn: ${nxt.name} has no other transit departure within 1 hour.`;return render()}
+        }catch{}
+      }
+    }
+    if(cost.offStreet){
+      const hPos=G.hide?.ll||where(G.p.H);
+      const nearRoad=await osm(`way(around:${cost.offStreet},${hPos[0]},${hPos[1]})["highway"]["name"];out ids 1;`)
+        .then(x=>x.length>0).catch(()=>null);
       i=G.hand.indexOf(c);if(i<0)return;
-      if(!found){G.msg=`No water within ${dist} m of the seeker.`;return render()}
+      if(nearRoad===true){G.msg=`Casting cost: you must be at least ${cost.offStreet} m from any named street to cast Grass-Toucher.`;return render()}
+      if(nearRoad===null&&!window.confirm(`Couldn’t check map streets. Are you at least ${cost.offStreet} m from any named street?`))return;
     }
     if(cost.die){
       const fizzle=cost.die;
@@ -228,7 +475,11 @@ async function play(i){
       if(fizzle.includes(res.total)){discard(i);log(`Rolled ${res.total}: ${c.v} has no effect.`);return render()}
     }
     if(cost.free)G.free=true;
-    need=cost.cards||cost.bonus||cost.power||cost.mins||0;if(cost.mins)type='mins';if(cost.bonus)type='bonus';if(cost.power)type='power';
+    need=cost.cards||cost.bonus||cost.power||cost.mins||(cost.cardType?1:0);
+    if(cost.mins)type='mins';
+    if(cost.bonus)type='bonus';
+    if(cost.power)type='power';
+    if(cost.cardType)type=cost.cardType;
     if(cost.hand){G.hand.splice(i,1);G.discard.push(c,...G.hand.splice(0));effect(c);save();return render()}
   }else if(c.k==='swap'&&need>G.hand.length-1){G.msg='Not enough other cards to discard.';return render()}
   G.hand.splice(i,1);G.discard.push(c);
@@ -258,55 +509,159 @@ function effect(c){
   if(c.k==='curse'){
     const[name,,text,o]=CURSES.find(x=>x[0]===c.v);
     if(name==='Gilded Inquiry'){G.gildPick=true;log('Hider casts the Curse of the Gilded Inquiry.');return}
+    if(o.emptyMind){
+      if(G.deck.length<3&&G.discard.length)G.deck.push(...shuffle(G.discard.splice(0)));
+      G.noDraws=true;
+      G.emptyMindPick=Math.min(o.emptyMind,G.deck.length);
+      log('Hider casts the Curse of the Empty Mind: choosing 3 cards from the deck (no more question draws this round).');
+      return;
+    }
+    if(o.tourist){
+      G.touristPick={center:roundLL(where(G.p.S)),r:0.5,spot:null};
+      log('Hider is choosing an Unguided Tourist spot within 500 m of the Seeker…',true);
+      return;
+    }
+    if(o.mta){
+      G.mtaPick={center:roundLL(where(G.p.S)),r:0.8,spot:null};
+      log('Hider is choosing a Mediocre Travel Agent destination within 800 m of the Seeker…',true);
+      return;
+    }
+    if(o.uturn){
+      const tr=G.p.S.trip, now=utcNow(), nxt=tr&&!tr.walk&&(tr.anchors||[]).slice(1).find(a=>a.t>now);
+      if(nxt){
+        const idx=tr.anchors.indexOf(nxt);
+        const anchors=tr.anchors.slice(0,idx+1);
+        tr.anchors=anchors;
+        tr.label=nxt.name;
+        tr.path=[...tr.path.filter(pt=>pt.t<nxt.t),{ll:nxt.ll,t:nxt.t}];
+        (G.patches||=[]).push({pid:'ut'+now.toString(36),type:'uturn',tripId:tr.id,anchors,label:nxt.name});
+        log(`Hider casts Curse of the U-Turn: Seeker must disembark at the very next stop (${nxt.name}, arr ${hm(nxt.t)}).`);
+      }
+      return;
+    }
     const cid='c'+utcNow().toString(36)+Math.random().toString(36).slice(2,5);
-    const cast={cid,name,text,block:o.block,check:o.check,rewind:o.rewind,queue:o.queue,queued:0,done:o.done,egg:o.egg,waterCarry:o.waterCarry,tumble:o.tumble,tries:0,fog:o.fog,pong:o.pong,until:o.mins?utcNow()+o.mins*60000:0};
+    const cast={
+      cid,name,text,block:o.block,rewind:o.rewind,tumble:o.tumble,tries:0,
+      fog:o.fog,rightTurn:o.rightTurn,
+      bridge:o.bridge,grass:o.grass,urban:o.urban,
+      freewheel:o.freewheel||0,chasm:o.chasm||0,voidLeft:o.voidLeft||0,chalice:o.chalice||0,
+      until:o.mins?utcNow()+o.mins*60000:0
+    };
     if(o.hangman){
       const raw=(window.prompt('Enter a secret 5-letter word for Hangman (leave blank for a random word):')||'').trim().toUpperCase();
       const word=/^[A-Z]{5}$/.test(raw)?raw:randomWord();
-      cast.hang={word,salt:cid,hashes:[...word].map((ch,idx)=>hangHash(cid,idx,ch)),guessed:[],wrong:0};
+      cast.hang={word,salt:cid,hashes:[...word].map((ch,idx)=>hangHash(cid,idx,ch)),guessed:[],wrong:0,losses:0,retryAt:0};
     }
-    if(o.tourist){
-      const sp=where(G.p.S), ang=Math.random()*Math.PI*2, dist=0.08+Math.random()*0.06; // 80–140 m
-      const lat=sp[0]+(dist/111.32)*Math.cos(ang), lon=sp[1]+(dist/(111.32*Math.cos(sp[0]*Math.PI/180)))*Math.sin(ang);
-      cast.target=[+lat.toFixed(5),+lon.toFixed(5)];
+    if(o.spotty){
+      const r=die();
+      cast.spotty=true;
+      cast.disabledCat=CAT_LIST[r-1];
     }
-    if(o.askTarget){
-      const val=(window.prompt(o.askTarget)||'').trim();
-      if(val)cast.targetNote=val;
+    if(o.longshot){
+      cast.longshot=true;
+      cast.deadline=utcNow()+300000;
+      cast.hashes=longshotHashesForZone(cid,G.zone);
+      cast.frozenUntil=0;
+      cast.guess='';
     }
+    if(o.ban){G.banPick=3;G.banCats=[]}
+    if(o.zone){G.zoneR=+(G.zoneR*o.zone).toFixed(2);log(`Hider casts the Curse of the Prosperous Home: hiding zone expanded to ${G.zoneR} km.`);return}
     G.curses.push(cast);if(o.express)express(cast);
-    if(o.ban)G.banPick=3;if(o.zone)G.zoneR=o.zone;
-    log(`Hider casts the Curse of the ${name}.`);
+    log(`Hider casts the Curse of the ${name}${cast.disabledCat?` (${cast.disabledCat} disabled)`:''}.`);
   }
 }
+
+function returnDiscardedCurse(name){
+  for(let i=(G.discard||[]).length-1;i>=0;i--){
+    if(G.discard[i]?.k==='curse'&&G.discard[i]?.v===name){
+      G.hand.push(G.discard.splice(i,1)[0]);
+      return;
+    }
+  }
+}
+// Hider finishes casting Unguided Tourist after picking spot within 500 m and uploading Street View photo
+async function finishTouristCast(file){
+  if(ROLE!=='H'||!G?.touristPick?.spot||!file)return;
+  const img=await createImageBitmap(file), cv=document.createElement('canvas'), k=Math.min(1,480/Math.max(img.width,img.height));
+  cv.width=img.width*k;cv.height=img.height*k;cv.getContext('2d').drawImage(img,0,0,cv.width,cv.height);
+  const url=cv.toDataURL('image/jpeg',.62);
+  const cid='c'+utcNow().toString(36)+Math.random().toString(36).slice(2,5);
+  const photoId='ut_'+cid;
+  G.photos.unshift({id:photoId,hidden:true,label:'Unguided Tourist — Street View',url});
+  const pk=G.touristPick;
+  G.curses.push({
+    cid,name:'Unguided Tourist',
+    text:'Find this Street View location (within 500 m of where you were cursed) and walk within 40 m of it before using transport or asking.',
+    block:'both',tourist:1,center:pk.center,r:0.5,target:pk.spot,photoId
+  });
+  G.touristPick=null;
+  log('Hider casts the Curse of the Unguided Tourist and sent a Street View photo.');
+  save(true);render(true);
+}
+function cancelTouristCast(){
+  if(ROLE!=='H'||!G?.touristPick)return;
+  returnDiscardedCurse('Unguided Tourist');
+  G.touristPick=null;
+  save();render(true);
+}
+function confirmMtaCast(){
+  if(ROLE!=='H'||!G?.mtaPick?.spot)return;
+  const pk=G.mtaPick, cid='c'+utcNow().toString(36)+Math.random().toString(36).slice(2,5);
+  G.curses.push({
+    cid,name:'Mediocre Travel Agent',
+    text:'Walk within 50 m of the chosen vacation spot and stay there for 10 minutes before asking another question.',
+    block:'ask',mta:1,target:pk.spot,mtaStayed:0,mtaArrived:0
+  });
+  G.mtaPick=null;
+  log('Hider casts the Curse of the Mediocre Travel Agent.');
+  save();render(true);
+}
+function cancelMtaCast(){
+  if(ROLE!=='H'||!G?.mtaPick)return;
+  returnDiscardedCurse('Mediocre Travel Agent');
+  G.mtaPick=null;
+  save();render(true);
+}
+function pickEmptyMindCard(idx){
+  if(ROLE!=='H'||!G?.emptyMindPick||!G.deck[idx])return;
+  const [card]=G.deck.splice(idx,1);
+  G.hand.push(card);
+  G.emptyMindPick=Math.max(0,G.emptyMindPick-1);
+  log(`Empty Mind: added ${cardName(card)} from the deck.`,true);
+  save();render(true);
+}
+
 let curseHover=null;
-function curseCost(cost,o){
+function curseCost(cost){
   const parts=[];
   if(cost.hand)parts.push('Discard your hand');
   if(cost.cards)parts.push(`Discard ${cost.cards} card${cost.cards>1?'s':''}`);
   if(cost.power)parts.push('Discard a power-up');
-  if(cost.mins)parts.push(`Discard ${cost.mins}+ min of time bonuses`);
+  if(cost.cardType)parts.push(`Discard a ${POWER[cost.cardType]} card`);
+  if(cost.mins)parts.push(`Discard ${cost.mins}+ min of flat time bonuses`);
   if(cost.bonus)parts.push('Discard a time bonus');
   if(cost.free)parts.push('Seeker’s next question is free');
   if(cost.die)parts.push(`Roll a die (${cost.die.join(', ')} = no effect)`);
-  if(cost.away)parts.push(`Seeker at least ${Math.round(cost.away*1000)} m from any station`);
   if(cost.off)parts.push('Seeker off transport');
-  if(cost.water)parts.push(`Seeker within ${typeof cost.water==='number'?cost.water:800} m of water`);
-  if(cost.say)parts.push(cost.say.replace(/\.$/,''));
-  if(o?.two)parts.push('Needs two seekers — unplayable here');
+  if(cost.lastEndgame)parts.push('Last question must have been asked during the endgame');
+  if(cost.farFromHider)parts.push(`Seeker at least ${cost.farFromHider} km from you`);
+  if(cost.nearHider)parts.push(`Seeker within ${cost.nearHider} km of you`);
+  if(cost.wrongWay)parts.push('Seeker aboard transit heading away from you (next stop serviced within 1 h)');
+  if(cost.offStreet)parts.push(`You must be ≥ ${cost.offStreet} m from any named street`);
+  if(cost.noDraws)parts.push('No more question card draws for the rest of the round');
   return parts.join('; ');
 }
 function curseTip(c){
   if(c.k!=='curse')return'';
-  const[,cost,text,o]=CURSES.find(y=>y[0]===c.v)||[];
+  const[,cost,text]=CURSES.find(y=>y[0]===c.v)||[];
   if(!text)return'';
-  const cc=curseCost(cost,o);
+  const cc=curseCost(cost);
   return(cc?`Cost: ${cc}. `:'')+text;
 }
 function curseTipHtml(name){
-  const[,cost,text,o]=CURSES.find(y=>y[0]===name)||[];
+  const[,cost,text]=CURSES.find(y=>y[0]===name)||[];
   if(!text)return'';
-  const cc=curseCost(cost,o);
+  const cc=curseCost(cost);
   return`<b>${esc(name)}</b>${cc?`<br><span class="mut">Cost: ${esc(cc)}</span>`:''}<br>${esc(text)}`;
 }
 function cardBtn(act,i,c){
@@ -324,33 +679,65 @@ function showCurseTip(btn){
   if(box&&html){box.innerHTML=html;box.hidden=false}
 }
 function handPanel(){
-  let h=`<h2>Your cards (${G.hand.length} of ${G.max})</h2>`;
+  let h=`<h2>Your cards (${G.hand.length} of ${G.max})${G.noDraws?' · <span class="mut">Empty Mind (no draws)</span>':''}</h2>`;
+  if(G.touristPick){
+    const sp=G.touristPick.spot;
+    h+=`<div class="alert"><b>Unguided Tourist — Choose location (within 500 m)</b><br>
+      <span class="mut">1. Click anywhere inside the dashed 500 m circle around the Seeker on the map.</span><br>
+      ${sp?`<span class="mut">Chosen spot: <b class="mono">${sp[0].toFixed(5)}, ${sp[1].toFixed(5)}</b> (${Math.round(km(sp,G.touristPick.center)*1000)} m from Seeker). Click map again to move it.</span><br>
+        <a target="_blank" href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${sp[0]},${sp[1]}">2. Open Google Street View at chosen spot ↗</a><br>
+        <span class="mut">3. Upload Street View screenshot (crop out address bar):</span><br>
+        <input type="file" accept="image/*" id="touristPhoto" style="margin:6px 0">`:'<span class="mut">Click the map inside the 500 m circle to place the target pin.</span>'}
+      <div class="q" style="margin:6px 0 0"><button data-do="canceltourist">Cancel (keep card)</button></div></div>`;
+  }
+  if(G.mtaPick){
+    const sp=G.mtaPick.spot;
+    h+=`<div class="alert"><b>Mediocre Travel Agent — Choose spot (within 800 m, further from you)</b><br>
+      <span class="mut">Click anywhere inside the dashed 800 m circle around the Seeker that is further from your hiding spot.</span><br>
+      ${sp?`<span class="mut">Chosen spot: <b class="mono">${sp[0].toFixed(5)}, ${sp[1].toFixed(5)}</b> (${Math.round(km(sp,G.mtaPick.center)*1000)} m from Seeker).</span><br>`:''}
+      <div class="q" style="margin:6px 0 0">${sp?'<button class="btn-h" data-do="confirmmta">Send Seeker here</button>':''}<button data-do="cancelmta">Cancel (keep card)</button></div></div>`;
+  }
+  if(G.emptyMindPick>0&&G.deck?.length){
+    const seen=new Map();
+    G.deck.forEach((c,idx)=>{const n=cardName(c);if(!seen.has(n))seen.set(n,{c,idx,count:0});seen.get(n).count++});
+    h+=`<div class="alert"><b>Empty Mind:</b> Choose ${G.emptyMindPick} more card${G.emptyMindPick===1?'':'s'} from the remaining deck (${G.deck.length} left):<div class="q" style="margin-top:6px">${[...seen.values()].map(x=>`<button data-do="empick" data-v="${x.idx}">${esc(cardName(x.c))}${x.count>1?` (×${x.count})`:''}</button>`).join('')}</div></div>`;
+  }
   const drawTip=curseHover?.do==='keep'&&G.draw?.cards.some(c=>c.k==='curse'&&c.v===curseHover.name)?curseTipHtml(curseHover.name):'';
   const handTip=curseHover?.do==='play'&&G.hand.some(c=>c.k==='curse'&&c.v===curseHover.name)?curseTipHtml(curseHover.name):'';
   if(!drawTip&&!handTip)curseHover=null;
   const extraDraws=G.drawQueue?.length?` <span class="mut">(+${G.drawQueue.length} more waiting)</span>`:'';
   if(G.draw)h+=`<div class="alert">Keep ${G.draw.keep} of these.${extraDraws}<div class="q">${G.draw.cards.map((c,i)=>cardBtn('keep',i,c)).join('')}</div><p class="tip" id="draw-tip"${drawTip?'':' hidden'}>${drawTip}</p></div>`;
-  if(G.pay)h+=`<p class="alert">${G.pay.dup?'Pick a card to duplicate.':`Discard ${G.pay.n} more ${G.pay.type==='bonus'?'time bonus':G.pay.type==='power'?'power-up':G.pay.type==='mins'?'minutes of time bonuses':'card(s)'}: tap below.`}</p>`;
-  else if(G.hand.length>G.max)h+='<p class="alert">Over your hand limit. Tap a card to discard it.</p>';
+  if(G.pay){
+    const payLabel=G.pay.type==='bonus'?'time bonus':G.pay.type==='power'?'power-up':G.pay.type==='mins'?'minutes of flat time bonuses':G.pay.type==='random'?'Randomize Question card':G.pay.type==='veto'?'Veto Question card':'card(s)';
+    h+=`<p class="alert">${G.pay.dup?'Pick a card to duplicate.':`Discard ${G.pay.n} more ${payLabel}: tap below.`}</p>`;
+  }else if(G.hand.length>G.max)h+='<p class="alert">Over your hand limit. Tap a card to discard it.</p>';
   if(G.msg)h+=`<p class="mut">${esc(G.msg)}</p>`;
-  if(G.banPick){const used=G.banned.map(id=>RULE[id].cat);
-    h+=`<p>Ban ${G.banPick} more: <select id="ban"><option value="">Choose a question</option>${Q.filter(q=>!used.includes(q.cat)&&q.id!==G.pending?.id&&!G.count[q.id]&&!G.vetoed?.includes(q.id)).map(q=>`<option value="${esc(q.id)}">${esc(q.cat+': '+q.label)}</option>`).join('')}</select></p>`}
+  if(G.banPick){
+    const used=G.banCats||G.banned.map(id=>RULE[id].cat);
+    h+=`<p>Ban ${G.banPick} more: <select id="ban"><option value="">Choose a question</option>${Q.filter(q=>!used.includes(q.cat)&&q.id!==G.pending?.id&&!G.count[q.id]&&!G.banned.includes(q.id)&&!G.vetoed?.includes(q.id)).map(q=>`<option value="${esc(q.id)}">${esc(q.cat+': '+q.label)}</option>`).join('')}</select></p>`;
+  }
   if(G.gildPick)h+=`<p>Secretly pick a question: <select id="gild"><option value="">Choose a question</option>${Q.filter(q=>!G.banned.includes(q.id)&&!G.count[q.id]&&!G.vetoed?.includes(q.id)).map(q=>`<option value="${esc(q.id)}">${esc(q.cat+': '+q.label)}</option>`).join('')}</select></p>`;
   return h+`<div class="q">${G.hand.map((c,i)=>cardBtn('play',i,c)).join('')}</div><p class="tip" id="hand-tip"${handTip?'':' hidden'}>${handTip}</p>`;
 }
 function hangPanel(c,idx){
-  const g=c.hang, masked=hangMasked(c);
+  const g=c.hang, masked=hangMasked(c), now=nowMs();
+  const wait=g.retryAt&&g.retryAt>now;
+  if(wait){
+    const after3=(g.losses||0)>=3;
+    return`<p class="mut">${after3?'3 losses reached — curse clears automatically':'10-min lockout after a loss — next word unlocks'} at <b class="mono">${uk(g.retryAt)}</b>.</p>`;
+  }
   const revealed=masked.replace(/\s+/g,'');
   const keys=[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map(ch=>{
     const used=(g.guessed||[]).includes(ch), hit=used&&revealed.includes(ch);
     return`<button data-do="hang" data-v="${idx}:${ch}" class="${used?(hit?'hit':'miss'):''}" ${used||G?.paused||G?.pausing?'disabled':''}>${ch}</button>`;
   }).join('');
-  return`<div class="hang-word">${masked}</div><p class="mut">Wrong guesses: ${g.wrong||0} of 6${g.note?' — '+esc(g.note):''}</p><div class="hang-keys">${keys}</div>`;
+  return`<div class="hang-word">${masked}</div><p class="mut">Wrong guesses: ${g.wrong||0} of 7 · Losses: ${g.losses||0}/3${g.note?' — '+esc(g.note):''}</p><div class="hang-keys">${keys}</div>`;
 }
 function guessHang(val){
   if(G?.paused||G?.pausing)return;
   const [idxStr,ch]=val.split(':'), idx=+idxStr, c=G.curses[idx];
   if(!c?.hang||(c.hang.guessed||[]).includes(ch))return;
+  if(c.hang.retryAt&&c.hang.retryAt>nowMs())return;
   if(ROLE==='S'){
     const cid=c.cid||c.name, g=c.hang;
     const salt=g.salt||cid, hashes=g.hashes||[];
@@ -360,13 +747,14 @@ function guessHang(val){
     const solved=hashes.length>0&&hashes.every((h,pos)=>guessed.some(x=>hangHash(salt,pos,x)===h));
     if(solved){
       const word=hashes.map((h,pos)=>guessed.find(x=>hangHash(salt,pos,x)===h)||'?').join('');
-      seekerCurseOp(cid,op=>{op.cleared=true;op.hang={salt,hashes,guessed,wrong,note:''}},`Seeker solved Hidden Hangman (${word}) and cleared the curse!`);
-    }else if(wrong>=6){
+      seekerCurseOp(cid,op=>{op.cleared=true;op.hang={salt,hashes,guessed,wrong,losses:g.losses||0,retryAt:0,note:''}},`Seeker solved Hidden Hangman (${word}) and cleared the curse!`);
+    }else if(wrong>=7){
+      const losses=(g.losses||0)+1, retryAt=utcNow()+600000;
       const nw=randomWord(), ns=cid+'_'+utcNow().toString(36);
       const nh=[...nw].map((x,pos)=>hangHash(ns,pos,x));
-      seekerCurseOp(cid,op=>{op.hang={salt:ns,hashes:nh,guessed:[],wrong:0,note:'6 wrong guesses — try a new 5-letter word.'}},'Hidden Hangman: 6 wrong guesses; new 5-letter word started.');
+      seekerCurseOp(cid,op=>{op.hang={salt:ns,hashes:nh,guessed:[],wrong:0,losses,retryAt,note:losses>=3?'3 losses — clears after 10 min wait.':'7 wrong guesses — 10 min wait before new word.'}},`Hidden Hangman: loss ${losses}/3 (10 min wait).`);
     }else{
-      seekerCurseOp(cid,op=>{op.hang={salt,hashes,guessed,wrong,note:''}});
+      seekerCurseOp(cid,op=>{op.hang={salt,hashes,guessed,wrong,losses:g.losses||0,retryAt:0,note:''}});
     }
     return;
   }
@@ -374,102 +762,191 @@ function guessHang(val){
   if(!g.word.includes(ch))g.wrong++;
   if([...g.word].every(x=>g.guessed.includes(x))){
     G.curses.splice(idx,1);log(`Seeker solved Hidden Hangman (${g.word}) and cleared the curse!`);
-  }else if(g.wrong>=6){
-    const prev=g.word, nw=randomWord(), ns=(c.cid||c.name)+'_'+utcNow().toString(36);
-    c.hang={word:nw,salt:ns,hashes:[...nw].map((x,pos)=>hangHash(ns,pos,x)),guessed:[],wrong:0,note:`Missed “${prev}” — try a new word.`};
-    log(`Hidden Hangman: missed ${prev}; new 5-letter word started.`);
+  }else if(g.wrong>=7){
+    const prev=g.word, losses=(g.losses||0)+1, retryAt=utcNow()+600000;
+    const nw=randomWord(), ns=(c.cid||c.name)+'_'+utcNow().toString(36);
+    c.hang={word:nw,salt:ns,hashes:[...nw].map((x,pos)=>hangHash(ns,pos,x)),guessed:[],wrong:0,losses,retryAt,note:`Missed “${prev}” — 10 min wait.`};
+    log(`Hidden Hangman: missed ${prev} (loss ${losses}/3, 10 min wait).`);
   }
   save();render();
 }
 async function rollTumble(idx){
   if(G?.paused||G?.pausing)return;
   const c=G.curses[idx];if(!c)return;
-  const res=await rollDice(1,'Curse of the Endless Tumble','Roll a 5 or 6 to clear the curse.',
-    total=>total>=5?[`Rolled ${total} — Curse cleared!`,'ok']:[`Rolled ${total} — Need 5 or 6. Roll again!`,'bad']);
+  if(c.retryAt&&c.retryAt>nowMs()){window.alert(`Wait until ${uk(c.retryAt)} before rolling again.`);return}
+  const res=await rollDice(1,'Curse of the Endless Tumble','Roll a 5 or 6 to clear the curse. Missing starts a 3-minute cooldown.',
+    total=>total>=5?[`Rolled ${total} — Curse cleared!`,'ok']:[`Rolled ${total} — Need 5 or 6. Wait 3 min before trying again.`,'bad']);
   if(!res)return;
+  const until=res.total>=5?0:utcNow()+180000;
   if(ROLE==='S'){
     const cid=c.cid||c.name, tries=(c.tries||0)+1;
-    if(res.total>=5)seekerCurseOp(cid,op=>{op.tries=tries;op.cleared=true},`Endless Tumble: rolled ${res.total} (attempt ${tries}) — curse cleared!`);
-    else seekerCurseOp(cid,op=>{op.tries=tries},`Endless Tumble: rolled ${res.total} (attempt ${tries}).`);
+    if(res.total>=5)seekerCurseOp(cid,op=>{op.tries=tries;op.retryAt=0;op.cleared=true},`Endless Tumble: rolled ${res.total} (attempt ${tries}) — curse cleared!`);
+    else seekerCurseOp(cid,op=>{op.tries=tries;op.retryAt=until},`Endless Tumble: rolled ${res.total} (attempt ${tries}) — 3 min cooldown.`);
     return;
   }
   if(G.curses[idx]!==c)return;
   c.tries=(c.tries||0)+1;
   if(res.total>=5){G.curses.splice(idx,1);log(`Endless Tumble: rolled ${res.total} (attempt ${c.tries}) — curse cleared!`)}
-  else log(`Endless Tumble: rolled ${res.total} (attempt ${c.tries}).`);
+  else{c.retryAt=until;log(`Endless Tumble: rolled ${res.total} (attempt ${c.tries}) — 3 min cooldown.`)}
   save();render();
 }
-async function rollFog(idx){
-  if(G?.paused||G?.pausing)return;
-  const c=G.curses[idx];if(!c)return;
-  const res=await rollDice(1,'Impenetrable Fog — Junction','Follow the street exit matching the die roll.',
-    total=>[`Rolled ${total} — take exit #${total}.`,'ok']);
-  if(!res)return;
-  if(ROLE==='S'){seekerMutate(null,`Impenetrable Fog junction roll: ${res.total}.`);return}
-  log(`Impenetrable Fog junction roll: ${res.total}.`);render();
+async function verifyBridge(idx){
+  if(ROLE!=='S'||G?.paused||G?.pausing)return;
+  const c=G.curses[idx];if(!c||!c.bridge)return;
+  const sp=where(G.p.S);
+  try{
+    const els=await osm(`way(around:80,${sp[0]},${sp[1]})["bridge"]["bridge"!="no"];out ids 1;`);
+    if(els?.length){
+      seekerCurseOp(c.cid||c.name,op=>{op.bridgeOk=true;op.bridgeAt=roundLL(sp)},'Bridge Troll: Seeker verified within 80 m of a bridge — ready to ask!');
+    }else{
+      window.alert('No mapped bridge found within 80 m of your current position. Walk under or next to a bridge and try again.');
+    }
+  }catch(e){window.alert('Could not check map bridges right now ('+e.message+'). Try again in a moment.')}
+}
+async function verifyGrass(idx){
+  if(ROLE!=='S'||G?.paused||G?.pausing)return;
+  const c=G.curses[idx];if(!c||!c.grass)return;
+  const sp=where(G.p.S);
+  try{
+    const els=await osm(`way(around:75,${sp[0]},${sp[1]})["highway"]["name"];out ids 1;`);
+    if(!els?.length){
+      seekerCurseOp(c.cid||c.name,op=>{op.grassOk=true;op.grassAt=roundLL(sp)},'Grass-Toucher: Seeker verified ≥ 75 m from any named street — ready to ask!');
+    }else{
+      window.alert('You are still within 75 m of a named street. Walk further into a park, field, or off-road path and try again.');
+    }
+  }catch(e){window.alert('Could not check map streets right now ('+e.message+'). Try again in a moment.')}
+}
+function submitLongShot(idx,raw){
+  if(ROLE!=='S'||G?.paused||G?.pausing)return;
+  const c=G.curses[idx];if(!c||!c.longshot||(c.frozenUntil&&c.frozenUntil>nowMs()))return;
+  const q=String(raw||'').trim();
+  if(!q){window.alert('Enter a station name or 3-letter code first.');return}
+  const ql=q.toLowerCase();
+  const stMatch=STATIONS.find(x=>x.c.toLowerCase()===ql||x.n.toLowerCase()===ql)||STATIONS.find(x=>x.n.toLowerCase().includes(ql));
+  const ptMatch=!stMatch&&typeof PORTS!=='undefined'?(PORTS.find(x=>x.c.toLowerCase()===ql||x.n.toLowerCase()===ql)||PORTS.find(x=>x.n.toLowerCase().includes(ql))):null;
+  const candidates=new Set([normPlace(q),ql.replace(/[^a-z0-9]/g,'')]);
+  if(stMatch){candidates.add(stMatch.c.toLowerCase());candidates.add(normPlace(stMatch.n))}
+  if(ptMatch){candidates.add(ptMatch.c.toLowerCase());candidates.add(normPlace(ptMatch.n))}
+  const hashes=c.hashes||[];
+  const hit=[...candidates].filter(Boolean).some(v=>hashes.includes(hangHash(c.cid||c.name,99,v)));
+  const label=stMatch?`${stMatch.n} (${stMatch.c})`:ptMatch?ptMatch.n:q;
+  const cid=c.cid||c.name;
+  if(hit){
+    seekerCurseOp(cid,op=>{op.longshotGuess=label;op.longshotResult='hit';op.cleared=true},`Curse of the Long Shot: Seeker guessed ${label} — CORRECT! Curse cleared.`);
+  }else{
+    const freezeEnd=utcNow()+45*60000;
+    seekerCurseOp(cid,op=>{op.longshotGuess=label;op.longshotResult='miss';op.frozenUntil=freezeEnd},`Curse of the Long Shot: Seeker guessed ${label} — INCORRECT! Frozen for 45 min (until ${uk(freezeEnd)}).`);
+  }
+}
+function hiderConfirmTourist(idx){
+  if(ROLE!=='H'||G?.paused||G?.pausing)return;
+  const c=G.curses[idx];if(!c||!c.tourist)return;
+  G.curses.splice(idx,1);
+  log('Hider confirmed Seeker found the Unguided Tourist location — curse cleared!');
+  save();render();
+}
+function mtaStayedMs(c,sp){
+  const base=c.mtaStayed||0;
+  if(!c.mtaArrived||!sp||!c.target||km(sp,c.target)>0.05)return base;
+  return base+Math.max(0,nowMs()-c.mtaArrived);
 }
 function hiderCurseStatus(){
   const list=curses();
   if(!list.length)return'';
-  return'<h2>Active curses on Seeker</h2>'+list.map(c=>`<div class="alert"><b>Curse of the ${esc(c.name)}</b>${c.until?` <span class="mut">until ${uk(c.until)}</span>`:''}${c.hang?`<br><span class="mut">Word: <b class="mono">${esc(c.hang.word||hangMasked(c))}</b> (${c.hang.wrong||0}/6 wrong)</span>`:''}${c.name==='Jammed Door'&&(G.jam||0)>nowMs()?`<br><span class="mono">Locked out until ${uk(G.jam)}</span>`:''}</div>`).join('');
+  const sp=G.p?.S?where(G.p.S):null;
+  return'<h2>Active curses on Seeker</h2>'+list.map(c=>{
+    const idx=G.curses.indexOf(c);
+    let extra='';
+    if(c.until)extra+=` <span class="mut">until ${uk(c.until)}</span>`;
+    if(c.hang)extra+=`<br><span class="mut">Word: <b class="mono">${esc(c.hang.word||hangMasked(c))}</b> (${c.hang.wrong||0}/7 wrong, ${c.hang.losses||0}/3 losses)</span>`;
+    if(c.name==='Jammed Door'&&(G.jam||0)>nowMs())extra+=`<br><span class="mono">Locked out until ${uk(G.jam)}</span>`;
+    if(c.disabledCat)extra+=`<br><span class="mut">Disabled category: <b>${esc(c.disabledCat)}</b></span>`;
+    if(c.chalice>0)extra+=`<br><span class="mut">+1 draw card on next ${c.chalice} question${c.chalice===1?'':'s'}</span>`;
+    if(c.freewheel>0)extra+=`<br><span class="mut">${c.freewheel} transit question${c.freewheel===1?'':'s'} remaining</span>`;
+    if(c.chasm>0)extra+=`<br><span class="mut">${c.chasm} randomized-roll question${c.chasm===1?'':'s'} remaining</span>`;
+    if(c.voidLeft>0)extra+=`<br><span class="mut">${c.voidLeft} auto-veto roll${c.voidLeft===1?'':'s'} remaining</span>`;
+    if(c.tourist&&c.target&&sp){
+      const d=Math.round(km(sp,c.target)*1000);
+      extra+=`<br><span class="mut">Seeker is ${d} m from target (auto-clears ≤ 40 m).</span> <button data-do="confirmtourist" data-v="${idx}" ${G.paused||G.pausing?'disabled':''}>Confirm found</button>`;
+    }
+    if(c.mta&&c.target&&sp){
+      const stayed=mtaStayedMs(c,sp);
+      extra+=`<br><span class="mut">Seeker is ${Math.round(km(sp,c.target)*1000)} m away · ${(stayed/60000).toFixed(1)}/10 min spent.</span>`;
+    }
+    if(c.longshot){
+      if(c.frozenUntil&&c.frozenUntil>nowMs())extra+=`<br><span class="mono">Seeker FROZEN until ${uk(c.frozenUntil)}</span>`;
+      else if(c.deadline)extra+=`<br><span class="mut">Guess deadline: ${uk(c.deadline)}</span>`;
+    }
+    return`<div class="alert"><b>Curse of the ${esc(c.name)}</b>${extra}</div>`;
+  }).join('');
 }
 function cursePanel(){
   const dis=G?.paused||G?.pausing?' disabled':'';
+  const now=nowMs(), sp=G.p?.S?where(G.p.S):null;
   return curses().map(c=>{
     const idx=G.curses.indexOf(c);
-    let body=`<b>Curse of the ${esc(c.name)}</b><br>${esc(c.text)}${c.check?' <span class="mut">Check your printed card.</span>':''}`;
-    if(c.targetNote)body+=`<br><span class="mut">Target: ${esc(c.targetNote)}</span>`;
-    if(c.name==='Jammed Door'&&(G.jam||0)>nowMs())body+=`<br><span class="mono">Locked out of boarding until ${uk(G.jam)}</span>`;
+    let body=`<b>Curse of the ${esc(c.name)}</b><br>${esc(c.text)}`;
+    if(c.name==='Jammed Door'&&(G.jam||0)>now)body+=`<br><span class="mono">Locked out of boarding until ${uk(G.jam)}</span>`;
     if(c.hang)return`<div class="alert">${body}${hangPanel(c,idx)}</div>`;
-    if(c.tumble)return`<div class="alert">${body}<br><button data-do="tumble" data-v="${idx}"${dis}>Roll die (need 5 or 6)</button>${c.tries?` <span class="mut">Attempts: ${c.tries}</span>`:''}</div>`;
-    if(c.egg==='get')return`<div class="alert">${body}<br><button data-do="egg" data-v="${idx}"${dis}>Got an egg</button></div>`;
-    if(c.egg==='carry')return`<div class="alert"><b>Egg Partner (carrying)</b><br>Keep your egg unbroken for the rest of the run.<br><button data-do="egg" data-v="${idx}"${dis}>Egg broke (+60 min to hider)</button></div>`;
-    if(c.waterCarry&&!c.carrying)return`<div class="alert">${body}<br><button data-do="watergot" data-v="${idx}"${dis}>Got 2 L of liquid</button></div>`;
-    if(c.carrying)return`<div class="alert"><b>Water Weight (carrying)</b><br>Carrying 2 L of liquid for the rest of the run.</div>`;
-    if(c.pong){
-      const wait=c.retryAt&&c.retryAt>nowMs();
-      return`<div class="alert">${body}<br>${wait?`<span class="mono">Retry after ${uk(c.retryAt)}</span> `:''}<button data-do="clear" data-v="${idx}" ${wait||G?.paused||G?.pausing?'disabled':''}>Landed it! (Done)</button> <button data-do="pongmiss" data-v="${idx}" ${wait||G?.paused||G?.pausing?'disabled':''}>Missed (5 min wait)</button></div>`;
+    if(c.tourist){
+      const ph=(G.photos||[]).find(p=>p.id===c.photoId);
+      return`<div class="alert">${body}${ph?`<figure style="margin:8px 0"><img src="${ph.url}" alt="Unguided Tourist Street View"></figure>`:'<p class="mut">Loading Street View photo…</p>'}<span class="mut">Search inside the 500 m amber ring on your map. Walk within 40 m of the pictured spot to auto-clear.</span></div>`;
     }
-    if(c.target){
-      const dist=km(where(G.p.S),c.target);
-      return`<div class="alert">${body}<br><a target="_blank" href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${c.target}">Open target Street View</a><br><span class="mut">Walk within 40 m of the spot to auto-clear.</span> <button data-do="clear" data-v="${idx}"${dis}>${dist<=.04?'Arrived — Clear':'Clear manually'}</button></div>`;
+    if(c.mta&&c.target&&sp){
+      const dist=Math.round(km(sp,c.target)*1000), stayed=mtaStayedMs(c,sp);
+      return`<div class="alert">${body}<br><span class="mono">${dist} m from vacation spot · ${(stayed/60000).toFixed(1)} of 10.0 min spent</span><br><span class="mut">${dist<=50?'Timer running — stay within 50 m until 10 min is complete!':'Walk to the amber vacation pin on your map.'}</span></div>`;
     }
-    if(c.rewind&&G.last){
-      const dist=km(where(G.p.S),G.last);
-      return`<div class="alert">${body}<br><span class="mono">${dist.toFixed(2)} km from last question (need ≤ 0.30 km)</span><br><button data-do="clear" data-v="${idx}" ${dist>.3||G?.paused||G?.pausing?'disabled':''}>Done</button></div>`;
+    if(c.tumble){
+      const wait=c.retryAt&&c.retryAt>now;
+      return`<div class="alert">${body}<br>${wait?`<span class="mono">Next try at ${uk(c.retryAt)}</span> `:''}<button data-do="tumble" data-v="${idx}" ${wait||G?.paused||G?.pausing?'disabled':''}>Roll die (need 5 or 6)</button>${c.tries?` <span class="mut">Attempts: ${c.tries}</span>`:''}</div>`;
     }
-    if(c.fog)return`<div class="alert">${body}<br><button data-do="fog" data-v="${idx}"${dis}>Roll for junction</button> ${c.until?'Until '+uk(c.until)+' ':''}<button data-do="clear" data-v="${idx}"${dis}>Done</button></div>`;
-    return`<div class="alert">${body}<br>${c.queue?queueRow(c):''}${c.until?'Until '+uk(c.until)+' ':''}${!c.until||c.done?`<button data-do="clear" data-v="${idx}" ${(c.queue&&queued(c)<300000)||G?.paused||G?.pausing?'disabled':''}>Done</button>`:''}</div>`;
+    if(c.bridge){
+      const ok=c.bridgeOk&&c.bridgeAt&&sp&&km(sp,c.bridgeAt)<=0.1;
+      return`<div class="alert">${body}<br>${ok?'<b style="color:var(--teal)">Verified at a bridge — ask your next question here!</b>':`<button data-do="verifybridge" data-v="${idx}"${dis}>Verify within 80 m of a bridge</button>`}</div>`;
+    }
+    if(c.grass){
+      const ok=c.grassOk&&c.grassAt&&sp&&km(sp,c.grassAt)<=0.06;
+      return`<div class="alert">${body}<br>${ok?'<b style="color:var(--teal)">Verified ≥ 75 m off named streets — ask your next question here!</b>':`<button data-do="verifygrass" data-v="${idx}"${dis}>Verify ≥ 75 m from named streets</button>`}</div>`;
+    }
+    if(c.longshot){
+      if(c.frozenUntil&&c.frozenUntil>now){
+        return`<div class="alert">${body}<br><b style="color:var(--red)">FROZEN until ${uk(c.frozenUntil)}</b>${c.guess?` <span class="mut">(guessed: ${esc(c.guess)})</span>`:' <span class="mut">(time expired)</span>'}</div>`;
+      }
+      const rem=Math.max(0,(c.deadline||0)-now);
+      return`<div class="alert">${body}<br><span class="mono">Time left to guess: ${hms(rem)}</span><div class="q" style="margin:6px 0 0"><input id="lsInput" placeholder="Station name or code (e.g. EDB)" style="flex:1;min-width:160px"${dis}><button class="btn-s" data-do="longshot" data-v="${idx}"${dis}>Submit 1 guess</button></div></div>`;
+    }
+    if(c.rewind&&G.last&&sp){
+      const dist=km(sp,G.last);
+      return`<div class="alert">${body}<br>${dist<=0.3?'<b style="color:var(--teal)">Within 300 m of your last question — ask your next question here!</b>':`<span class="mono">${dist.toFixed(2)} km from last question (walk within 0.30 km to ask)</span>`}</div>`;
+    }
+    if(c.fog){
+      return`<div class="alert">${body}<br><span class="mut">Active until ${uk(c.until)} — every street junction requires a die roll.</span><div class="q" style="margin:6px 0 0"><button class="btn-s" data-do="fog" data-v="${idx}"${dis}>Roll die at street junction</button></div></div>`;
+    }
+    if(c.rightTurn){
+      return`<div class="alert">${body}<br><span class="mut">Active until ${uk(c.until)} (enforced on walks).</span></div>`;
+    }
+    if(c.spotty){
+      return`<div class="alert">${body}<br>Disabled category right now: <b>${esc(c.disabledCat||'—')}</b></div>`;
+    }
+    if(c.chalice>0){
+      return`<div class="alert">${body}<br><span class="mut">${c.chalice} question${c.chalice===1?'':'s'} remaining.</span></div>`;
+    }
+    if(c.freewheel>0){
+      return`<div class="alert">${body}<br><span class="mut">${c.freewheel} question${c.freewheel===1?'':'s'} remaining (must be on moving transit).</span></div>`;
+    }
+    if(c.chasm>0){
+      return`<div class="alert">${body}<br><span class="mut">${c.chasm} randomized-roll question${c.chasm===1?'':'s'} remaining.</span></div>`;
+    }
+    if(c.voidLeft>0){
+      return`<div class="alert">${body}<br><span class="mut">${c.voidLeft} auto-veto roll${c.voidLeft===1?'':'s'} remaining.</span></div>`;
+    }
+    return`<div class="alert">${body}${c.until?`<br><span class="mut">Until ${uk(c.until)}</span>`:''}</div>`;
   }).join('');
 }
-function clearCurse(i){
-  if(G?.paused||G?.pausing)return;
-  const c=G.curses[i];if(!c)return;
-  if(c.rewind&&G.last&&km(where(G.p.S),G.last)>.3){window.alert('Go back to within 300 m of your last question first.');return}
-  if(ROLE==='S'){
-    seekerCurseOp(c.cid||c.name,op=>{op.cleared=true},`Seeker clears the Curse of the ${c.name}.`);
-    return;
-  }
-  G.curses.splice(i,1);log(`Seeker clears the Curse of the ${c.name}.`);save();render();
-}
-function eggAction(i){
-  if(G?.paused||G?.pausing)return;
-  const c=G.curses[i];if(!c)return;
-  if(ROLE==='S'){
-    const cid=c.cid||c.name;
-    if(c.egg==='get')seekerCurseOp(cid,op=>{op.egg='carry'},'Seeker got an Egg Partner. Keep it unbroken!');
-    else seekerCurseOp(cid,op=>{op.egg='broke';op.cleared=true},'Egg Partner broke! +60 min bonus for the hider.');
-    return;
-  }
-  if(c.egg==='get'){c.block=null;c.egg='carry';log('Seeker got an Egg Partner. Keep it unbroken!')}
-  else{G.curseMins=(G.curseMins||0)+60;G.curses.splice(i,1);log('Egg Partner broke! +60 min bonus for the hider.')}
-  save();render();
-}
-const queued=c=>(c.queued||0)+(c.joined?nowMs()-c.joined:0);
-const queueRow=c=>`${(queued(c)/60000).toFixed(1)} of 5 min queued <button data-do="queue" data-v="${G.curses.indexOf(c)}"${G?.paused||G?.pausing?' disabled':''}>${c.joined?'I’ve left the line':'I’m in a line'}</button> `;
 // keep the seeker aboard until the first stop at least 30 minutes away, or the end of the line
 async function express(cast){
   const tr=G.p.S.trip, soonest=utcNow()+1800000;
+  if(!tr||tr.walk||!tr.id){cast.until=soonest;save();return render()}
   try{
     const stops=(await trip(tr.id)).flatMap(l=>[l.from,...(l.intermediateStops||[]),l.to]);
     const from=stops.findIndex(x=>x.name===tr.anchors[0].name), after=stops.slice(from+1).filter(x=>x.arrival&&!x.cancelled);

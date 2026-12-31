@@ -326,14 +326,25 @@ for(const r of[.5,1,2,5,10,15,40,80,160])add('Radar',r<1?'500 m':r+' km','Checks
 add('Radar','Choose','Any distance you like.',null,{r:0});
 for(const m of[1,5,15,75])add('Thermometer',m+' km','Travel this far in a straight line, then ask immediately (even while still travelling).',null,{m});
 
-[['Any building visible from transit station','Outside a station entrance: roof, both sides, top in the upper third.'],['Widest street','Show both sides.'],
- ['Tree','The entire tree.'],['Tallest structure in your sightline','Top and both sides, top in the upper third.'],['You','Selfie, arm extended, no zoom.'],
- ['The sky','Phone flat on the ground, pointing up.'],['Tallest building visible from transit station','Taken outside an entrance; not the station itself.'],
- ['Trace nearest street or path','Intersection to intersection.'],['2 buildings','Bottom up to four storeys.'],['Restaurant interior','Through the window from outside, no zoom.'],
- ['Park','No zoom, at least 1.5 m from obstructions.'],['Grocery store aisle','Straight down from the end, no zoom.'],['Place of worship','5 × 1.5 m section with 3 distinct elements.'],
- ['Train platform','5 × 1.5 m section with 3 distinct elements.'],['1 km of streets traced','Continuous, north up, 5 turns, no doubling back.'],
- ['Tallest mountain visible from transit station','Max 3× zoom, peak in the upper third.'],['Biggest body of water in your zone','Max 3× zoom, both sides or horizon.'],['5 buildings','Bottom up to four storeys.']]
- .forEach(([label,note])=>add('Photo',label,note,null));
+[['Any building visible from transit station','Outside a station entrance: roof, both sides, top in the upper third (Street View).'],
+ ['Widest street','Show both sides (Street View).'],
+ ['Tree','The entire tree (Street View).'],
+ ['Tallest structure in your sightline','Top and both sides, top in the upper third (Street View).'],
+ ['Station entrance or exterior','Street View outside your hiding station entrance (crop/blur station name signs).'],
+ ['Satellite crop of hiding spot','Zoomed-in, label-free satellite screenshot centered on your hiding spot.'],
+ ['Tallest building visible from transit station','Taken outside an entrance; not the station itself (Street View).'],
+ ['Trace nearest street or path','Intersection to intersection, north up (auto-generated in-game or upload).',{trace:'street'}],
+ ['2 buildings','Bottom up to four storeys (Street View).'],
+ ['Restaurant, café or pub exterior','Street View exterior of nearest eatery (crop out road/town signs).'],
+ ['Park','Street View of a park in your zone, no zoom.'],
+ ['Nearest shopfront or high street','Street View of nearest shopfront or high street (crop out place-name banners).'],
+ ['Place of worship','Street View showing a clear section with 3 distinct elements.'],
+ ['Nearest bridge, crossing or roundabout','Street View or label-free satellite view of the nearest bridge, crossing or roundabout.'],
+ ['1 km of streets traced','Continuous, north up, 5 turns, no doubling back (auto-generated in-game or upload).',{trace:'1km'}],
+ ['Tallest mountain visible from transit station','Max 3× zoom, peak in the upper third (Street View).'],
+ ['Biggest body of water in your zone','Max 3× zoom, both sides or horizon (Street View / satellite).'],
+ ['5 buildings','Bottom up to four storeys (Street View).']]
+ .forEach(([label,note,extra])=>add('Photo',label,note,null,extra));
 
 for(const[label,range,filter]of[['Museums',2,'["tourism"="museum"]'],['Libraries',2,'["amenity"="library"]'],['Movie theatres',2,'["amenity"="cinema"]'],['Hospitals',2,'["amenity"="hospital"]'],
  ['Metro lines',25,'["route"="subway"]'],['Zoos',25,'["tourism"="zoo"]'],['Aquariums',25,'["tourism"="aquarium"]'],['Amusement parks',25,'["tourism"="theme_park"]']])
