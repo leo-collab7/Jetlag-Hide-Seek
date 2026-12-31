@@ -895,8 +895,8 @@ async function beginSeek(early){
   sel=board=null;map.closePopup();log('Hiding is over. The seeker’s clock is running.',false,early?utcNow():G.seekStart);syncLobby();render();
 }
 
-const RAIL='HIGHSPEED_RAIL,LONG_DISTANCE,NIGHT_RAIL,REGIONAL_RAIL,SUBURBAN'; // the API's "RAIL" also includes the Underground
-const TABS={rail:['Trains',RAIL,500,120],tube:['Tube, tram & cable','SUBWAY,TRAM,GONDOLA,FUNICULAR',500,30],ferry:['Ferries','FERRY',2000,30],bus:['Buses','BUS',300,30]};
+const RAIL='HIGHSPEED_RAIL,LONG_DISTANCE,NIGHT_RAIL,REGIONAL_FAST_RAIL,REGIONAL_RAIL,SUBURBAN'; // the API's "RAIL" also includes the Underground
+const TABS={rail:['Trains',RAIL,500,120],tube:['Tube, tram & cable','SUBWAY,TRAM,AERIAL_LIFT,FUNICULAR',500,30],ferry:['Ferries','FERRY',2000,30],bus:['Buses','BUS',300,30]};
 let tab='rail', peek=null, boardAt=null, hovering=null, jamPromptedRid=null;
 const MAX_RES=5;
 const hover=L.layerGroup().addTo(map), shapes=new Map();
@@ -1178,7 +1178,9 @@ async function departuresAt(ll,kind,at){
   try{
     list=keep(await json(`${API}/stoptimes?center=${ll[0]},${ll[1]}&radius=${radius}&exactRadius=true&n=${n}&${query}`));
   }catch(e){
-    if(kind!=='ferry')throw e;
+    if(kind==='tube'){
+      list=keep(await json(`${API}/stoptimes?center=${ll[0]},${ll[1]}&radius=${radius}&exactRadius=true&n=${n}&mode=SUBWAY,TRAM&fetchStops=true&withAlerts=false${timeQ}`));
+    }else if(kind!=='ferry')throw e;
   }
   if((own&&list.length<15)||(kind==='ferry'&&list.length<3)){
     try{
@@ -1258,7 +1260,7 @@ async function findMetroNear(ll){
   const prom=(async()=>{
     try{
       const dLat=(maxR+0.05)/111.32, dLon=(maxR+0.05)/(111.32*Math.max(.2,Math.cos(ll[0]*Math.PI/180)));
-      const modes=isCH()?'RAIL,SUBWAY,TRAM,SUBURBAN,GONDOLA,FUNICULAR,FERRY':'SUBWAY,TRAM,SUBURBAN';
+      const modes=isCH()?'RAIL,SUBWAY,TRAM,SUBURBAN,AERIAL_LIFT,FUNICULAR,FERRY':'SUBWAY,TRAM,SUBURBAN';
       const found=await json(`${API}/map/stops?min=${ll[0]-dLat},${ll[1]-dLon}&max=${ll[0]+dLat},${ll[1]+dLon}&modes=${modes}`);
       let best=null, bd=Infinity;
       for(const s of (found||[])){
