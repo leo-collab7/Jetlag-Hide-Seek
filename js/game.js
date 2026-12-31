@@ -104,6 +104,7 @@ function seekerCurseOp(cid,fn,logMsg){
 function effectiveSeekerCurses(pubCurses,curseOps){
   const out=[];
   for(const c of (pubCurses||[])){
+    if(typeof VALID_CURSES!=='undefined'&&!VALID_CURSES.has(c?.name))continue;
     const cid=c.cid||c.name, op=curseOps?.[cid];
     if(op?.cleared)continue;
     const copy={...c};
@@ -283,6 +284,8 @@ function onCloudHider(doc){
     seekStart:doc.seekStart||0,
     moveAt:doc.moveAt||0,
     moveUntil:doc.moveUntil||0,
+    movedAt:doc.movedAt||0,
+    clueHPos:doc.clueHPos||{},
     p:{H:doc.pH||{pos:S.KGX.ll,trip:null,res:[],metros:[],ports:[]},S:prevS},
     hide:doc.hide||null,
     zone:doc.zone||null,
@@ -329,7 +332,9 @@ function onCloudHider(doc){
     seekerKey:doc.seekerKey||null,
     patches:doc.patches||[]
   };
+  const migratedCurses=typeof migrateLegacyCurses==='function'&&migrateLegacyCurses(G);
   repairHidingZone();
+  if(migratedCurses)save();
   try{localStorage.setItem(SAVE_KEY,JSON.stringify(G))}catch{}
   if(latestSeekerDoc&&latestSeekerDoc.gid===G.gid)mergeSeekerIntoHider(latestSeekerDoc);
   syncLobby();
@@ -1998,7 +2003,11 @@ function answer(label){
   const q=G.pending, c=RULE[q.id], [,mins,draws,keeps]=CATS[c.cat], times=G.count[q.id]||1;
   label=label||q.label;if(!label)return;
   G.penalty+=Math.max(0,utcNow()-q.at-mins*60000);
-  if(c.cat!=='Photo'&&label!=='Cannot be answered')G.clues.push({id:q.id,from:q.from,to:q.to,r:q.r,ride:q.ride,label});
+  if(c.cat!=='Photo'&&label!=='Cannot be answered'){
+    const clObj={id:q.id,from:q.from,to:q.to,r:q.r,ride:q.ride,label,at:q.at||utcNow()};
+    G.clues.push(clObj);
+    if(G.hide?.ll){(G.clueHPos||(G.clueHPos={}))[clueKey(clObj)]=roundLL(G.hide.ll)}
+  }
   log(`Hider answers “${label}” to: ${c.label}`);
   G.pending=null;
   G.last=q.from;
@@ -2056,32 +2065,76 @@ function renderTraceCanvas(pts){
   ctx.fillText(`${totalKm<1?Math.round(totalKm*1000)+' m':totalKm.toFixed(2)+' km'}`,W-92,26);
   return{url:cv.toDataURL('image/jpeg',.82),totalKm};
 }
-function countTraceTurns(pts){
-  let turns=0, prevB=null;
-  for(let i=1;i<pts.length;i++){
-    if(km(pts[i-1],pts[i])<0.005)continue;
-    const b=bearingDeg(pts[i-1],pts[i]);
-    if(prevB!=null){
-      const d=Math.abs(((b-prevB+540)%360)-180);
-      if(d>=32)turns++;
+// Robust turn detector: compares incoming & outgoing ~18 m chords along the trace
+// so curved junctions made of micro-nodes count as 1 real turn, with ≥ 20 m spacing between turns.
+function detectTraceTurns(pts){
+  if(!pts||pts.length<3)return{count:0,points:[]};
+  const cum=[0];
+  for(let i=1;i<pts.length;i++)cum.push(cum[i-1]+km(pts[i-1],pts[i]));
+  const total=cum.at(-1);
+  if(total<0.03)return{count:0,points:[]};
+  const atDist=d=>{
+    if(d<=0)return pts[0];
+    if(d>=total)return pts.at(-1);
+    let lo=0, hi=cum.length-1;
+    while(lo+1<hi){const m=(lo+hi)>>1;if(cum[m]<=d)lo=m;else hi=m}
+    const span=cum[hi]-cum[lo], f=span?(d-cum[lo])/span:0;
+    return[pts[lo][0]+(pts[hi][0]-pts[lo][0])*f,pts[lo][1]+(pts[hi][1]-pts[lo][1])*f];
+  };
+  const win=0.018, step=0.006, minGap=0.022;
+  const peaks=[];
+  let inTurn=false, bestAng=0, bestD=0;
+  for(let d=win;d<=total-win;d+=step){
+    const p0=atDist(d-win), pm=atDist(d), p1=atDist(d+win);
+    const b1=bearingDeg(p0,pm), b2=bearingDeg(pm,p1);
+    const ang=Math.abs(((b2-b1+540)%360)-180);
+    if(ang>=35){
+      if(!inTurn||ang>bestAng){bestAng=ang;bestD=d}
+      inTurn=true;
+    }else if(inTurn){
+      if(!peaks.length||bestD-peaks.at(-1).d>=minGap)peaks.push({d:bestD,ll:atDist(bestD),ang:bestAng});
+      else if(bestAng>peaks.at(-1).ang)peaks[peaks.length-1]={d:bestD,ll:atDist(bestD),ang:bestAng};
+      inTurn=false;bestAng=0;
     }
-    prevB=b;
   }
-  return turns;
+  if(inTurn){
+    if(!peaks.length||bestD-peaks.at(-1).d>=minGap)peaks.push({d:bestD,ll:atDist(bestD),ang:bestAng});
+    else if(bestAng>peaks.at(-1).ang)peaks[peaks.length-1]={d:bestD,ll:atDist(bestD),ang:bestAng};
+  }
+  return{count:peaks.length,points:peaks.map(x=>x.ll)};
+}
+function traceStatus(tb){
+  if(!tb||!tb.previewUrl)return{ok:false,why:'Click a road on the map to build your trace.'};
+  if(tb.mode!=='1km')return{ok:true,why:''};
+  const issues=[];
+  if((tb.turns||0)<5)issues.push(`need ${5-(tb.turns||0)} more turn${5-(tb.turns||0)===1?'':'s'} (min 5)`);
+  if((tb.dist||0)<0.85)issues.push(`need ${(0.85-(tb.dist||0)).toFixed(2)} km more (0.85–1.15 km)`);
+  else if((tb.dist||0)>1.15)issues.push(`too long (${tb.dist.toFixed(2)} km; max 1.15 km — tap Trim to 1.00 km or Undo)`);
+  return{ok:issues.length===0,why:issues.join('; ')};
 }
 function updateTracePreview(){
   if(!traceBuild)return;
   const pts=traceBuild.pts||[];
   if(pts.length>=2){
     const {url,totalKm}=renderTraceCanvas(pts);
+    const det=detectTraceTurns(pts);
     traceBuild.previewUrl=url;
     traceBuild.dist=totalKm;
-    traceBuild.turns=countTraceTurns(pts);
+    traceBuild.turns=det.count;
+    traceBuild.turnPts=det.points;
   }else{
     traceBuild.previewUrl='';
     traceBuild.dist=0;
     traceBuild.turns=0;
+    traceBuild.turnPts=[];
   }
+}
+function trimBuiltTraceTo1Km(){
+  if(!traceBuild||traceBuild.mode!=='1km'||!traceBuild.pts?.length||traceBuild.dist<=1.0)return;
+  traceBuild.pts=trimPath(traceBuild.pts,1.0);
+  traceBuild.trimmed=true;
+  updateTracePreview();
+  render(true);
 }
 function selectStreetAt(ll){
   if(!traceBuild||traceBuild.mode!=='street')return;
@@ -2145,6 +2198,7 @@ function rebuildTracePtsFromSteps(){
   const keys=steps.flat();
   const raw=keys.map(k=>nodeLL.get(k)).filter(Boolean);
   traceBuild.pts=raw;
+  traceBuild.trimmed=false;
   updateTracePreview();
 }
 function undoTraceStep(){
@@ -2184,7 +2238,7 @@ async function openTraceBuilder(mode){
         }
       }
     }
-    traceBuild={mode,qid:G.pending.id,els,nodeLL,adj,nodeWays,steps:[],pts:[],dist:0,turns:0,streetName:'',previewUrl:''};
+    traceBuild={mode,qid:G.pending.id,els,nodeLL,adj,nodeWays,steps:[],pts:[],dist:0,turns:0,turnPts:[],trimmed:false,streetName:'',previewUrl:''};
     if(mode==='street'){
       selectStreetAt(h);
     }else{
@@ -2203,13 +2257,15 @@ async function openTraceBuilder(mode){
 }
 function sendBuiltTrace(){
   if(ROLE!=='H'||!G?.pending||!traceBuild?.previewUrl)return;
+  const st=traceStatus(traceBuild);
+  if(!st.ok){window.alert('Trace incomplete: '+st.why);return}
   G.photos.unshift({label:RULE[G.pending.id].label,url:traceBuild.previewUrl});
   traceBuild=null;
   answer('Photo sent');
 }
 function hiderPanel(){
   const q=G.pending;
-  let h=`<p class="big">${esc(G.hide.name)}</p>`;
+  let h=`<p class="big">${esc(G.hide.name)}</p>`+(typeof hiderShadeErrorBanner==='function'?hiderShadeErrorBanner():'');
   h+='<h2>Incoming question</h2>';
   if(!q){traceBuild=null;h+='<p class="mut">No question waiting.</p>';}
   else{
@@ -2222,16 +2278,19 @@ function hiderPanel(){
         if(!traceBuild){
           traceUi+=`<div class="q" style="margin:6px 0"><button class="btn-h" data-do="autotrace" data-v="${c.trace}" ${G.paused||tracingPhoto?'disabled':''}>${tracingPhoto?'Loading roads on map…':'Trace roads on map'}</button></div>`;
         }else{
-          const is1k=traceBuild.mode==='1km';
+          const is1k=traceBuild.mode==='1km', st=traceStatus(traceBuild);
+          const turnsOk=(traceBuild.turns||0)>=5, distOk=(traceBuild.dist||0)>=0.85&&(traceBuild.dist||0)<=1.15;
           const info=is1k
-            ?`Distance: <b class="mono">${traceBuild.dist.toFixed(2)} km</b> · Turns: <b class="mono">${traceBuild.turns}</b><br><span class="mut">Click along the grey mapped roads on the map to choose your exact path &amp; turns (no doubling back).</span>`
+            ?`<span style="color:var(${turnsOk?'--teal':'--red'})"><b>${turnsOk?'✓':'✗'} Turns: <span class="mono">${traceBuild.turns}/5</span> min</b></span> · <span style="color:var(${distOk?'--teal':'--red'})"><b>${distOk?'✓':'✗'} Length: <span class="mono">${traceBuild.dist.toFixed(2)} km</span></b></span><br><span class="mut">Click along the grey mapped roads to choose your exact path &amp; turns (target 0.85–1.15 km, ≥ 5 turns, no doubling back).</span>`
             :`Selected: <b>${esc(traceBuild.streetName||'street')}</b> (<span class="mono">${traceBuild.dist<1?Math.round(traceBuild.dist*1000)+' m':traceBuild.dist.toFixed(2)+' km'}</span>)<br><span class="mut">Click any grey road on the map to switch streets.</span>`;
           traceUi+=`<div style="margin:8px 0;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg)">
             <p style="margin:0 0 6px">${info}</p>
             ${traceBuild.previewUrl?`<img src="${traceBuild.previewUrl}" alt="Trace preview" style="width:100%;max-width:260px;display:block;border:1px solid var(--line);border-radius:4px;margin:4px 0 8px">`:'<p class="mut">Click a road on the map to start tracing…</p>'}
+            ${!st.ok&&traceBuild.previewUrl?`<p class="mut" style="color:var(--red);margin:0 0 6px">Cannot send yet: ${esc(st.why)}.</p>`:''}
             <div class="q" style="margin:0">
               ${is1k?`<button data-do="traceundo" ${traceBuild.steps.length<=1?'disabled':''}>Undo</button><button data-do="tracereset" ${traceBuild.steps.length<=1?'disabled':''}>Reset</button>`:''}
-              <button class="btn-h" data-do="tracesend" ${G.paused||!traceBuild.previewUrl?'disabled':''}>Send this trace</button>
+              ${is1k&&traceBuild.dist>1.005?`<button data-do="tracetrim">Trim to 1.00 km</button>`:''}
+              <button class="btn-h" data-do="tracesend" ${G.paused||!st.ok?'disabled':''}>Send this trace</button>
               <button data-do="traceclear">Cancel</button>
             </div>
           </div>`;
@@ -2769,6 +2828,7 @@ function render(forceDom){
     }
     if(traceBuild.pts?.length>=2){
       L.polyline(traceBuild.pts,{color:'#c8102e',weight:5,interactive:false}).addTo(route);
+      (traceBuild.turnPts||[]).forEach((tp,ti)=>L.circleMarker(tp,{radius:5,color:'#1d2024',weight:1.5,fillColor:'#ffb000',fillOpacity:1,interactive:false}).bindTooltip('Turn '+(ti+1)).addTo(route));
       L.circleMarker(traceBuild.pts[0],{radius:6,color:'#fff',weight:2,fillColor:'#007a78',fillOpacity:1,interactive:false}).addTo(route);
       L.circleMarker(traceBuild.pts.at(-1),{radius:6,color:'#fff',weight:2,fillColor:'#c8102e',fillOpacity:1,interactive:false}).addTo(route);
     }else if(traceBuild.pts?.length===1){
@@ -2909,7 +2969,7 @@ function tick(){
       if(G.phase==='hide'&&now>=G.hideStart+hideDurMs()&&!G.p.H.trip&&canHideHere(G.p.H.pos,G.p.H)){if(changed)save();return beginSeek()}
       if(G.moveUntil&&now>=G.moveUntil&&!G.p.H.trip&&canHideHere(G.p.H.pos,G.p.H)){
         const settleAt=Math.max(G.moveUntil,G.p.H.arrived||0);
-        G.p.H.res=[];settleHideStation(G.p.H.pos);G.seekStart+=settleAt-G.moveAt;G.moveUntil=0;pushLogH('Hider has settled. The seeker may move again.',false,settleAt);changed=true;
+        G.p.H.res=[];settleHideStation(G.p.H.pos);G.seekStart+=settleAt-G.moveAt;G.moveUntil=0;G.movedAt=settleAt;pushLogH('Hider has settled. The seeker may move again.',false,settleAt);changed=true;
       }
       if(G.p.S?.trip?.kind==='rail'&&now>=G.p.S.trip.path.at(-1).t&&G.traps?.length){
         const tr=G.p.S.trip, tkey=tr.id+'_'+tr.path.at(-1).t;
@@ -3162,8 +3222,11 @@ $('panel').onclick=e=>{
   if(act==='autotrace'&&ROLE==='H')openTraceBuilder(v);
   if(act==='traceundo'&&ROLE==='H')undoTraceStep();
   if(act==='tracereset'&&ROLE==='H')resetTraceSteps();
+  if(act==='tracetrim'&&ROLE==='H')trimBuiltTraceTo1Km();
   if(act==='tracesend'&&ROLE==='H')sendBuiltTrace();
   if(act==='traceclear'&&ROLE==='H'){traceBuild=null;render(true)}
+  if(act==='recheckshade'&&ROLE==='H'&&typeof recheckAllShadeErrors==='function')recheckAllShadeErrors();
+  if(act==='muteerrshade'&&ROLE==='H'&&typeof muteFaultyShades==='function')muteFaultyShades();
   if(act==='retry'&&ROLE==='H'){G.pending.error='';render(true)}
   if(act==='cannot'&&ROLE==='H')answer('Cannot be answered');
   if(act==='thermsend')thermSend();
@@ -3214,7 +3277,9 @@ if(ROLE==='H'){
         if(!G.drawQueue)G.drawQueue=[];
         if(!G.patches)G.patches=[];
         if(!HIDER_PIN&&hasWebCrypto)ensureHiderPin(true);
+        const migratedLocal=typeof migrateLegacyCurses==='function'&&migrateLegacyCurses(G);
         repairHidingZone();
+        if(migratedLocal){try{localStorage.setItem(SAVE_KEY,JSON.stringify(G))}catch{}}
       }
     }
   }catch{}

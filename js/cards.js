@@ -28,6 +28,51 @@ const CURSES=[
  ['Empty Mind',{noDraws:1},'Immediately search the remaining deck and choose any 3 cards to add to your hand. You cannot draw cards from questions for the rest of the round.',{emptyMind:3}]
 ];
 const CAT_LIST=['Matching','Measuring','Radar','Thermometer','Photo','Tentacle'];
+const VALID_CURSES=new Set(CURSES.map(c=>c[0]));
+const LEGACY_CURSE_MAP={
+  'Egg Partner':'Overflowing Chalice',
+  'Bird Guide':'Spotty Memory',
+  'Cairn':'U-Turn',
+  'Water Weight':'Bridge Troll',
+  'Zipped Lip':'Urban Explorer',
+  'Archaeologist':'Freewheeler',
+  'Hide-and-Seek-Ception':'Chasm',
+  'Passenger Princess':'Void',
+  'Pong Champion':'Mediocre Travel Agent',
+  'Queue':'Long Shot',
+  'Quill':'Grass-Toucher',
+  'Seabird':'Empty Mind'
+};
+// Automatically upgrades any saved game started in an older version so removed physical curses
+// (like Queue, Egg Partner, Cairn, etc.) are replaced 1-to-1 with enforceable curses across hand/deck/draw/discard/active.
+function migrateLegacyCurses(g){
+  if(!g)return false;
+  let changed=false;
+  const piles=[g.hand,g.deck,g.discard,g.draw?.cards,...(g.drawQueue||[]).map(q=>q?.cards)].filter(Array.isArray);
+  const used=new Set();
+  for(const list of piles)for(const c of list)if(c?.k==='curse'&&VALID_CURSES.has(c.v))used.add(c.v);
+  const pickReplacement=oldName=>{
+    const mapped=LEGACY_CURSE_MAP[oldName];
+    if(mapped&&VALID_CURSES.has(mapped)&&!used.has(mapped)){used.add(mapped);return mapped}
+    const unused=CURSES.find(x=>!used.has(x[0]))?.[0];
+    if(unused){used.add(unused);return unused}
+    return mapped&&VALID_CURSES.has(mapped)?mapped:CURSES[0][0];
+  };
+  const fixCard=c=>{
+    if(c?.k==='curse'&&!VALID_CURSES.has(c.v)){
+      c.v=pickReplacement(c.v);
+      changed=true;
+    }
+  };
+  for(const list of piles)for(const c of list)fixCard(c);
+  if(g.pay?.card)fixCard(g.pay.card);
+  if(Array.isArray(g.curses)){
+    const before=g.curses.length;
+    g.curses=g.curses.filter(c=>c&&VALID_CURSES.has(c.name));
+    if(g.curses.length!==before)changed=true;
+  }
+  return changed;
+}
 const POWER={veto:'Veto Question',random:'Randomize Question',swap:'Discard & Draw',expand:'Expand Hand',dup:'Duplicate',move:'Move',trap:'Time Trap'};
 const cardName=c=>c.k==='bonus'?`+${c.v} min`:c.k==='pct'?`+${c.v}% time`:c.k==='curse'?'Curse: '+c.v:c.k==='swap'?`Discard ${c.v}, Draw ${c.v+1}`:c.k==='expand'?`Expand Hand +${c.v}, Draw 1`:POWER[c.k];
 const isPower=c=>!!POWER[c.k]&&c.k!=='trap';
@@ -422,7 +467,10 @@ async function play(i){
   if((c.k==='veto'||c.k==='random')&&!G.pending){G.msg='There is no question to use it on.';return render()}
   let need=c.k==='swap'?c.v:0, type='any';
   if(c.k==='curse'){
-    const[,cost,,o]=CURSES.find(x=>x[0]===c.v);
+    if(!VALID_CURSES.has(c.v)){migrateLegacyCurses(G);save();return render(true)}
+    const entry=CURSES.find(x=>x[0]===c.v);
+    if(!entry){G.msg='Unknown curse card.';return render()}
+    const[,cost,,o]=entry;
     const bonuses=G.hand.filter((x,idx)=>idx!==i&&(x.k==='bonus'||x.k==='pct')).length;
     const sp=where(G.p.S);
     if(o.block&&curses().some(x=>x.block))G.msg='Only one curse blocking questions or transport at a time.';
@@ -507,7 +555,9 @@ function effect(c){
     G.p.H.pos=G.hide.ll;G.p.H.res=[];log(`Hider is moving from ${G.hide.name}. Seeker is frozen for 60 min.`);
   }
   if(c.k==='curse'){
-    const[name,,text,o]=CURSES.find(x=>x[0]===c.v);
+    const entry=CURSES.find(x=>x[0]===c.v);
+    if(!entry)return;
+    const[name,,text,o]=entry;
     if(name==='Gilded Inquiry'){G.gildPick=true;log('Hider casts the Curse of the Gilded Inquiry.');return}
     if(o.emptyMind){
       if(G.deck.length<3&&G.discard.length)G.deck.push(...shuffle(G.discard.splice(0)));

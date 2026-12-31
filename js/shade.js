@@ -2,7 +2,8 @@
 // Uses a dedicated shadePane (zIndex 350, above MapLibre GL basePane 150 & rail tilePane 200, below markers 400+).
 // Computed shading specs are persisted to BOTH localStorage and the cloud (MQTT retained + Firebase RTDB + BroadcastChannel)
 // so reopening or switching devices retrieves shading instantaneously without recalculating Overpass/Nominatim queries.
-const LINES={'High-speed train line':'["railway"="rail"]["highspeed"="yes"]','Coastline':'["natural"="coastline"]',
+const SHADE_VER=2; // bumped whenever OSM filters or geometry logic changes so stale cloud/local caches auto-recompute
+const LINES=typeof MEAS_LINES!=='undefined'?MEAS_LINES:{'High-speed train line':'["railway"="rail"]["highspeed"="yes"]','Coastline':'["natural"="coastline"]',
  'International border':'["boundary"="administrative"]["admin_level"="2"]["maritime"!="yes"]',
  '1st administrative border':'["boundary"="administrative"]["admin_level"="4"]["maritime"!="yes"]',
  '2nd administrative border':'["boundary"="administrative"]["admin_level"="5"]["maritime"!="yes"]',
@@ -216,7 +217,7 @@ function buildWithinGrid(ds,ptsList,linesList){
     const y=Math.floor(p[0]/dy), x=Math.floor(p[1]/dx);
     for(let a=-1;a<2;a++)for(let b=-1;b<2;b++){
       const segs=grid.get((y+a)+','+(x+b));if(!segs)continue;
-      for(let i=0;i<segs.length;i++)if(far(p,{geometry:segs[i]})<=ds)return true;
+      for(let i=0;i<segs.length;i++)if(far(p,{geometry:segs[i]})<ds)return true;
     }
     return false;
   };
@@ -231,8 +232,14 @@ function compileShadeSpec(spec){
     return p=>{if(km(p,s)>r)return false;let best,d=Infinity;for(let i=0;i<pts.length;i++){const x=km(p,pts[i]);if(x<d){d=x;best=pts[i][2]}}return best===ans};
   }
   if(spec.t==='mplace'){
-    const{F,R,yes,o}=spec;
-    return p=>{const d=km(p,F);if(d>R/2)return!yes;for(let i=0;i<o.length;i++)if(km(p,o[i])<d)return!yes;return yes};
+    const{F,R,yes,o,trunc}=spec;
+    return p=>{
+      const d=km(p,F);
+      for(let i=0;i<o.length;i++)if(km(p,o[i])<d)return!yes;
+      if(d<=R/2&&!trunc)return yes;
+      // Beyond R/2 (or if truncated) with no closer known feature: uncertain, never falsely shade
+      return true;
+    };
   }
   if(spec.t==='tline'){
     const{yes,pts}=spec;
@@ -245,11 +252,15 @@ function compileShadeSpec(spec){
   }
   if(spec.t==='gbland'){
     const{yes}=spec;
-    return p=>pointInPoly(p,GB_MAINLAND_POLY)===yes;
+    const coast=[BUILTIN_LINES.Coastline[0]];
+    return p=>{
+      if(distToLines(p,coast)<=5)return true; // coastal safety margin for coarse mainland polygon
+      return pointInPoly(p,GB_MAINLAND_POLY)===yes;
+    };
   }
   if(spec.t==='railst'){
     const{ds,cl}=spec;
-    return p=>(km(p,fastStation(p).ll)<=ds)===cl;
+    return p=>(km(p,fastStation(p).ll)<ds)===cl;
   }
   if(spec.t==='mpts'){
     const{box,ds,cl,pts}=spec;
@@ -303,11 +314,19 @@ function instantRegion(c){
     const r=gbRegion(s);
     return p=>(gbRegion(p)===r)===yes;
   }
+  if(q.cat==='Matching'&&q.label==='Commercial airport'&&typeof nearestAirport==='function'){
+    const code=nearestAirport(s).ap.c;
+    return p=>(nearestAirport(p).ap.c===code)===yes;
+  }
+  if(q.cat==='Measuring'&&q.label==='Commercial airport'&&typeof nearestAirport==='function'){
+    const ds=nearestAirport(s).d, cl=c.label==='Closer';
+    return p=>(nearestAirport(p).d<ds)===cl;
+  }
   if(q.cat==='Measuring'&&BUILTIN_LINES[q.label]){
     const lines=BUILTIN_LINES[q.label];
     const ds=distToLines(s,lines);
     const closerWanted=c.label==='Closer';
-    return p=>(distToLines(p,lines)<=ds)===closerWanted;
+    return p=>(distToLines(p,lines)<ds)===closerWanted;
   }
   if(q.cat==='Tentacle'){
     const m=q.label.match(/^(.*) within (\d+)/);
@@ -344,9 +363,11 @@ async function computeShadeSpec(c){
         if(els.length>=8||R>=300)break;
         R=Math.min(300,R*3);
       }
-      const others=els.filter(e=>e.type+e.id!==key(near)).map(centre).filter(Boolean)
-        .sort((a,b)=>km(a,F)-km(b,F)).slice(0,1200).map(pt=>[r4(pt[0]),r4(pt[1])]);
-      return{t:'mplace',F:[r5(F[0]),r5(F[1])],R,yes,o:others};
+      const allOther=els.filter(e=>e.type+e.id!==key(near)).map(centre).filter(Boolean)
+        .sort((a,b)=>km(a,F)-km(b,F));
+      const trunc=allOther.length>1500;
+      const others=allOther.slice(0,1500).map(pt=>[r4(pt[0]),r4(pt[1])]);
+      return{t:'mplace',F:[r5(F[0]),r5(F[1])],R,yes,o:others,trunc};
     }
     if(q.label==='Transit line'){
       if(String(c.ride||'').startsWith('osm:'))return{t:'none'};
@@ -373,7 +394,7 @@ async function computeShadeSpec(c){
   if(!f)return{t:'none'};
   const isHS=q.label==='High-speed train line', isWater=q.label==='Body of water', isReg2=q.label==='2nd administrative border', isRailSt=q.label==='Rail station';
   const type=(isHS||isWater||isReg2)?'way':'nwr';
-  const nearShape=isHS?'geom':'center';
+  const nearShape=(isHS||isWater)?'geom':'center';
   const cl=c.label==='Closer';
   let ds;
   try{
@@ -384,24 +405,34 @@ async function computeShadeSpec(c){
   }
   const rare=/airport|zoo|aquarium|amusement|consulate|high-speed/i.test(q.label);
   const isDense=isWater||q.label==='Park'||q.label==='Mountain';
-  const maxW=isWater?45:isDense?55:isRailSt?75:90;
-  const minW=isDense?12:22;
+  const maxW=isWater?32:isDense?55:isRailSt?75:90;
+  const minW=isWater?10:isDense?12:22;
   let w=Math.min(maxW,Math.max(minW,ds*3));
-  let box=isHS?[49.8,-6.5,57.5,1.9]:rare?[49.8,-8.7,61,1.9]:[s[0]-w/111,s[1]-w/65,s[0]+w/111,s[1]+w/65];
-  box=box.map(r4);
-  const boxShape=isHS?'geom':'center';
+  // Pad the OSM fetch box outward by ds + 1 km so no feature just outside the box can be missed inside evalBox!
+  const makeBoxes=span=>{
+    if(isHS||rare){
+      const evalB=[49.8,-8.7,61,1.9];
+      const padKm=Math.min(180,ds+2), dLat=padKm/111, dLon=padKm/55;
+      return{evalB:evalB.map(r4),fetchB:[evalB[0]-dLat,evalB[1]-dLon,evalB[2]+dLat,evalB[3]+dLon].map(r4)};
+    }
+    const evalB=[s[0]-span/111,s[1]-span/65,s[0]+span/111,s[1]+span/65];
+    const padKm=ds+1, dLat=padKm/111, dLon=padKm/55;
+    return{evalB:evalB.map(r4),fetchB:[evalB[0]-dLat,evalB[1]-dLon,evalB[2]+dLat,evalB[3]+dLon].map(r4)};
+  };
+  let {evalB:box,fetchB}=makeBoxes(w);
+  const boxShape=(isHS||isWater)?'geom':'center';
   let els;
   try{
-    els=await osm(`${type}${f}(${box});out ${boxShape};`);
+    els=await osm(`${type}${f}(${fetchB});out ${boxShape};`);
   }catch(e){
     if(isHS){
-      els=await osm(`${type}${f}(${box});out center;`);
+      els=await osm(`${type}${f}(${fetchB});out center;`);
     }else if(isRailSt){
       return{t:'railst',ds:+km(s,station(s).ll).toFixed(4),cl};
-    }else if(!rare&&w>14){
-      w=Math.max(8,Math.min(w/2,Math.max(10,ds*2.5)));
-      box=[s[0]-w/111,s[1]-w/65,s[0]+w/111,s[1]+w/65].map(r4);
-      els=await osm(`${type}${f}(${box});out center;`);
+    }else if(!rare&&w>10){
+      w=Math.max(6,Math.min(w/2,Math.max(8,ds*2)));
+      ({evalB:box,fetchB}=makeBoxes(w));
+      els=await osm(`${type}${f}(${fetchB});out ${boxShape};`);
     }else throw e;
   }
   const hasGeom=els.some(e=>e.geometry?.length>1);
@@ -414,24 +445,22 @@ async function computeShadeSpec(c){
       for(const pt of pts)if(pt?.lat!=null&&pt?.lon!=null)clean.push([r4(pt.lat),r4(pt.lon)]);
       if(clean.length){rawLines.push(clean);totalPts+=clean.length}
     }
-    if(totalPts<=1100){
+    if(totalPts<=1600){
       return{t:'mlines',box,ds:+ds.toFixed(4),cl,lines:rawLines};
     }
-    // Simplify polylines or rasterize to compact 9 KB bitmask
     const within=buildWithinGrid(ds,null,rawLines);
-    return{t:'mask',box,w:224,h:224,cl,b64:encodeMask(box,within,224,224)};
+    return{t:'mask',box,w:288,h:288,cl,b64:encodeMask(box,within,288,288)};
   }
   const pts=[];
   for(const e of els){
     const pt=centre(e);
     if(pt)pts.push([r4(pt[0]),r4(pt[1])]);
   }
-  if(pts.length<=1200){
+  if(pts.length<=2000){
     return{t:'mpts',box,ds:+ds.toFixed(4),cl,pts};
   }
-  // Too many raw points for compact JSON — encode exact spatial grid into a tiny 224x224 bitmask (~8.4 KB)
   const within=buildWithinGrid(ds,pts,null);
-  return{t:'mask',box,w:224,h:224,cl,b64:encodeMask(box,within,224,224)};
+  return{t:'mask',box,w:288,h:288,cl,b64:encodeMask(box,within,288,288)};
 }
 
 // =========================================================================
@@ -439,6 +468,7 @@ async function computeShadeSpec(c){
 // =========================================================================
 const clueKey=c=>[c.id,c.from?.join(','),c.to?.join(','),c.r||'',c.ride||'',c.label].join('|');
 const readyRegions=new Map(), queuedKeys=new Set(), failedReasons=new Map(), savedSpecs=new Map(), shadeSource=new Map();
+const shadeIntegrityErrors=new Map(), shadeRechecked=new Set(), shadeRechecking=new Set(), mutedShadeKeys=new Set(), reportedShadeErrors=new Set();
 const workQueue=[];
 let tests=[], shadeKey='', shadeLayer=null, shadeWorking=false, autoRetryTimer=null, autoRetriedKey='', shadeOpen=false;
 let shadeCloudWaiters=[];
@@ -460,7 +490,7 @@ function initShadeCache(){
     const parsed=JSON.parse(raw);
     if(!parsed?.items||typeof parsed.items!=='object')return;
     for(const item of Object.values(parsed.items)){
-      if(item?.gid&&item?.k&&item?.spec){
+      if(item?.gid&&item?.k&&item?.spec&&item.sv===SHADE_VER){
         savedSpecs.set(item.gid+'|'+item.k,item);
       }
     }
@@ -468,6 +498,7 @@ function initShadeCache(){
 }
 function clearShadeStorage(){
   savedSpecs.clear();readyRegions.clear();queuedKeys.clear();failedReasons.clear();shadeSource.clear();
+  shadeIntegrityErrors.clear();shadeRechecked.clear();shadeRechecking.clear();mutedShadeKeys.clear();reportedShadeErrors.clear();
   workQueue.length=0;shadeKey='';
   const sk=shadeStoreKey();
   if(sk)try{localStorage.removeItem(sk)}catch{}
@@ -484,7 +515,7 @@ function getLocalShadeItems(){
   return out;
 }
 function onCloudShade(item){
-  if(!item||item.cleared||!item.gid||!item.k||!item.spec)return;
+  if(!item||item.cleared||!item.gid||!item.k||!item.spec||item.sv!==SHADE_VER)return;
   const gk=item.gid+'|'+item.k;
   const had=savedSpecs.has(gk);
   savedSpecs.set(gk,item);
@@ -552,7 +583,10 @@ function updateShadeStatus(){
         shaded++;
         const src=shadeSource.get(k);
         const tag=src==='cloud'?' <span class="mut">(cloud)</span>':src==='local'?' <span class="mut">(saved)</span>':'';
-        rows.push(`<li><b>✓</b> ${esc(clueShortName(c))}${tag}</li>`);
+        const ie=typeof ROLE!=='undefined'&&ROLE==='H'?shadeIntegrityErrors.get(k):null;
+        const mu=mutedShadeKeys.has(k)?' <span class="mut">(hidden)</span>':'';
+        if(ie)rows.push(`<li class="shade-err"><b>⚠</b> ${esc(clueShortName(c))} — ${esc(ie.reason)}</li>`);
+        else rows.push(`<li><b>✓</b> ${esc(clueShortName(c))}${tag}${mu}</li>`);
       }else rows.push(`<li class="mut"><b>—</b> ${esc(clueShortName(c))} (not mappable)</li>`);
     }else if(queuedKeys.has(k)){
       pending++;
@@ -565,10 +599,16 @@ function updateShadeStatus(){
       rows.push(`<li><b>…</b> ${esc(clueShortName(c))}</li>`);
     }
   }
+  const intErrs=typeof ROLE!=='undefined'&&ROLE==='H'?shadeIntegrityErrors.size:0;
+  const rechk=typeof ROLE!=='undefined'&&ROLE==='H'?shadeRechecking.size:0;
   shadeEl.hidden=false;
-  shadeEl.className='shade-status'+(failed?' shade-has-err':pending?' shade-loading':' shade-ok');
+  shadeEl.className='shade-status'+(failed||intErrs?' shade-has-err':pending||rechk?' shade-loading':' shade-ok');
   let head='';
-  if(pending>0){
+  if(rechk>0){
+    head=`<span>Rechecking hiding-area shade…</span>`;
+  }else if(intErrs>0){
+    head=`<span>⚠ Shade error (${intErrs} shades hiding area)</span><button id="recheckShadeBtn">Recheck</button>`;
+  }else if(pending>0){
     const waitingCloud=typeof cloudChecked!=='undefined'&&!cloudChecked;
     head=waitingCloud?`<span>Loading saved shading from cloud…</span>`:`<span>Shading: ${shaded} active · ${pending} loading…</span>`;
   }else if(failed>0)head=`<span>Shading: ${shaded} active · ${failed} failed</span><button id="retryShade">Retry</button>`;
@@ -580,6 +620,8 @@ function updateShadeStatus(){
     for(const c of clues)failedReasons.delete(clueKey(c));
     autoRetriedKey='';shadeKey='';shade();
   };
+  const rcb=$('recheckShadeBtn');
+  if(rcb)rcb.onclick=()=>recheckAllShadeErrors();
   const tb=$('toggleShadeList');
   if(tb)tb.onclick=()=>{shadeOpen=!shadeOpen;updateShadeStatus()};
 }
@@ -613,10 +655,185 @@ function ensureShadePane(){
   return p;
 }
 function applyShade(){
-  tests=(G?.clues||[]).map(c=>readyRegions.get(clueKey(c))).filter(Boolean);
+  tests=(G?.clues||[]).filter(c=>!mutedShadeKeys.has(clueKey(c))).map(c=>readyRegions.get(clueKey(c))).filter(Boolean);
   ensureShadePane();
   if(!shadeLayer)shadeLayer=new Shade({pane:'shadePane',zIndex:10}).addTo(map);
   else shadeLayer.redraw();
+  checkHidingAreaIntegrity();
+}
+
+// Hiding-Area Shading Integrity Watchdog (Hider only — never leaks Hider location to Seeker).
+// If any active clue (excluding pre-Move clues or curse-affected clues) shades the Hider's spot or entire hiding zone,
+// automatically clears caches, re-verifies the truthful answer & recomputes shading once, and reports an error if it still conflicts.
+function hidingZoneSamples(){
+  if(!G?.hide?.ll||!G?.zone?.ll)return[];
+  const pts=[G.hide.ll,G.zone.ll], zc=G.zone.ll, r=Math.max(0.25,(G.zoneR||2));
+  const cosL=Math.max(0.2,Math.cos(zc[0]*Math.PI/180));
+  for(const frac of [0.45,0.85]){
+    const rad=r*frac;
+    for(let a=0;a<360;a+=45){
+      const th=a*Math.PI/180;
+      pts.push([zc[0]+(rad/111.32)*Math.cos(th),zc[1]+(rad/(111.32*cosL))*Math.sin(th)]);
+    }
+  }
+  return pts;
+}
+function isClueSubjectToIntegrityCheck(c){
+  if(!c||c.curseAffected)return false;
+  if(G?.movedAt&&c.at&&c.at<G.movedAt)return false;
+  return true;
+}
+async function verifyClueAnswerTruth(c,hSpot){
+  const q=RULE[c?.id];
+  if(!q||!hSpot||!validLL(c.from))return null;
+  try{
+    if(q.cat==='Radar')return km(hSpot,c.from)<=c.r?'Yes':'No';
+    if(q.cat==='Thermometer'&&validLL(c.to))return miles(hSpot,c.to)<miles(hSpot,c.from)?'Hotter':'Colder';
+    if(typeof q.ans==='function')return await q.ans({h:hSpot,s:c.from,ride:c.ride});
+  }catch(e){return null}
+  return null;
+}
+async function recheckClueIntegrity(c,k,manual){
+  if(shadeRechecking.has(k))return;
+  shadeRechecking.add(k);
+  shadeRechecked.add(k);
+  const gid=currentGid(), checkPt=(G?.clueHPos?.[k])||G?.hide?.ll;
+  if(manual){shadeIntegrityErrors.delete(k);mutedShadeKeys.delete(k)}
+  updateShadeStatus();
+  if(typeof render==='function')render(true);
+  try{
+    // Clear cached OSM / Nominatim / local shade state so we truly recheck from fresh data
+    if(gid)savedSpecs.delete(gid+'|'+k);
+    readyRegions.delete(k);
+    if(typeof osmCache!=='undefined')osmCache.clear();
+    if(typeof nomCache!=='undefined')nomCache.clear();
+    const quick=instantRegion(c);
+    let fn=null;
+    if(quick!==undefined){
+      fn=quick||null;
+      readyRegions.set(k,fn);
+      shadeSource.set(k,'instant');
+    }else{
+      const spec=await computeShadeSpec(c);
+      fn=compileShadeSpec(spec)||null;
+      readyRegions.set(k,fn);
+      shadeSource.set(k,'computed');
+      if(gid){
+        const item={gid,k,sv:SHADE_VER,spec,ts:typeof utcNow==='function'?utcNow():Date.now()};
+        savedSpecs.set(gid+'|'+k,item);
+        persistLocalShades();
+        if(typeof cloudPushShade==='function')cloudPushShade(shadeId(k),item,true);
+      }
+    }
+    const stillShadesSpot=!!(fn&&checkPt&&!fn(checkPt));
+    const samples=hidingZoneSamples();
+    const stillShadesAll=!!(fn&&samples.length&&samples.every(pt=>{try{return!fn(pt)}catch{return false}}));
+    if(!stillShadesSpot&&!stillShadesAll){
+      shadeIntegrityErrors.delete(k);
+      mutedShadeKeys.delete(k);
+      if(typeof log==='function')log(`Shading auto-rechecked and fixed for “${clueShortName(c)}” (was shading your hiding area).`,true);
+    }else{
+      const freshAns=checkPt?await verifyClueAnswerTruth(c,checkPt):null;
+      const ansMismatch=!!(freshAns&&freshAns!==c.label);
+      const reason=ansMismatch
+        ?`Rechecked answer is “${freshAns}” (clue recorded “${c.label}”) — shading excludes your hiding spot.`
+        :`Shading still covers your hiding ${stillShadesAll?'zone':'spot'} after full recheck (recorded answer “${c.label}”${freshAns?`, rechecked “${freshAns}”`:''}).`;
+      const errObj={k,name:clueShortName(c),reason,ansMismatch,freshAns:freshAns||'',recorded:c.label};
+      shadeIntegrityErrors.set(k,errObj);
+      console.error('[Shading Integrity Error]',errObj);
+      if(!reportedShadeErrors.has(k)){
+        reportedShadeErrors.add(k);
+        if(typeof log==='function')log(`ERROR: Shading integrity conflict on “${errObj.name}” — ${reason}`,true);
+      }
+    }
+  }catch(e){
+    const errObj={k,name:clueShortName(c),reason:`Recheck failed (${e?.message||'network error'}) while hiding area was shaded.`,ansMismatch:false,freshAns:'',recorded:c.label};
+    shadeIntegrityErrors.set(k,errObj);
+    console.error('[Shading Integrity Recheck Error]',errObj,e);
+  }finally{
+    shadeRechecking.delete(k);
+    applyShade();
+    updateShadeStatus();
+    if(typeof render==='function')render(true);
+  }
+}
+function checkHidingAreaIntegrity(){
+  if(typeof ROLE==='undefined'||ROLE!=='H'||!G||G.phase!=='seek'||G.over||G.moveUntil||!G.hide?.ll||!G.zone?.ll)return;
+  const activeKeys=new Set((G.clues||[]).map(clueKey));
+  for(const k of [...shadeIntegrityErrors.keys()])if(!activeKeys.has(k))shadeIntegrityErrors.delete(k);
+  const samples=hidingZoneSamples();
+  let uiChanged=false;
+  for(const c of (G.clues||[])){
+    if(!isClueSubjectToIntegrityCheck(c))continue;
+    const k=clueKey(c);
+    if(mutedShadeKeys.has(k))continue;
+    const fn=readyRegions.get(k);
+    if(!fn)continue;
+    const checkPt=(G.clueHPos?.[k])||G.hide.ll;
+    let spotOut=false;
+    try{spotOut=!fn(checkPt)}catch{}
+    let zoneAllOut=false;
+    if(!spotOut&&samples.length){
+      zoneAllOut=samples.every(pt=>{try{return!fn(pt)}catch{return false}});
+    }
+    if(spotOut||zoneAllOut){
+      if(!shadeRechecked.has(k)&&!shadeRechecking.has(k)){
+        recheckClueIntegrity(c,k,false);
+      }else if(!shadeRechecking.has(k)&&!shadeIntegrityErrors.has(k)){
+        const reason=`Shading covers your hiding ${zoneAllOut?'zone':'spot'} (answer: “${c.label}”).`;
+        shadeIntegrityErrors.set(k,{k,name:clueShortName(c),reason,ansMismatch:false,freshAns:'',recorded:c.label});
+        console.error('[Shading Integrity Error]',c,reason);
+        if(!reportedShadeErrors.has(k)){
+          reportedShadeErrors.add(k);
+          if(typeof log==='function')log(`ERROR: Shading integrity conflict on “${clueShortName(c)}” — ${reason}`,true);
+        }
+        uiChanged=true;
+      }
+    }else if(shadeIntegrityErrors.has(k)){
+      shadeIntegrityErrors.delete(k);
+      uiChanged=true;
+    }
+  }
+  // Combined multi-clue check: even if no single clue shaded the spot on its own, verify the hiding zone isn't completely shaded out by combined post-Move clues
+  const postMoveFns=(G.clues||[]).filter(c=>isClueSubjectToIntegrityCheck(c)&&!mutedShadeKeys.has(clueKey(c)))
+    .map(c=>({c,k:clueKey(c),fn:readyRegions.get(clueKey(c))})).filter(x=>x.fn);
+  if(postMoveFns.length>1&&samples.length){
+    const anyClear=samples.some(pt=>postMoveFns.every(x=>{try{return!!x.fn(pt)}catch{return true}}));
+    if(!anyClear){
+      const culprits=postMoveFns.filter(x=>{try{return!x.fn(G.hide.ll)}catch{return false}});
+      for(const x of culprits){
+        if(!shadeRechecked.has(x.k)&&!shadeRechecking.has(x.k))recheckClueIntegrity(x.c,x.k,false);
+      }
+    }
+  }
+  if(uiChanged&&typeof render==='function')render(true);
+}
+function hiderShadeErrorBanner(){
+  if(typeof ROLE==='undefined'||ROLE!=='H')return'';
+  if(shadeRechecking.size){
+    return`<div class="alert" style="border-color:var(--amber)"><b>Rechecking shading…</b><br><span class="mut">A clue shaded your hiding area — automatically re-verifying answer &amp; map data.</span></div>`;
+  }
+  if(!shadeIntegrityErrors.size)return'';
+  const items=[...shadeIntegrityErrors.values()];
+  return`<div class="alert" style="border-color:var(--red)"><b>⚠ Shading Error: your hiding area is shaded</b>
+    <ul style="margin:6px 0 8px;padding-left:18px;font-size:12px">${items.map(e=>`<li><b>${esc(e.name)}</b>: ${esc(e.reason)}</li>`).join('')}</ul>
+    <div class="q" style="margin:0">
+      <button class="btn-h" data-do="recheckshade">Recheck now</button>
+      <button data-do="muteerrshade">Hide faulty shade</button>
+    </div></div>`;
+}
+function recheckAllShadeErrors(){
+  if(typeof ROLE==='undefined'||ROLE!=='H'||!G)return;
+  for(const k of [...shadeIntegrityErrors.keys()]){
+    const c=(G.clues||[]).find(x=>clueKey(x)===k);
+    if(c)recheckClueIntegrity(c,k,true);
+  }
+}
+function muteFaultyShades(){
+  for(const k of shadeIntegrityErrors.keys())mutedShadeKeys.add(k);
+  shadeIntegrityErrors.clear();
+  applyShade();updateShadeStatus();
+  if(typeof render==='function')render(true);
 }
 map.on('baselayerchange',()=>{if(shadeLayer)shadeLayer.redraw()});
 
@@ -647,7 +864,7 @@ async function pumpShadeQueue(){
         shadeSource.set(k,'computed');
         failedReasons.delete(k);
         if(gid){
-          const item={gid,k,spec,ts:typeof utcNow==='function'?utcNow():Date.now()};
+          const item={gid,k,sv:SHADE_VER,spec,ts:typeof utcNow==='function'?utcNow():Date.now()};
           savedSpecs.set(gid+'|'+k,item);
           persistLocalShades();
           if(typeof cloudPushShade==='function')cloudPushShade(shadeId(k),item,true);

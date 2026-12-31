@@ -803,6 +803,8 @@ function buildHiderDoc(g){
     seekStart:g.seekStart||0,
     moveAt:g.moveAt||0,
     moveUntil:g.moveUntil||0,
+    movedAt:g.movedAt||0,
+    clueHPos:g.clueHPos||{},
     pH:{
       pos:roundLL(g.p.H.pos),
       from:roundLL(g.p.H.from),

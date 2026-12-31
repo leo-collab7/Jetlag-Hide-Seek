@@ -38,7 +38,9 @@ const BUILTIN_LINES={
     [[55.9,-6.16],[55.64,-6.04],[55.58,-6.36],[55.81,-6.5],[55.9,-6.16]],
     [[58.51,-6.26],[58.18,-6.15],[57.75,-6.85],[57.15,-7.3],[56.8,-7.64],[57.85,-7.1],[58.25,-6.95],[58.51,-6.26]],
     [[59.15,-3.05],[58.95,-2.72],[58.88,-3.25],[59.12,-3.35],[59.15,-3.05]],
-    [[60.62,-1.35],[60.15,-1.12],[59.85,-1.28],[60.25,-1.55],[60.62,-1.35]]
+    [[60.62,-1.35],[60.15,-1.12],[59.85,-1.28],[60.25,-1.55],[60.62,-1.35]],
+    // Northern Ireland & Ireland coastline (for NI Measuring: Coastline accuracy)
+    [[55.12,-7.30],[55.20,-6.65],[55.24,-6.15],[55.02,-5.96],[54.85,-5.80],[54.68,-5.70],[54.60,-5.92],[54.66,-5.67],[54.52,-5.50],[54.35,-5.54],[54.21,-5.89],[54.09,-6.16],[53.72,-6.24],[53.35,-6.15],[52.25,-6.33],[51.85,-8.30],[52.65,-9.50],[53.27,-9.05],[54.28,-8.60],[55.05,-8.35],[55.35,-7.35],[55.12,-7.30]]
   ]
 };
 // Shared internal borders between England's 9 Regions (ITL1 / admin_level=5)
@@ -236,13 +238,24 @@ function osm(query){
   osmCache.set(query,p);
   return p;
 }
-// km from a point to a mapped thing (its icon, line or outline)
+// km from a point to a mapped thing (its icon, line or outline).
+// Handles OSM relations returned by `out center;` (whose members have no geometry) via el.center,
+// and uses exact km() haversine for point features so answering & shading agree to the metre.
 function far(ll,el){
+  if(!el)return Infinity;
+  const memParts=Array.isArray(el.members)?el.members.map(m=>m.geometry).filter(g=>Array.isArray(g)&&g.length):[];
+  const hasGeom=(Array.isArray(el.geometry)&&el.geometry.length>1)||memParts.length>0;
+  if(!hasGeom){
+    const pt=el.center||(el.geometry&&el.geometry[0])||el;
+    return pt&&pt.lat!=null&&pt.lon!=null?km(ll,[pt.lat,pt.lon]):Infinity;
+  }
   const k=Math.cos(ll[0]*Math.PI/180), xy=p=>[(p.lon-ll[1])*111.32*k,(p.lat-ll[0])*111.32];
-  const parts=el.members?el.members.map(m=>m.geometry||[]):[el.geometry||[el.center||el]];
+  const parts=memParts.length?memParts:[el.geometry];
   let best=Infinity;
   for(const part of parts)for(let i=0;i<part.length;i++){
-    const a=xy(part[i]), b=xy(part[i+1]||part[i]), dx=b[0]-a[0], dy=b[1]-a[1];
+    const pA=part[i], pB=part[i+1]||pA;
+    if(pA?.lat==null||pB?.lat==null)continue;
+    const a=xy(pA), b=xy(pB), dx=b[0]-a[0], dy=b[1]-a[1];
     const t=Math.max(0,Math.min(1,-(a[0]*dx+a[1]*dy)/(dx*dx+dy*dy||1)));
     best=Math.min(best,Math.hypot(a[0]+t*dx,a[1]+t*dy));
   }
@@ -270,15 +283,121 @@ const line=(filter,shape='geom')=>closer(async ll=>(await nearest(ll,filter,shap
 const border=level=>line(`["boundary"="administrative"]["admin_level"="${level}"]["maritime"!="yes"]`);
 const builtinCloser=name=>closer(async ll=>distToLines(ll,BUILTIN_LINES[name]));
 
+// Verified active scheduled commercial passenger airports (GB, NI, Ireland, Crown Dependencies & near-continent).
+// Excludes closed airports (Manston MSE, Doncaster Sheffield DSA, Plymouth PLH), GA/private airfields
+// (Bembridge BBP, Sandown IOW, Lydd LYX, Shoreham ESH, Biggin Hill BQH, Farnborough FAB, Oxford OXF, Cambridge CBG, Carlisle CAX) & military bases.
+const COMMERCIAL_AIRPORTS=`LHR|London Heathrow|51.4700|-0.4543
+LGW|London Gatwick|51.1537|-0.1821
+STN|London Stansted|51.8850|0.2350
+LTN|London Luton|51.8747|-0.3683
+LCY|London City|51.5053|0.0553
+SEN|London Southend|51.5714|0.6956
+MAN|Manchester|53.3537|-2.2750
+BHX|Birmingham|52.4539|-1.7480
+BRS|Bristol|51.3827|-2.7191
+NCL|Newcastle|55.0375|-1.6917
+LPL|Liverpool John Lennon|53.3336|-2.8497
+EMA|East Midlands|52.8311|-1.3281
+LBA|Leeds Bradford|53.8659|-1.6606
+SOU|Southampton|50.9503|-1.3568
+BOH|Bournemouth|50.7800|-1.8425
+EXT|Exeter|50.7344|-3.4139
+NQY|Cornwall Airport Newquay|50.4406|-4.9954
+NWI|Norwich|52.6758|1.2828
+MME|Teesside International|54.5092|-1.4294
+HUY|Humberside|53.5744|-0.3508
+LEQ|Land's End|50.1028|-5.6706
+ISC|St Mary's (Isles of Scilly)|49.9133|-6.2917
+CWL|Cardiff|51.3967|-3.3433
+EDI|Edinburgh|55.9500|-3.3725
+GLA|Glasgow|55.8719|-4.4331
+PIK|Glasgow Prestwick|55.5094|-4.5867
+ABZ|Aberdeen|57.2019|-2.1978
+INV|Inverness|57.5425|-4.0475
+DND|Dundee|56.4525|-3.0258
+SYY|Stornoway|58.2156|-6.3311
+KOI|Kirkwall|58.9578|-2.9050
+LSI|Sumburgh|59.8789|-1.2956
+BEB|Benbecula|57.4811|-7.3628
+BRR|Barra|57.0228|-7.4431
+TRE|Tiree|56.4992|-6.8692
+ILY|Islay|55.6819|-6.2567
+CAL|Campbeltown|55.4372|-5.6864
+WIC|Wick John O'Groats|58.4589|-3.0931
+OBN|Oban|56.4635|-5.3997
+COL|Coll|56.6019|-6.6178
+CSA|Colonsay|56.0575|-6.2431
+WRY|Westray|59.3503|-2.9500
+PPW|Papa Westray|59.3517|-2.9003
+NDY|Sanday|59.2503|-2.5767
+SOY|Stronsay|59.1553|-2.6414
+EOI|Eday|59.1906|-2.7722
+NRL|North Ronaldsay|59.3675|-2.4344
+LWK|Tingwall|60.1922|-1.2436
+FIE|Fair Isle|59.5358|-1.6281
+FOA|Foula|60.1217|-2.0631
+BFS|Belfast International|54.6575|-6.2158
+BHD|George Best Belfast City|54.6181|-5.8725
+LDY|City of Derry|55.0428|-7.1611
+DUB|Dublin|53.4213|-6.2701
+ORK|Cork|51.8413|-8.4911
+SNN|Shannon|52.7020|-8.9248
+NOC|Ireland West Knock|53.9103|-8.8185
+CFN|Donegal|55.0442|-8.3410
+IOM|Isle of Man|54.0833|-4.6239
+JER|Jersey|49.2079|-2.1955
+GCI|Guernsey|49.4350|-2.6020
+ACI|Alderney|49.7061|-2.2147
+LIL|Lille|50.5619|3.0894
+CDG|Paris Charles de Gaulle|49.0097|2.5479
+BVA|Paris Beauvais|49.4544|2.1128
+OST|Ostend-Bruges|51.1989|2.8622
+BRU|Brussels|50.9014|4.4844
+RTM|Rotterdam The Hague|51.9569|4.4372
+AMS|Amsterdam Schiphol|52.3086|4.7639
+CFR|Caen-Carpiquet|49.1733|-0.4500
+DOL|Deauville|49.3653|0.1543
+BES|Brest Bretagne|48.4479|-4.4185
+RNS|Rennes|48.0695|-1.7348
+SVG|Stavanger|58.8767|5.6378
+BGO|Bergen|60.2934|5.2181`.split('\n').map(r=>{const[c,n,a,o]=r.split('|');return{c,n,ll:[+a,+o]}});
+function nearestAirport(ll){
+  let best=null, bd=Infinity;
+  for(let i=0;i<COMMERCIAL_AIRPORTS.length;i++){
+    const a=COMMERCIAL_AIRPORTS[i], d=km(ll,a.ll);
+    if(d<bd){bd=d;best=a}
+  }
+  return{ap:best,d:bd};
+}
+
+const ACTIVE_OSM='["disused"!="yes"]["abandoned"!="yes"]["construction"!="yes"]';
+const MEAS_LINES={
+  'High-speed train line':'["railway"="rail"]["highspeed"="yes"]'+ACTIVE_OSM,
+  'Coastline':'["natural"="coastline"]',
+  'International border':'["boundary"="administrative"]["admin_level"="2"]["maritime"!="yes"]',
+  '1st administrative border':'["boundary"="administrative"]["admin_level"="4"]["maritime"!="yes"]',
+  '2nd administrative border':'["boundary"="administrative"]["admin_level"="5"]["maritime"!="yes"]',
+  'Body of water':'[~"^(natural|waterway)$"~"^(water|river|canal)$"]["name"]'+ACTIVE_OSM,
+  'Rail station':'["railway"~"^(station|halt|tram_stop)$"]["station"!="miniature"]["railway:preserved"!="yes"]'+ACTIVE_OSM
+};
+
 const Q=[];
 const add=(cat,label,note,ans,extra)=>Q.push({id:cat+':'+label,cat,label,note,ans,...extra});
+add('Matching','Commercial airport','Active scheduled commercial passenger airports only (excludes closed, military & private/GA airfields).',same(async ll=>nearestAirport(ll).ap.c));
+add('Measuring','Commercial airport','Active scheduled commercial passenger airports only (excludes closed, military & private/GA airfields).',closer(async ll=>nearestAirport(ll).d));
+
 const PLACES=[
- ['Commercial airport','["aeroway"="aerodrome"]["iata"]','Counts if it has flights (here: has an IATA code).'],
- ['Mountain','["natural"="peak"]'],['Park','["leisure"="park"]'],['Amusement park','["tourism"="theme_park"]'],
- ['Zoo','["tourism"="zoo"]'],['Aquarium','["tourism"="aquarium"]'],
- ['Golf course','["leisure"="golf_course"]','Outdoor only.'],['Museum','["tourism"="museum"]'],
- ['Movie theatre','["amenity"="cinema"]'],['Hospital','["amenity"="hospital"]'],['Library','["amenity"="library"]'],
- ['Foreign consulate','["diplomatic"~"consulate"]["consulate"!~"honorary"]','Excludes honorary consulates.']];
+ ['Mountain','["natural"="peak"]["name"]'+ACTIVE_OSM],
+ ['Park','["leisure"="park"]["access"!~"^(private|no)$"]'+ACTIVE_OSM],
+ ['Amusement park','["tourism"="theme_park"]'+ACTIVE_OSM],
+ ['Zoo','["tourism"="zoo"]["zoo"!~"^(enclosure|aviary|birds)$"]'+ACTIVE_OSM],
+ ['Aquarium','["tourism"="aquarium"]'+ACTIVE_OSM],
+ ['Golf course','["leisure"="golf_course"]["golf"!="miniature"]'+ACTIVE_OSM,'Outdoor only.'],
+ ['Museum','["tourism"="museum"]'+ACTIVE_OSM],
+ ['Movie theatre','["amenity"="cinema"]'+ACTIVE_OSM],
+ ['Hospital','["amenity"="hospital"]["healthcare"!="veterinary"]'+ACTIVE_OSM],
+ ['Library','["amenity"="library"]'+ACTIVE_OSM],
+ ['Foreign consulate','["diplomatic"~"consulate"]["consulate"!~"honorary"]'+ACTIVE_OSM,'Excludes honorary consulates.']];
 for(const[label,filter,note='Measured to the map icon.']of PLACES){
   add('Matching',label,note,same(async ll=>key(await nearest(ll,filter))));
   add('Measuring',label,note,closer(async ll=>(await nearest(ll,filter)).d));
@@ -310,16 +429,16 @@ add('Matching','2nd administrative division','Region (Regions of England; none i
 add('Matching','Landmass','One piece of land unbroken by water.',
   same(async ll=>(await areas(ll,'["place"~"^(island|islet)$"]')).map(a=>a.tags?.name).find(n=>n&&n!=='Great Britain')||'Great Britain'));
 
-add('Measuring','High-speed train line','Dedicated or upgraded high-speed track.',line('["railway"="rail"]["highspeed"="yes"]'));
-add('Measuring','Rail station','Heavy rail, light rail, metro or subway.',closer(async ll=>{
-  try{return(await nearest(ll,'["railway"~"^(station|halt|tram_stop)$"]')).d}
+add('Measuring','High-speed train line','Dedicated or upgraded high-speed track.',line(MEAS_LINES['High-speed train line']));
+add('Measuring','Rail station','Active heavy rail, light rail, metro or tram station (excludes closed, miniature & heritage-only).',closer(async ll=>{
+  try{return(await nearest(ll,MEAS_LINES['Rail station'])).d}
   catch{return km(ll,station(ll).ll)}
 }));
 add('Measuring','International border','Enclaves count.',builtinCloser('International border'));
 add('Measuring','1st administrative border','Country borders (England–Scotland & England–Wales).',builtinCloser('1st administrative border'));
 add('Measuring','2nd administrative border','Region borders (England’s 9 regions & country borders).',builtinCloser('2nd administrative border'));
 add('Measuring','Sea level','Compares altitude.',async({h,s})=>{const j=await json(`https://api.open-meteo.com/v1/elevation?latitude=${h[0]},${s[0]}&longitude=${h[1]},${s[1]}`);return Math.abs(j.elevation[0])<Math.abs(j.elevation[1])?'Closer':'Further'});
-add('Measuring','Body of water','Any named water except pools.',closer(async ll=>(await nearest(ll,'[~"^(natural|waterway)$"~"^(water|river|canal)$"]["name"]','geom','way')).d));
+add('Measuring','Body of water','Any named water except pools.',closer(async ll=>(await nearest(ll,MEAS_LINES['Body of water'],'geom','way')).d));
 add('Measuring','Coastline','Land meeting the sea or a wide tidal waterway.',builtinCloser('Coastline'));
 
 for(const r of[.5,1,2,5,10,15,40,80,160])add('Radar',r<1?'500 m':r+' km','Checks the hider’s exact spot.',null,{r});
@@ -346,8 +465,9 @@ for(const m of[1,5,15,75])add('Thermometer',m+' km','Travel this far in a straig
  ['5 buildings','Bottom up to four storeys (Street View).']]
  .forEach(([label,note,extra])=>add('Photo',label,note,null,extra));
 
-for(const[label,range,filter]of[['Museums',2,'["tourism"="museum"]'],['Libraries',2,'["amenity"="library"]'],['Movie theatres',2,'["amenity"="cinema"]'],['Hospitals',2,'["amenity"="hospital"]'],
- ['Metro lines',25,'["route"="subway"]'],['Zoos',25,'["tourism"="zoo"]'],['Aquariums',25,'["tourism"="aquarium"]'],['Amusement parks',25,'["tourism"="theme_park"]']])
+const _pf=name=>PLACES.find(x=>x[0]===name)?.[1]||'';
+for(const[label,range,filter]of[['Museums',2,_pf('Museum')],['Libraries',2,_pf('Library')],['Movie theatres',2,_pf('Movie theatre')],['Hospitals',2,_pf('Hospital')],
+ ['Metro lines',25,'["route"="subway"]'],['Zoos',25,_pf('Zoo')],['Aquariums',25,_pf('Aquarium')],['Amusement parks',25,_pf('Amusement park')]])
   add('Tentacle',`${label} within ${range} km`,'Both players must be within range.',async({h,s})=>{
     if(km(h,s)>range)return'Not within range';
     const metro=label==='Metro lines';
