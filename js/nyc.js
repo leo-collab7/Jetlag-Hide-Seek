@@ -1,4 +1,4 @@
-// New York City Game Mode (Jet Lag Home Game — Medium Scale, All 5 Boroughs)
+// New York City Game Mode (All 5 Boroughs, 72 Questions & 100 Cards)
 // Covers official NYC municipal limits (Manhattan, Brooklyn, Queens, The Bronx, Staten Island).
 // Transit pipelines:
 //  1. MTA Bus Time API (OneBusAway + SIRI StopMonitoring JSON/JSONP) using API key
@@ -851,7 +851,7 @@ function publishedNycRailNear(ll,kind,fromMs){
 }
 
 // =========================================================================
-// Exact Home Game Rules — MEDIUM Size Format (from Spreadsheet)
+// New York City Question Set
 // 72 Questions Total:
 //   Matching (20) + Measuring (21) + Thermometer (3) + Radar (10) + Tentacle (4) + Photo (14)
 // =========================================================================
@@ -861,7 +861,7 @@ const NYC_CATS={
   Thermometer:['I just travelled (at least) … Am I hotter or colder?',5,2,1],
   Radar:['Are you within … of me? Yes or no.',5,2,1],
   Tentacle:['Of all the … within 1 mi (1.6 km) of me, which are you closest to?',5,4,2],
-  Photo:['Send a photo of … (Medium Game: 10 min)',10,1,1]
+  Photo:['Send a photo of … (10 min)',10,1,1]
 };
 
 const NYC_Q=[];
@@ -985,7 +985,7 @@ function initNycQuestions(){
   addN('Measuring','Foreign Consulate','Distance to nearest foreign consulate.',
     closer(async ll=>(await nearest(ll,'["diplomatic"~"consulate"]["consulate"!~"honorary"]'+ACTIVE)).d),{measFilter:'["diplomatic"~"consulate"]["consulate"!~"honorary"]'+ACTIVE});
 
-  // ---- 3. THERMOMETER (3 Medium questions — Draw 2, Pick 1, 5 min) ----
+  // ---- 3. THERMOMETER (3 questions — Draw 2, Pick 1, 5 min) ----
   for(const[m,lbl]of[[0.805,'0.5 mi (805 m)'],[4.828,'3 mi (4.8 km)'],[16.093,'10 mi (16 km)']])
     addN('Thermometer',lbl,'Travel this far in a straight line, then ask hotter or colder.',null,{m,isTherm:true});
 
@@ -994,7 +994,7 @@ function initNycQuestions(){
     addN('Radar',lbl,'Checks the hider’s exact spot.',null,{r,isRadar:true});
   addN('Radar','Choose','Any distance you like (km).',null,{r:0,isRadar:true});
 
-  // ---- 5. TENTACLES (4 Medium & Up questions — Draw 4, Pick 2, 5 min) ----
+  // ---- 5. TENTACLES (4 questions — Draw 4, Pick 2, 5 min) ----
   const nycTents=[
     ['Museums',1.609,'1 mi (1.6 km)','["tourism"="museum"]'+ACTIVE],
     ['Libraries',1.609,'1 mi (1.6 km)','["amenity"="library"]'+ACTIVE],
@@ -1002,7 +1002,7 @@ function initNycQuestions(){
     ['Hospitals',1.609,'1 mi (1.6 km)','["amenity"="hospital"]["healthcare"!="veterinary"]'+ACTIVE]
   ];
   for(const[label,range,rLbl,filter]of nycTents){
-    addN('Tentacle',`${label} within ${rLbl}`,'Medium & Up: Both players must be within 1 mi (1.6 km). Draw 4, Pick 2.',
+    addN('Tentacle',`${label} within ${rLbl}`,'Both players must be within 1 mi (1.6 km). Draw 4, Pick 2.',
       async({h,s})=>{
         if(km(h,s)>range)return'Not within range';
         const x=closest(h,await osm(`nwr(around:${Math.round(range*1000)},${s})${filter};out center;`));
@@ -1010,7 +1010,7 @@ function initNycQuestions(){
       },{isTentacle:true,tentRange:range,tentFilter:filter});
   }
 
-  // ---- 6. PHOTOS (14 Medium questions — 6 All Games + 8 Medium & Up, 10 min, Draw 1) ----
+  // ---- 6. PHOTOS (14 questions — 10 min, Draw 1) ----
   [
     ['A Tree','Must include the entire tree (Street View).'],
     ['The Sky','Point directly up at the sky from your hiding spot (Street View sky).'],
@@ -1030,48 +1030,48 @@ function initNycQuestions(){
 }
 
 // =========================================================================
-// Exact Home Game 100-Card Deck — MEDIUM Size Format (from Spreadsheet)
-// 55 Time Bonuses (Medium: 25×3m, 15×6m, 10×9m, 3×12m, 2×18m)
+// 100-Card NYC Deck
+// 55 Time Bonuses (25×3m, 15×6m, 10×9m, 3×12m, 2×18m)
 // + 21 Power Ups (4×Randomize, 4×Veto, 2×Duplicate, 1×Move [20m], 4×D1D2, 4×D2D3, 2×Expand+1D1)
-// + 24 Curses (Medium scale values, all 24 browser-enforced!)
+// + 24 Browser-Enforced Curses
 // =========================================================================
 const NYC_CURSES=[
   ['Zoologist',{cards:1},'Seekers must verify within 150 m of a mapped zoo, aquarium, park, or nature reserve before asking another question.',{block:'ask',osmCurse:{filter:'[~"^(tourism|leisure|natural)$"~"^(zoo|aquarium|park|nature_reserve|wood|water)$"]',rad:150,label:'zoo, aquarium, park, or nature reserve'}}],
-  ['Unguided Tourist',{off:1},'Medium: Hider picks a spot within 500 ft (152 m) and sends a Street View photo; walk within 40 m before using transit or asking.',{block:'both',tourist:1,touristR:0.152}],
+  ['Unguided Tourist',{off:1},'Hider picks a spot within 500 ft (152 m) and sends a Street View photo; walk within 40 m before using transit or asking.',{block:'both',tourist:1,touristR:0.152}],
   ['Endless Tumble',{die:[5,6]},'Roll a die and land a 5 or 6 before asking another question (3 min cooldown on miss).',{block:'ask',tumble:1}],
   ['Hidden Hangman',{cards:2},'Beat the Hider at 5-letter Hangman before asking or boarding (7 wrong = 10 min wait; clears after 3 losses).',{block:'both',hangman:1}],
   ['Overflowing Chalice',{cards:1},'For the next 3 questions Seekers ask, Hider draws 1 extra card (keeps normal amount).',{chalice:3}],
-  ['Mediocre Travel Agent',{off:1},'Medium: Hider picks a spot within 0.25 mi (402 m) further from Hider; walk within 50 m and stay 5 min before asking.',{block:'ask',mta:1,mtaR:0.402,mtaMins:5}],
+  ['Mediocre Travel Agent',{off:1},'Hider picks a spot within 0.25 mi (402 m) further from Hider; walk within 50 m and stay 5 min before asking.',{block:'ask',mta:1,mtaR:0.402,mtaMins:5}],
   ['Luxury Car',{cards:1},'Seekers must verify within 150 m of a mapped hotel, car dealership, or parking facility before asking another question.',{block:'ask',osmCurse:{filter:'[~"^(tourism|shop|amenity)$"~"^(hotel|car|parking)$"]',rad:150,label:'hotel, car dealership, or parking'}}],
-  ['U-Turn',{wrongWay:1},'Medium: Seekers must disembark current transit at the very next stop (serviced within 30 min).',{uturn:1}],
-  ['Bridge Troll',{farFromHider:1.5},'Medium: Seekers must ask their next question from under / within 80 m of a mapped bridge (Cost: Seeker ≥ 1.5 km away).',{block:'ask',bridge:1}],
-  ['Water Weight',{nearWater:300},'Medium: Walk speed 3.0 km/h; verify within 100 m of a shop/fountain to acquire 2 L of water (or forfeit for +45 min bonus).',{block:'ask',slowWalk:3.0,osmCurse:{filter:'[~"^(shop|amenity)$"~"^(convenience|supermarket|drinking_water|vending_machine)$"]',rad:100,label:'bodega, supermarket, or water fountain'},lemonDrop:45}],
-  ['Jammed Door',{cards:2},'Medium: For 1 hour, roll 2d6 before boarding any subway, bus, train, or ferry; under 7 blocks boarding for 10 min.',{mins:60,jamMins:10}],
+  ['U-Turn',{wrongWay:1},'Seekers must disembark current transit at the very next stop (serviced within 30 min).',{uturn:1}],
+  ['Bridge Troll',{farFromHider:1.5},'Seekers must ask their next question from under / within 80 m of a mapped bridge (Cost: Seeker ≥ 1.5 km away).',{block:'ask',bridge:1}],
+  ['Water Weight',{nearWater:300},'Walk speed 3.0 km/h; verify within 100 m of a shop/fountain to acquire 2 L of water (or forfeit for +45 min bonus).',{block:'ask',slowWalk:3.0,osmCurse:{filter:'[~"^(shop|amenity)$"~"^(convenience|supermarket|drinking_water|vending_machine)$"]',rad:100,label:'bodega, supermarket, or water fountain'},lemonDrop:45}],
+  ['Jammed Door',{cards:2},'For 1 hour, roll 2d6 before boarding any subway, bus, train, or ferry; under 7 blocks boarding for 10 min.',{mins:60,jamMins:10}],
   ['Cairn',{cards:1},'Seekers must verify within 150 m of a mapped park, monument, plaza, or viewpoint before asking another question.',{block:'ask',osmCurse:{filter:'[~"^(leisure|tourism|historic|place)$"~"^(park|viewpoint|monument|memorial|square)$"]',rad:150,label:'park, monument, plaza, or viewpoint'}}],
   ['Urban Explorer',{cards:2},'For the rest of the run, Seekers cannot ask questions while on transit or within 150 m of a transit station.',{urban:1}],
   ['Impressionable Consumer',{free:1},'Seekers must travel ≥ 100 ft (30 m) and verify within 100 m of a mapped shop, mall, or deli before asking.',{block:'ask',osmCurse:{filter:'[~"^(shop|amenity)$"~"^(convenience|department_store|mall|supermarket|clothes|bakery)$"]',rad:100,minTravelKm:0.03,label:'shop, mall, or deli'}}],
-  ['Egg Partner',{cards:2},'Medium: For 40 min, fragile egg caps walking speed at 3.0 km/h and cancelling rides early triggers a 10 min freeze (or drop egg for +45 min Hider bonus).',{egg:1,mins:40,lemonDrop:45}],
+  ['Egg Partner',{cards:2},'For 40 min, fragile egg caps walking speed at 3.0 km/h and cancelling rides early triggers a 10 min freeze (or drop egg for +45 min Hider bonus).',{egg:1,mins:40,lemonDrop:45}],
   ['Distant Cuisine',{off:1},'Seekers must verify within 100 m of a mapped restaurant, café, or diner before asking another question.',{block:'ask',osmCurse:{filter:'["amenity"~"^(restaurant|cafe|fast_food)$"]',rad:100,label:'restaurant or café'}}],
-  ['Right Turn',{cards:1},'Medium: For 40 minutes, Seekers can only turn right at street intersections (180° allowed at dead ends).',{mins:40,rightTurn:1}],
-  ['Labyrinth',{die:[1,3,5]},'Medium: For 20 minutes, roll a die at every street junction to pick which street direction to walk next.',{mins:20,fog:1}],
+  ['Right Turn',{cards:1},'For 40 minutes, Seekers can only turn right at street intersections (180° allowed at dead ends).',{mins:40,rightTurn:1}],
+  ['Labyrinth',{die:[1,3,5]},'For 20 minutes, roll a die at every street junction to pick which street direction to walk next.',{mins:20,fog:1}],
   ['Bird Guide',{cards:1},'Seekers must verify within 150 m of a mapped park, garden, or body of water before asking another question.',{block:'ask',osmCurse:{filter:'[~"^(leisure|natural|waterway)$"~"^(park|garden|water|river|stream)$"]',rad:150,label:'park, garden, or body of water'}}],
   ['Spotty Memory',{bonus:1},'Roll a die to disable 1 question category until a question is asked, then re-rolls a new disabled category for the rest of the run.',{spotty:1}],
   ['Drained Brain',{hand:1},'Permanently ban 3 seeker questions from different categories for the rest of the run.',{ban:1}],
   ['Ransom Note',{cards:1},'Before asking their next question, Seekers must unscramble a 6-letter NYC transit word (3 min cooldown after 3 misses).',{block:'ask',nycRansom:1}],
-  ['Lemon Phylactery',{power:1},'Medium: Seekers must verify within 100 m of a bodega, supermarket, or grocery store before asking (or forfeit for +45 min Hider bonus).',{block:'ask',osmCurse:{filter:'["shop"~"^(convenience|supermarket|greengrocer)$"]',rad:100,label:'bodega, supermarket, or grocery'},lemonDrop:45}],
-  ['Gambler’s Feet',{die:[2,4,6]},'Medium: For 40 minutes, roll 1 die before walking; caps each walk to 50 m × roll.',{mins:40}]
+  ['Lemon Phylactery',{power:1},'Seekers must verify within 100 m of a bodega, supermarket, or grocery store before asking (or forfeit for +45 min Hider bonus).',{block:'ask',osmCurse:{filter:'["shop"~"^(convenience|supermarket|greengrocer)$"]',rad:100,label:'bodega, supermarket, or grocery'},lemonDrop:45}],
+  ['Gambler’s Feet',{die:[2,4,6]},'For 40 minutes, roll 1 die before walking; caps each walk to 50 m × roll.',{mins:40}]
 ];
 
 const NYC_RANSOM_WORDS=['SUBWAY','QUEENS','HARLEM','HUDSON','STATEN','BOWERY','FULTON','PELHAM','INWOOD','HOLLIS','LINDEN','JEROME','DEKALB','BERGEN','NASSAU','CHURCH','PRINCE','SPRING','RECTOR','MORRIS','CORONA','SUTTON','MURRAY','MYRTLE'];
 
 function newNycDeck(){
   const d=[], add=(n,c)=>{while(n--)d.push({...c})};
-  // Exact 55 Time Bonuses (Medium values from spreadsheet: 25×3m, 15×6m, 10×9m, 3×12m, 2×18m)
+  // 55 Time Bonuses (25×3m, 15×6m, 10×9m, 3×12m, 2×18m)
   for(const[n,v]of[[25,3],[15,6],[10,9],[3,12],[2,18]])add(n,{k:'bonus',v});
-  // Exact 21 Power Ups from spreadsheet
+  // 21 Power Ups
   add(4,{k:'random'});add(4,{k:'veto'});add(2,{k:'dup'});add(1,{k:'move'});
   add(4,{k:'swap',v:1});add(4,{k:'swap',v:2});add(2,{k:'expand',v:1});
-  // Exact 24 Medium Home Game Curses
+  // 24 NYC Curses
   NYC_CURSES.forEach(c=>add(1,{k:'curse',v:c[0]}));
   return shuffle(d);
 }

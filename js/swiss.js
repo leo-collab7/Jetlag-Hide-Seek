@@ -1,4 +1,4 @@
-// Switzerland Game Mode (Jet Lag Season 9 + Home Game Fill-Ins — 100% Metric & Browser-Enforced)
+// Switzerland Game Mode (100% Metric & Browser-Enforced)
 // Loaded after stations.js and before questions.js.
 
 // Major Swiss railway hubs (displayed at all zoom levels in Switzerland mode)

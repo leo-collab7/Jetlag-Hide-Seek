@@ -2428,7 +2428,7 @@ async function send(id,extra){
   const spotC=curses().find(x=>x.spotty&&x.disabledCat);
   if(spotC&&qRule.cat===spotC.disabledCat){window.alert(`Spotty Memory: ${spotC.disabledCat} questions are currently disabled.`);return}
   let useId=id, useExtra={...(extra||{})}, rollLogs=[];
-  // 1. Curse of the Void (Vol. 1): roll 1 die; 1-4 = auto-vetoed!
+  // 1. Curse of the Void: roll 1 die; 1-4 = auto-vetoed!
   const voidC=ROLE==='S'?curses().find(x=>x.voidLeft>0):null;
   if(voidC){
     const vr=await rollDice(1,'Curse of the Void','Roll 1 die. On 1–4 this question is automatically vetoed (removed, no answer or hider reward); on 5–6 it goes through.',
@@ -2456,7 +2456,7 @@ async function send(id,extra){
     }
     rollLogs.push(`Curse of the Void: rolled ${vr.total} — question not vetoed.`);
   }
-  // 2. Curse of the Chasm (Vol. 1): roll 1 die; 1-4 = auto-randomized within category!
+  // 2. Curse of the Chasm: roll 1 die; 1-4 = auto-randomized within category!
   const chasmC=ROLE==='S'?curses().find(x=>x.chasm>0):null;
   if(chasmC){
     const res=await rollDice(1,'Curse of the Chasm','Roll 1 die. On 1–4 this question is automatically randomized within its category; on 5–6 you ask it as chosen.',
@@ -2920,7 +2920,7 @@ function deck(){
   else if(tabDisabled)busyWhy=`Spotty Memory: ${qtab} questions are disabled until you ask a question from another category.`;
   const busy=!!busyWhy;
   const visPhotos=(G.photos||[]).filter(p=>!p.hidden);
-  let h=cursePanel()+visPhotos.map(p=>`<figure><img src="${p.url}" alt="${esc(p.label)}"><figcaption class="mut">${esc(p.label)}</figcaption></figure>`).join('')+(isNYC()?'<h2>Question deck (NYC · 72 Medium Qs)</h2>':isJP()?'<h2>Question deck (Japan · 62 Large Qs)</h2>':isCH()?'<h2>Question menu (Switzerland)</h2>':'<h2>Question deck</h2>');
+  let h=cursePanel()+visPhotos.map(p=>`<figure><img src="${p.url}" alt="${esc(p.label)}"><figcaption class="mut">${esc(p.label)}</figcaption></figure>`).join('')+(isNYC()?'<h2>Question deck (NYC · 72 questions)</h2>':isJP()?'<h2>Question deck (Japan · 62 questions)</h2>':isCH()?'<h2>Question menu (Switzerland)</h2>':'<h2>Question deck</h2>');
   if(t){const trQ=lookupRule(t.id), m=trQ.m, gone=km(t.start,where(G.p.S));
     h+=`<div class="alert">Thermometer: <span id="gone">${gone.toFixed(2)}</span> of ${m} km${gone>=m?' — <b>ready!</b>':''}<br><button id="tsend" data-do="thermsend" ${gone<m||!!G.pending||blocked('ask')||(spotC&&spotC.disabledCat===trQ.cat)?'disabled':''}>Ask now</button> <button data-do="thermstop">Cancel</button><br><label class="chk"><input type="checkbox" id="tauto" ${t.auto?'checked':''}> Auto-ask as soon as ${m} km is reached</label></div>`}
   if(busyWhy&&!t)h+=`<p class="mut deck-hint">${esc(busyWhy)}</p>`;
@@ -3620,21 +3620,21 @@ function render(forceDom){
         const chSel=hostModeSel==='CH', jpSel=hostModeSel==='JP', nycSel=hostModeSel==='NYC';
         const defHrs=carryStartCfg?carryStartCfg.hrs:(nycSel?1:jpSel?3.5:chSel?3:10);
         const hrsList=nycSel?[3,2,1.5,1,0.5]:jpSel?[10,8,6,4,3.5,2,1]:chSel?[6,4,3,2,1]:[10,8,6,4,2,1];
-        const hrsOpts=hrsList.map(v=>`<option value="${v}"${v===defHrs?' selected':''}>${v===0.5?'30 minutes':`${v} hour${v===1?'':'s'}`}${v===10&&!chSel&&!jpSel&&!nycSel?' (anywhere in UK &amp; NI)':v===1&&nycSel?' (official Home Game Medium)':v===3.5&&jpSel?' (official S12 Japan start)':v===3&&chSel?' (official S9 length)':v===1&&!nycSel?' (quick game)':''}</option>`).join('');
+        const hrsOpts=hrsList.map(v=>`<option value="${v}"${v===defHrs?' selected':''}>${v===0.5?'30 minutes':`${v} hour${v===1?'':'s'}`}${v===10&&!chSel&&!jpSel&&!nycSel?' (anywhere in UK &amp; NI)':(v===1&&nycSel)||(v===3.5&&jpSel)||(v===3&&chSel)?' (default)':v===1&&!nycSel?' (quick game)':''}</option>`).join('');
         const carryBox=carryStartCfg
           ?`<div class="alert" style="border-color:var(--teal);margin:10px 0"><b>Round ${carryStartCfg.round} · Switched Roles (Carry &amp; Release)</b><p class="mut" style="margin:4px 0 6px">Starting from the previous Hider’s spot: <b>${esc(carryStartCfg.name)}</b> (<span class="mono">${carryStartCfg.ll[0].toFixed(4)}, ${carryStartCfg.ll[1].toFixed(4)}</span>). You (the new Hider) will carry the Seeker — the hiding clock will <b>not</b> start until you click <b>Let go of Seeker</b>.</p><label class="chk"><input type="checkbox" id="useCarry" checked> Enable Hider Carry &amp; Release before hiding clock starts</label></div>`
           :'';
         const modeLabel=nycSel?'New York City':jpSel?'Japan':chSel?'Switzerland':'Great Britain';
         h=`<h2>${carryStartCfg?`Round ${carryStartCfg.round} · `:''}Host room <span class="mono">${esc(ROOM)}</span></h2><p>Share the Seeker link or room code <b class="mono">${esc(ROOM)}</b> with the Seeker.</p>
           ${carryBox}
-          <label class="lobby-field" style="margin:10px 0">Game map &amp; ruleset <select id="hostMode"><option value="GB"${!chSel&&!jpSel&&!nycSel?' selected':''}>Great Britain (100-card deck, 2 km zone)</option><option value="CH"${chSel?' selected':''}>Switzerland (S9 Coins, 30-Spot Curse Dice, 800 m zone)</option><option value="JP"${jpSel?' selected':''}>Japan (Season 12 — ~9,000 stations, 62 Large Qs, 100 cards, 2 km zone)</option><option value="NYC"${nycSel?' selected':''}>New York City (Home Game Medium — 5 Boroughs, 72 Qs, 100 cards, 402 m zone)</option></select></label>
-          ${chSel&&!carryStartCfg?'<label class="lobby-field" style="margin:10px 0">Starting station <select id="chStartHub"><option value="LZ" selected>Luzern (official Season 9 start)</option><option value="ZUE">Zürich HB</option><option value="BN">Bern</option><option value="BS">Basel SBB</option><option value="GE">Genève</option></select></label>':''}
-          ${jpSel&&!carryStartCfg?'<label class="lobby-field" style="margin:10px 0">Starting station <select id="jpStartHub"><option value="TYO" selected>Tokyo Station (official Season 12 start)</option><option value="SHJ">Shinjuku</option><option value="SOS">Shin-Osaka</option><option value="KYO">Kyoto</option><option value="NGO">Nagoya</option><option value="HKT">Hakata (Fukuoka)</option><option value="SDJ">Sendai</option><option value="SPR">Sapporo</option></select></label>':''}
+          <label class="lobby-field" style="margin:10px 0">Game map &amp; ruleset <select id="hostMode"><option value="GB"${!chSel&&!jpSel&&!nycSel?' selected':''}>Great Britain (100-card deck, 2 km zone)</option><option value="CH"${chSel?' selected':''}>Switzerland (Coin Shop, 30-Spot Curse Dice, 800 m zone)</option><option value="JP"${jpSel?' selected':''}>Japan (~9,000 stations, 62 questions, 100 cards, 2 km zone)</option><option value="NYC"${nycSel?' selected':''}>New York City (5 Boroughs, 72 questions, 100 cards, 402 m zone)</option></select></label>
+          ${chSel&&!carryStartCfg?'<label class="lobby-field" style="margin:10px 0">Starting station <select id="chStartHub"><option value="LZ" selected>Luzern</option><option value="ZUE">Zürich HB</option><option value="BN">Bern</option><option value="BS">Basel SBB</option><option value="GE">Genève</option></select></label>':''}
+          ${jpSel&&!carryStartCfg?'<label class="lobby-field" style="margin:10px 0">Starting station <select id="jpStartHub"><option value="TYO" selected>Tokyo Station</option><option value="SHJ">Shinjuku</option><option value="SOS">Shin-Osaka</option><option value="KYO">Kyoto</option><option value="NGO">Nagoya</option><option value="HKT">Hakata (Fukuoka)</option><option value="SDJ">Sendai</option><option value="SPR">Sapporo</option></select></label>':''}
           ${nycSel&&!carryStartCfg?'<label class="lobby-field" style="margin:10px 0">Starting station <select id="nycStartHub"><option value="GCT" selected>Grand Central Terminal (Midtown)</option><option value="TSQ">Times Sq–42 St</option><option value="PENN">Penn Station (34 St)</option><option value="FULT">Fulton St (Lower Manhattan)</option><option value="ATLA">Atlantic Ave–Barclays Ctr (Brooklyn)</option><option value="JAM">Jamaica Station (Queens)</option><option value="YANK">161 St–Yankee Stadium (The Bronx)</option><option value="STG">St. George Terminal (Staten Island)</option></select></label>':''}
           <p class="mut">${nycSel
-            ?'Official <b>5-borough NYC</b> municipal limits (Manhattan, Brooklyn, Queens, The Bronx &amp; Staten Island, ET clock): <b>MTA Subway</b> (~496 stations), <b>MTA Bus Time</b> live API, <b>LIRR</b>, <b>Metro-North</b>, <b>Staten Island Railway</b>, <b>Roosevelt Island Tram</b>, and <b>NYC Ferry / Staten Island Ferry</b>. Exact <b>Home Game Medium</b> rules: 72 questions, 100-card Medium deck, 60-min hide, <b>1/4 mi (402 m)</b> hiding zone.'
+            ?'<b>5-borough NYC</b> municipal limits (Manhattan, Brooklyn, Queens, The Bronx &amp; Staten Island, ET clock): <b>MTA Subway</b> (~496 stations), <b>MTA Bus Time</b> live API, <b>LIRR</b>, <b>Metro-North</b>, <b>Staten Island Railway</b>, <b>Roosevelt Island Tram</b>, and <b>NYC Ferry / Staten Island Ferry</b>. 72 questions, 100-card deck, 60-min default hide, <b>1/4 mi (402 m)</b> hiding zone.'
             :jpSel
-            ?`Nationwide Japan (47 prefectures, JST clock, <b>${typeof JP_STATIONS!=='undefined'&&JP_STATIONS.length>=3000?JP_STATIONS.length.toLocaleString():'~9,000'} railway stations</b>): Shinkansen, JR/Metro/Private rail (MOTIS/Transitous + ODPT + published timetables), buses, and Japanese ferries. <b>62 Large Game questions &amp; 100-card Large deck</b> with all curses browser-enforced &amp; <b>2 km</b> hiding zone.`
+            ?`Nationwide Japan (47 prefectures, JST clock, <b>${typeof JP_STATIONS!=='undefined'&&JP_STATIONS.length>=3000?JP_STATIONS.length.toLocaleString():'~9,000'} railway stations</b>): Shinkansen, JR/Metro/Private rail (MOTIS/Transitous + ODPT + published timetables), buses, and Japanese ferries. <b>62 questions &amp; 100-card deck</b> with all curses browser-enforced &amp; <b>2 km</b> hiding zone.`
             :chSel
             ?'Live Swiss SBB/PostAuto/tram/lake-boat timetables via Transitous (~1,700 Swiss rail stations + lake piers). Hiding is strictly inside Switzerland within <b>800 m</b> of a Swiss station or pier.'
             :'Both players start at London King’s Cross (or previous spot when switched). Ferries and international transit enabled — hiding is strictly UK-only (2 km hiding zone).'

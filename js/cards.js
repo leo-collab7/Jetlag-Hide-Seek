@@ -1,5 +1,5 @@
 // The 100-card hider deck: 55 time bonuses, 21 power-ups and time traps,
-// and 24 official Jet Lag Hide + Seek (Base Pack + Vol. 1 Expansion) curses — all browser-enforced with official casting costs & time limits.
+// and 24 browser-enforced curses with casting costs & time limits.
 // curse: [name, casting cost, effect, options]
 const CURSES=[
  ['Drained Brain',{hand:1},'Ban three questions from different categories for the rest of the run (cannot ban a currently pending question).',{ban:1}],

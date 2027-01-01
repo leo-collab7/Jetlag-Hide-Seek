@@ -1,4 +1,4 @@
-// Japan Game Mode (Jet Lag Season 12 + Home Game Large Ruleset — 62 Questions & 100 Cards)
+// Japan Game Mode (62 Questions & 100 Cards)
 // Supports: Transitous / self-hosted MOTIS v2, ODPT live timetables (JR East, Tokyo Metro, Toei, private railways),
 // real published Shinkansen/intercity rail fallback for closed operators (JR Central/West/Hokkaido/Shikoku/Kyushu/private),
 // nationwide Japanese ferry timetables + OpenFerry + OSM route=ferry, and full Japan map shading.
@@ -1927,7 +1927,7 @@ function publishedJpFerriesNear(ll,fromMs,exactPortCode){
 }
 
 // =========================================================================
-// Japan Mode: 62 Questions Total (Large Game Values from Spreadsheet + Japan Exclusives)
+// Japan Mode: 62 Questions Total
 // Matching (17) + Measuring (13) + Thermometer (4) + Radar (10) + Tentacles (8) + Photo (10) = 62
 // =========================================================================
 const JP_CATS={
@@ -1936,7 +1936,7 @@ const JP_CATS={
   Thermometer:['I just travelled (at least) … Am I hotter or colder?',5,2,1],
   Radar:['Are you within … of me? Yes or no.',5,2,1],
   Tentacle:['Of all the … within range of me, which are you closest to?',5,4,2],
-  Photo:['Send me a photo of … (Large Game: 20 min)',20,1,1]
+  Photo:['Send me a photo of … (20 min)',20,1,1]
 };
 
 const JP_Q=[];
@@ -1955,7 +1955,7 @@ function initJapanQuestions(){
   // ---- 1. MATCHING (17 questions — Draw 3, Pick 1, 5 min) ----
   addJ('Matching','Commercial airport','Active scheduled commercial passenger airports in Japan.',
     same(async ll=>nearestJpAirport(ll).ap.c),{jpInstant:'airport'});
-  addJ('Matching','High-speed train line (Shinkansen)','Japan-exclusive: Is your nearest Shinkansen line the same as mine?',
+  addJ('Matching','High-speed train line (Shinkansen)','Is your nearest Shinkansen line the same as mine?',
     same(async ll=>jpNearestShinkansen(ll).name),{jpInstant:'shinkansen'});
   addJ('Matching','Transit line','Ask while riding. Yes only if your train, metro, or ferry stops at the hider’s station/port.',
     async({h,ride,rideStops})=>{
@@ -1985,7 +1985,7 @@ function initJapanQuestions(){
     same(async ll=>{const x=closest(ll,await osm(`way(around:300,${ll})["highway"];out geom;`));return x?x.el.tags?.name||x.el.id:'none'}));
   addJ('Matching','1st administrative division (Prefecture)','47 prefectures (To / Do / Fu / Ken — exact OSM admin_level=4 boundary).',
     same(async ll=>jpPrefectureAt(ll)),{adminLevel:4});
-  addJ('Matching','Prefecture’s last letter','Japan-exclusive: Does your prefecture end with the same English letter as mine? (e.g. Yamagata/Akita/Fukushima/Niigata → “a”).',
+  addJ('Matching','Prefecture’s last letter','Does your prefecture end with the same English letter as mine? (e.g. Yamagata/Akita/Fukushima/Niigata → “a”).',
     same(async ll=>jpPrefectureLastLetterAt(ll)),{jpInstant:'pref_last'});
   addJ('Matching','2nd administrative division (Subprefecture / District)','Subprefecture or Gun / District (admin_level=6).',
     jpAdmin(6),{adminLevel:6});
@@ -2043,16 +2043,16 @@ function initJapanQuestions(){
   addJ('Measuring','Aquarium','Distance to nearest aquarium.',
     closer(async ll=>(await nearest(ll,'["tourism"="aquarium"]'+ACTIVE)).d),{measFilter:'["tourism"="aquarium"]'+ACTIVE});
 
-  // ---- 3. THERMOMETER (4 questions — Exact Large Game values from spreadsheet) ----
+  // ---- 3. THERMOMETER (4 questions) ----
   for(const[m,lbl]of[[0.805,'0.5 mi (805 m)'],[4.828,'3 mi (4.8 km)'],[16.093,'10 mi (16 km)'],[80.467,'50 mi (80 km)']])
     addJ('Thermometer',lbl,'Travel this far in a straight line, then ask hotter or colder.',null,{m,isTherm:true});
 
-  // ---- 4. RADAR (10 questions — Exact Large Game values from spreadsheet) ----
+  // ---- 4. RADAR (10 questions) ----
   for(const[r,lbl]of[[0.402,'0.25 mi (402 m)'],[0.805,'0.5 mi (805 m)'],[1.609,'1 mi (1.6 km)'],[4.828,'3 mi (4.8 km)'],[8.047,'5 mi (8 km)'],[16.093,'10 mi (16 km)'],[40.234,'25 mi (40 km)'],[80.467,'50 mi (80.5 km)'],[160.934,'100 mi (160.9 km)']])
     addJ('Radar',lbl,'Checks the hider’s exact spot.',null,{r,isRadar:true});
   addJ('Radar','Choose','Any distance you like (km).',null,{r:0,isRadar:true});
 
-  // ---- 5. TENTACLES (8 questions — Exact Large Game values + Japan Metro Lines 15 mi) ----
+  // ---- 5. TENTACLES (8 questions) ----
   const jpTents=[
     ['Museums',1.609,'1 mi (1.6 km)','["tourism"="museum"]'+ACTIVE],
     ['Libraries',1.609,'1 mi (1.6 km)','["amenity"="library"]'+ACTIVE],
@@ -2080,7 +2080,7 @@ function initJapanQuestions(){
       },{isTentacle:!metro,tentRange:range,tentFilter:filter});
   }
 
-  // ---- 6. PHOTOS (10 questions — Large Game: 20 min, Draw 1, Street View + Japan Exclusives) ----
+  // ---- 6. PHOTOS (10 questions — 20 min, Draw 1, Street View) ----
   [
     ['A Tree','Must include the entire tree (Street View).'],
     ['Widest Street','Must include both sides of the street (Street View).'],
@@ -2090,19 +2090,19 @@ function initJapanQuestions(){
     ['Trace Nearest Street / Path','Intersection to intersection, north up (auto-generated in-game or upload).',{trace:'street'}],
     ['Two Buildings','5×5 ft section with 3 distinct elements (Street View).'],
     ['Place of Worship (Shrine / Temple / Church)','Clear exterior section with 3 distinct elements (Street View).'],
-    ['1/2 Mile (800 m) of streets traced','Large Only: continuous, 5 turns, no doubling back, N–S oriented (auto-generated in-game or upload).',{trace:'800m'}],
-    ['Tallest mountain visible from station','Japan-specific & Large Only: max 3× zoom, peak in top 1/3rd of frame (Street View).']
+    ['1/2 Mile (800 m) of streets traced','Continuous, 5 turns, no doubling back, N–S oriented (auto-generated in-game or upload).',{trace:'800m'}],
+    ['Tallest mountain visible from station','Max 3× zoom, peak in top 1/3rd of frame (Street View).']
   ].forEach(([label,note,extra])=>addJ('Photo',label,note,null,{isPhoto:true,...extra}));
 }
 
 // =========================================================================
-// Japan Mode: 100-Card Large Game Deck (55 Time Bonuses + 21 Power Ups + 24 Curses)
+// Japan Mode: 100-Card Deck (55 Time Bonuses + 21 Power Ups + 24 Curses)
 // =========================================================================
 const JP_CURSES=[
-  // Japan-Exclusive Season 12 Curses (2)
+  // Japan-Specific Curses (2)
   ['Census Taker',{free:1,off:1},'Seekers must visit a town or city hall within 1 mi (1.6 km) and estimate that municipality’s population within 25% — missing gives Hider +30 min bonus.',{block:'ask',census:1}],
   ['Frozen Dot',{farFromHider:16},'Hider places a pin at least 1,000 ft (305 m) from Seekers. In exactly 15 min, if Seekers are within 250 ft (76 m) of that pin, they are frozen for 30 min.',{frozenDot:1}],
-  // Movement & Navigation Curses (Large Game values)
+  // Movement & Navigation Curses
   ['Jammed Door',{cards:2},'For 3 hours, roll 2 dice before boarding any train, metro, ferry, or bus; under 7 blocks boarding for 15 min.',{mins:180}],
   ['Gambler’s Feet',{die:[2,4,6]},'For 1 hour, roll 1 die before walking; caps each walk to 50 m × roll.',{mins:60}],
   ['Right Turn',{curse:1,cards:1},'For 1 hour, Seekers can only turn right at street intersections (180° allowed at dead ends).',{mins:60,rightTurn:1}],
@@ -2133,9 +2133,9 @@ const JP_RANSOM_WORDS=['NOZOMI','HIKARI','KODAMA','MIZUHO','SAKURA','KAMOME','HO
 
 function newJpDeck(){
   const d=[], add=(n,c)=>{while(n--)d.push({...c})};
-  // Exact 55 Time Bonuses (Large Game values from spreadsheet: 25×5m, 15×10m, 10×15m, 3×20m, 2×30m)
+  // 55 Time Bonuses (25×5m, 15×10m, 10×15m, 3×20m, 2×30m)
   for(const[n,v]of[[25,5],[15,10],[10,15],[3,20],[2,30]])add(n,{k:'bonus',v});
-  // Exact 21 Power Ups from spreadsheet
+  // 21 Power Ups
   add(4,{k:'random'});add(4,{k:'veto'});add(2,{k:'dup'});add(1,{k:'move'});
   add(4,{k:'swap',v:1});add(4,{k:'swap',v:2});add(2,{k:'expand',v:1});
   // Exact 24 Japan Curses

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Hide + Seek: Great Britain, Switzerland, Japan &amp; NYC</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&family=Overpass+Mono:wght@400;700&display=swap">
-<link rel="stylesheet" href="css/style.css?v=59">
+<link rel="stylesheet" href="css/style.css?v=60">
 </head>
 <body class="lobby-page">
 <header>
@@ -20,15 +20,15 @@
     </button>
     <button type="button" class="map-opt" data-map="CH">
       <span class="map-opt-head"><span>Switzerland</span><span class="badge badge-h">CET/CEST</span></span>
-      <span class="map-opt-sub">Season 9 · Coin Shop · 30-Spot Curse Dice · 800 m zone · ~1,700 SBB stations</span>
+      <span class="map-opt-sub">Coin Shop · 30-Spot Curse Dice · 800 m zone · ~1,700 SBB stations</span>
     </button>
     <button type="button" class="map-opt" data-map="JP">
-      <span class="map-opt-head"><span>Japan</span><span class="badge badge-h">JST · S12</span></span>
-      <span class="map-opt-sub">All 47 Prefectures · ~9,000 rail stations · 62 Large Qs · 100 cards · 2 km zone · Shinkansen, ODPT &amp; Ferries</span>
+      <span class="map-opt-head"><span>Japan</span><span class="badge badge-h">JST</span></span>
+      <span class="map-opt-sub">All 47 Prefectures · ~9,000 rail stations · 62 questions · 100 cards · 2 km zone · Shinkansen, ODPT &amp; Ferries</span>
     </button>
     <button type="button" class="map-opt" data-map="NYC">
-      <span class="map-opt-head"><span>New York City</span><span class="badge badge-s">ET · MEDIUM</span></span>
-      <span class="map-opt-sub">All 5 Boroughs · MTA Subway, Bus Time, LIRR, Metro-North, SIR &amp; Ferries · 72 Medium Qs · 100 cards · 402 m zone</span>
+      <span class="map-opt-head"><span>New York City</span><span class="badge badge-s">ET</span></span>
+      <span class="map-opt-sub">All 5 Boroughs · MTA Subway, Bus Time, LIRR, Metro-North, SIR &amp; Ferries · 72 questions · 100 cards · 402 m zone</span>
     </button>
   </div>
   <section class="lobby-card lobby-open">
@@ -47,7 +47,7 @@
       <p class="mut">Scanning for open games…</p>
     </div>
     <div class="pub-host-bar">
-      <select id="pubMode" title="Choose game map"><option value="GB" selected>Great Britain</option><option value="CH">Switzerland</option><option value="JP">Japan (Season 12)</option><option value="NYC">New York City (Medium)</option></select>
+      <select id="pubMode" title="Choose game map"><option value="GB" selected>Great Britain</option><option value="CH">Switzerland</option><option value="JP">Japan</option><option value="NYC">New York City</option></select>
       <input id="hostName" maxlength="24" placeholder="Your name (e.g. Alex)" autocomplete="nickname">
       <input id="hostNote" maxlength="60" placeholder="Optional note (e.g. 3h Swiss run, 10h UK run)" autocomplete="off">
       <button id="hostPublic" class="btn-h">Host public game</button>
@@ -59,7 +59,7 @@
       <div class="badge badge-h">HIDER · CLOUD SYNC</div>
       <h2>Host or resume as Hider</h2>
       <p class="mut">Game state saves automatically to the cloud. Enter a new code to host, or type an existing room code on <b>any device</b> to resume your Hider game from the cloud.</p>
-      <label class="lobby-field">Game map <select id="hostModeLobby"><option value="GB" selected>Great Britain (100-card deck, 2 km zone)</option><option value="CH">Switzerland (S9 Coins, 30-Spot Curse Dice, 800 m zone)</option><option value="JP">Japan (Season 12 — ~9,000 stations, 62 Large Qs, 100 cards, 2 km zone)</option><option value="NYC">New York City (Home Game Medium — 5 Boroughs, 72 Qs, 100 cards, 402 m zone)</option></select></label>
+      <label class="lobby-field">Game map <select id="hostModeLobby"><option value="GB" selected>Great Britain (100-card deck, 2 km zone)</option><option value="CH">Switzerland (Coin Shop, 30-Spot Curse Dice, 800 m zone)</option><option value="JP">Japan (~9,000 stations, 62 questions, 100 cards, 2 km zone)</option><option value="NYC">New York City (5 Boroughs, 72 questions, 100 cards, 402 m zone)</option></select></label>
       <label class="lobby-field">Room code <input id="hostCode" class="mono" maxlength="10" autocomplete="off" spellcheck="false"></label>
       <label class="lobby-field">Hider PIN <span class="mut">(auto-generated for new rooms; enter PIN to resume on another device)</span> <input id="hostPin" class="mono" maxlength="32" placeholder="Auto (or enter PIN)" autocomplete="off" spellcheck="false"></label>
       <div class="lobby-actions">
@@ -149,8 +149,8 @@
 </div>
 <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.2/dist/mqtt.min.js"></script>
 <script>if(!window.mqtt)document.write('<script src="https://unpkg.com/mqtt@5.10.2/dist/mqtt.min.js"><\/script>');</script>
-<script src="js/core.js?v=59"></script>
-<script src="js/lobby.js?v=59"></script>
+<script src="js/core.js?v=60"></script>
+<script src="js/lobby.js?v=60"></script>
 <script>
 const chars='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const genCode=()=>Array.from({length:6},()=>chars[Math.random()*chars.length|0]).join('');
