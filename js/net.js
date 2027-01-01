@@ -899,6 +899,7 @@ function buildSeekerDocPayload(s){
     by:CLIENT_ID,
     pos:roundLL(s.pos),
     from:roundLL(s.from),
+    walkFrom:roundLL(s.walkFrom),
     arrived:s.arrived||0,
     trip:compactTrip(s.trip),
     res:compactRes(s.res),

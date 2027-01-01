@@ -38,7 +38,7 @@ function makeSeekerDoc(gid){
   const st0=typeof startStation==='function'?startStation():S.KGX;
   return{
     v:13,gid,rev:1,updatedAt:utcNow(),
-    pos:st0.ll,from:null,arrived:0,trip:null,res:[],
+    pos:st0.ll,from:null,walkFrom:null,arrived:0,trip:null,res:[],
     trains:0,jam:0,therm:null,pendingReq:null,voidedReqs:[],
     curseOps:{},completedRails:[],sprungTraps:[],recentWalks:[],appliedPatches:[],
     pauseIntent:null,pauseDeclineTs:0,agreedPauseAt:0,agreedPausing:0,
@@ -235,7 +235,7 @@ function buildSeekerG(){
   const effectivePausing=PUB.paused?0:(PUB.pausing||SDOC.agreedPausing||0);
   const pauseReq=effectivePausing?null:computePauseReq(!!effectivePaused,PUB.hPauseIntent,SDOC.pauseIntent);
   const carryP=PUB.phase==='carry'&&PUB.carryPos?{pos:PUB.carryPos.pos,from:null,arrived:0,trip:PUB.carryPos.trip||null,res:[]}:null;
-  const pS=carryP||{pos:SDOC.pos,from:SDOC.from,arrived:SDOC.arrived,trip:SDOC.trip,res:SDOC.res||[]};
+  const pS=carryP||{pos:SDOC.pos,from:SDOC.from,walkFrom:SDOC.walkFrom||null,arrived:SDOC.arrived,trip:SDOC.trip,res:SDOC.res||[]};
   const pMap=PUB.over&&PUB.hPosOver?{H:PUB.hPosOver,S:pS}:(carryP?{H:carryP,S:pS}:{S:pS});
   return{
     mode:PUB.mode||'GB',
@@ -1461,7 +1461,7 @@ async function ride(i){
   tr.path=[...lead,...anchors];
   const msg=`${who==='S'?'Seeker boarding':(G.phase==='carry'?'Hider (carrying Seeker) boarding':'Boarding')} ${kind==='ferry'?'ferry':'the'} ${uk(dep)} to ${t.headsign}, getting off at ${tr.label}.`;
   if(who==='S'){
-    seekerMutate(s=>{s.trip=tr;if(kind!=='bus'&&kind!=='ferry')s.trains=(s.trains||0)+1},msg);
+    seekerMutate(s=>{s.walkFrom=null;s.trip=tr;if(kind!=='bus'&&kind!=='ferry')s.trains=(s.trains||0)+1},msg);
   }else{
     p.trip=tr;log(msg,G.phase!=='carry');render();
   }
@@ -1698,7 +1698,8 @@ function finishHiderTrip(p,tr){
 }
 function finishSeekerTrip(s,tr){
   const last=tr.path.at(-1);
-  s.from=tr.path.at(-2)?.ll;s.pos=last.ll;s.arrived=last.t;
+  const appPt=approachPoint(tr.path,last.t)||tr.path.at(-2)?.ll;
+  s.from=appPt;s.walkFrom=tr.walk?appPt:null;s.pos=last.ll;s.arrived=last.t;
   if(tr.kind==='rail'){
     checkSeekerTrapsOnTrip(s,tr,last.t);
     (s.completedRails||=[]).push({key:tr.id+'_'+last.t,dep:tr.dep||0,anchors:tr.anchors||[],path:compactPath(tr.path,tr.anchors),label:tr.label});
@@ -1944,7 +1945,9 @@ async function offer(to,dest){
     const walkSpeed=threeLeg?2.25:(rtActive||slowCurse)?3.0:WALK;
     if(threeLeg)way=trimPath(way,0.5);
     if(fogC&&!fogC.fogAtJunction)way=trimWalkForFog(way);
-    const leftBlocked=rtActive&&rightTurnBlocked(p.from,from,way[1]||to);
+    const walkApproach=rtActive?(p.trip?.walk?(approachPoint(p.trip.path,utcNow())||p.walkFrom):(p.walkFrom||(p.from&&km(p.from,from)<=0.12?p.from:null))):null;
+    const leftTurn=rtActive?detectLeftTurn(way,walkApproach):null;
+    const leftBlocked=!!leftTurn;
     const length=way.reduce((n,x,i)=>i?n+km(way[i-1],x):0,0), eta=utcNow()+length/walkSpeed*3600000;
     if(who==='S'&&isFrozen()){
       const m=list.appendChild(document.createElement('span'));m.className='mut';
@@ -1953,7 +1956,7 @@ async function offer(to,dest){
       addRow('Roll die at street junction (Impenetrable Fog)','Required',()=>{map.closePopup();fogJunctionRoll()});
     }else if(leftBlocked){
       const m=list.appendChild(document.createElement('span'));m.className='mut';
-      m.textContent='Right Turn curse: sharp left turns are blocked — walk straight ahead, turn right, or turn 180° back.';
+      m.textContent=leftTurn.atStart?`Right Turn curse: left turn blocked (~${Math.round(Math.abs(leftTurn.deg))}°) — walk straight ahead, turn right, or turn 180° back.`:`Right Turn curse: route blocked (contains a ~${Math.round(Math.abs(leftTurn.deg))}° left turn) — walk straight ahead, turn right, or turn 180° back.`;
     }else{
       const wLabel=fogC?`Walk ${(length*1000).toFixed(0)} m to next junction (Fog)`:`Walk ${length.toFixed(1)} km${rtActive?' (Right Turn)':route?'':' (direct)'}`;
       addRow(wLabel,`arr ${hm(eta)}`,async()=>{
@@ -1969,7 +1972,7 @@ async function offer(to,dest){
         let t=utcNow();
         const tr={walk:true,fogStop:!!fogC,label:fogC?'next street junction':'your walking destination',path:line.map((x,i)=>({ll:x,t:i?t+=km(line[i-1],x)/walkSpeed*3600000:t}))};
         sel=null;map.closePopup();
-        if(who==='S')seekerMutate(s=>{s.trip=tr},note);
+        if(who==='S')seekerMutate(s=>{if(s.trip?.walk)s.walkFrom=approachPoint(s.trip.path,utcNow())||s.walkFrom;s.trip=tr},note);
         else{if(hideSt?.kind==='tube')rememberMetro(G.p.H,hideSt.ll,hideSt.name);else if(hideSt?.kind==='ferry')rememberPort(G.p.H,hideSt.ll,hideSt.name);G.p.H.trip=tr;log(G.phase==='carry'?'Hider (carrying Seeker) set off on foot.':note,G.phase!=='carry');render()}
       },hiding()&&eta>deadline());
     }

@@ -310,11 +310,83 @@ function destPoint(ll,deg,distKm){
   const rad=deg*Math.PI/180, k=Math.max(0.2,Math.cos(ll[0]*Math.PI/180));
   return[+(ll[0]+(distKm/111.32)*Math.cos(rad)).toFixed(5),+(ll[1]+(distKm/(111.32*k))*Math.sin(rad)).toFixed(5)];
 }
+// Point ~backKm behind the current position along a timed path (for accurate walking heading)
+function approachPoint(path,upToMs,backKm=0.025){
+  if(!path?.length)return null;
+  const tNow=upToMs||path.at(-1).t;
+  const pts=[];
+  for(let i=0;i<path.length;i++){
+    const pt=path[i];
+    if(pt.t<=tNow)pts.push(pt.ll);
+    else{
+      if(i>0&&path[i-1].t<tNow){
+        const a=path[i-1], f=(tNow-a.t)/(pt.t-a.t);
+        pts.push([a.ll[0]+(pt.ll[0]-a.ll[0])*f,a.ll[1]+(pt.ll[1]-a.ll[1])*f]);
+      }
+      break;
+    }
+  }
+  if(pts.length<2)return null;
+  let dist=0;
+  for(let i=pts.length-1;i>0;i--){
+    const seg=km(pts[i-1],pts[i]);
+    if(dist+seg>=backKm){
+      const need=backKm-dist, f=seg?need/seg:0;
+      return[pts[i][0]+(pts[i-1][0]-pts[i][0])*f,pts[i][1]+(pts[i-1][1]-pts[i][1])*f];
+    }
+    dist+=seg;
+  }
+  return dist>=0.005?pts[0]:null;
+}
 function rightTurnBlocked(from,pos,to){
-  if(!from||!pos||!to||km(from,pos)<0.02||km(pos,to)<0.02)return false;
+  if(!from||!pos||!to||km(from,pos)<0.005||km(pos,to)<0.005)return false;
   const bIn=bearingDeg(from,pos), bOut=bearingDeg(pos,to);
   let diff=((bOut-bIn+540)%360)-180; // positive = right turn, negative = left turn
-  return diff<-25&&diff>-145;
+  return diff<-35&&diff>-150;
+}
+// Checks BOTH the initial turn from the Seeker's current walking heading AND every turn along the planned walking polyline.
+// Returns {deg, at, atStart} for the sharpest left turn (-35° to -150°; 180° U-turns allowed), or null if valid.
+function detectLeftTurn(way,approach){
+  if(!way||way.length<2)return null;
+  let pts=way.filter(Boolean);
+  // Ignore tiny (<10 m) off-road snap stubs at start/end of a routed street polyline
+  if(pts.length>=4&&km(pts[0],pts[1])<0.010)pts=pts.slice(1);
+  if(pts.length>=4&&km(pts[pts.length-2],pts[pts.length-1])<0.010)pts=pts.slice(0,-1);
+  const clean=[pts[0]];
+  for(let i=1;i<pts.length;i++)if(km(clean.at(-1),pts[i])>=0.001)clean.push(pts[i]);
+  if(clean.length<2)return null;
+  let hasApp=false;
+  if(approach&&km(approach,clean[0])>=0.006){
+    clean.unshift(approach);
+    hasApp=true;
+  }
+  const cum=[0];
+  for(let i=1;i<clean.length;i++)cum.push(cum[i-1]+km(clean[i-1],clean[i]));
+  const total=cum.at(-1);
+  if(total<0.010)return null;
+  const atDist=d=>{
+    if(d<=0)return clean[0];
+    if(d>=total)return clean.at(-1);
+    let lo=0, hi=cum.length-1;
+    while(lo+1<hi){const m=(lo+hi)>>1;if(cum[m]<=d)lo=m;else hi=m}
+    const span=cum[hi]-cum[lo], f=span?(d-cum[lo])/span:0;
+    return[clean[lo][0]+(clean[hi][0]-clean[lo][0])*f,clean[lo][1]+(clean[hi][1]-clean[lo][1])*f];
+  };
+  let dStart=hasApp?cum[1]:0.006, dEnd=total-0.006;
+  if(dStart>dEnd)dStart=dEnd=total/2;
+  let worst=null;
+  for(const win of [0.012,0.022]){
+    for(let d=dStart;d<=dEnd+1e-9;d+=0.003){
+      const wIn=Math.min(win,d), wOut=Math.min(win,total-d);
+      if(wIn<0.005||wOut<0.005)continue;
+      const p0=atDist(d-wIn), pm=atDist(d), p1=atDist(d+wOut);
+      const diff=((bearingDeg(pm,p1)-bearingDeg(p0,pm)+540)%360)-180;
+      if(diff<-35&&diff>-150){
+        if(!worst||diff<worst.deg)worst={deg:diff,at:pm,atStart:hasApp&&Math.abs(d-cum[1])<0.008};
+      }
+    }
+  }
+  return worst;
 }
 // Trims a walking polyline at the first street junction/turn while Impenetrable Fog is active
 function trimWalkForFog(way){
@@ -414,7 +486,12 @@ async function fogJunctionRoll(){
   fogRolling=true;
   try{
     const pos=where(SDOC);
-    const exits=await getJunctionExits(pos);
+    let exits=await getJunctionExits(pos);
+    if(curses().some(c=>c.rightTurn)){
+      const app=SDOC.trip?.walk?approachPoint(SDOC.trip.path,utcNow()):SDOC.walkFrom;
+      const ok=exits.filter(ex=>!detectLeftTurn(ex.path,app));
+      if(ok.length)exits=ok;
+    }
     const faceMap=Array.from({length:6},(_,i)=>exits[i%exits.length]);
     const listHtml='<ul class="fog-map">'+exits.map((ex,idx)=>{
       const nums=[1,2,3,4,5,6].filter(n=>(n-1)%exits.length===idx);
