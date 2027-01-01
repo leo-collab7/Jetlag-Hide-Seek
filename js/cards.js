@@ -46,7 +46,7 @@ const LEGACY_CURSE_MAP={
 // Automatically upgrades any saved game started in an older version so removed physical curses
 // (like Queue, Egg Partner, Cairn, etc.) are replaced 1-to-1 with enforceable curses across hand/deck/draw/discard/active.
 function migrateLegacyCurses(g){
-  if(!g||g.mode==='CH'||g.mode==='JP')return false;
+  if(!g||g.mode==='CH'||g.mode==='JP'||g.mode==='NYC')return false;
   let changed=false;
   const piles=[g.hand,g.deck,g.discard,g.draw?.cards,...(g.drawQueue||[]).map(q=>q?.cards)].filter(Array.isArray);
   const used=new Set();
@@ -75,11 +75,12 @@ function migrateLegacyCurses(g){
 }
 const POWER={veto:'Veto Question',random:'Randomize Question',swap:'Discard & Draw',expand:'Expand Hand',dup:'Duplicate',move:'Move',trap:'Time Trap'};
 const cardName=c=>c.k==='bonus'?`+${c.v} min`:c.k==='pct'?`+${c.v}% time`:c.k==='curse'?'Curse: '+c.v:c.k==='swap'?`Discard ${c.v}, Draw ${c.v+1}`:c.k==='expand'?`Expand Hand +${c.v}, Draw 1`:POWER[c.k];
-const activeCurses=()=>typeof isJP==='function'&&isJP()&&typeof JP_CURSES!=='undefined'?JP_CURSES:CURSES;
+const activeCurses=()=>typeof isNYC==='function'&&isNYC()&&typeof NYC_CURSES!=='undefined'?NYC_CURSES:typeof isJP==='function'&&isJP()&&typeof JP_CURSES!=='undefined'?JP_CURSES:CURSES;
 const isPower=c=>!!POWER[c.k]&&c.k!=='trap';
 const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
 function newDeck(modeOverride){
   const m=modeOverride||(typeof gameMode==='function'?gameMode():'GB');
+  if(m==='NYC'&&typeof newNycDeck==='function')return newNycDeck();
   if(m==='JP'&&typeof newJpDeck==='function')return newJpDeck();
   const d=[], add=(n,c)=>{while(n--)d.push({...c})};
   for(const[n,v]of[[22,5],[12,10],[7,15],[2,20],[2,30]])add(n,{k:'bonus',v});
@@ -100,7 +101,7 @@ function seekerAtStation(sp){
   if(!sp)return false;
   const stFn=typeof activeStationOf==='function'?activeStationOf:station;
   if(km(sp,stFn(sp).ll)<=0.15)return true;
-  if(!(typeof isCH==='function'&&isCH())&&!(typeof isJP==='function'&&isJP())&&typeof METROS!=='undefined'&&METROS.some(m=>km(sp,m.ll)<=0.15))return true;
+  if(!(typeof isCH==='function'&&isCH())&&!(typeof isJP==='function'&&isJP())&&!(typeof isNYC==='function'&&isNYC())&&typeof METROS!=='undefined'&&METROS.some(m=>km(sp,m.ll)<=0.15))return true;
   const pts=typeof activePorts==='function'?activePorts():(typeof PORTS!=='undefined'?PORTS:[]);
   if(pts.some(pt=>km(sp,pt.ll)<=0.15))return true;
   return false;
@@ -134,7 +135,7 @@ function askBlockReason(){
     if(c.swissCheese)return'Swiss Cheese Curse: plug all 6 holes in the cheese puzzle below to continue.';
     if(c.walkMin)return`${c.name}: complete a single continuous walk of at least ${Math.round(c.walkMin*1000)} m before asking.`;
     if(c.census)return'Census Taker: visit a town/city hall within 1 mi (1.6 km) and estimate its population below to ask.';
-    if(c.ransom)return`Ransom Note: unscramble the 6-letter ${typeof isJP==='function'&&isJP()?'Japanese':'Swiss'} transit word below to ask.`;
+    if(c.ransom)return`Ransom Note: unscramble the 6-letter ${typeof isNYC==='function'&&isNYC()?'NYC':typeof isJP==='function'&&isJP()?'Japanese':'Swiss'} transit word below to ask.`;
     if(c.block==='ask')return`Blocked by Curse of the ${c.name} — clear it first.`;
     if(c.urban&&(onTransit||seekerAtStation(sp)))return'Urban Explorer: leave transit and move >150 m from any rail/metro station to ask.';
     if(c.freewheel>0&&!onTransit)return`Freewheeler: board moving transit to ask (${c.freewheel} question${c.freewheel===1?'':'s'} left).`;
@@ -570,7 +571,7 @@ async function play(i){
   let need=c.k==='swap'?c.v:0, type='any';
   if(c.k==='curse'){
     const cList=activeCurses();
-    if(!(typeof isJP==='function'&&isJP())&&!VALID_CURSES.has(c.v)){migrateLegacyCurses(G);save();return render(true)}
+    if(!(typeof isJP==='function'&&isJP())&&!(typeof isNYC==='function'&&isNYC())&&!VALID_CURSES.has(c.v)){migrateLegacyCurses(G);save();return render(true)}
     const entry=cList.find(x=>x[0]===c.v);
     if(!entry){G.msg='Unknown curse card.';return render()}
     const[,cost,,o]=entry;
@@ -605,9 +606,10 @@ async function play(i){
       if(nxt){
         try{
           const deps=await departuresAt(nxt.ll,tr.kind==='bus'?'bus':tr.kind==='tube'?'tube':'rail',nxt.t);
-          const hasNext=deps.some(d=>d.tripId!==tr.id&&Date.parse(d.place.departure)<=nxt.t+3600000);
+          const uWin=typeof isNYC==='function'&&isNYC()?1800000:3600000;
+          const hasNext=deps.some(d=>d.tripId!==tr.id&&Date.parse(d.place.departure)<=nxt.t+uWin);
           i=G.hand.indexOf(c);if(i<0)return;
-          if(!hasNext){G.msg=`Cannot cast U-Turn: ${nxt.name} has no other transit departure within 1 hour.`;return render()}
+          if(!hasNext){G.msg=`Cannot cast U-Turn: ${nxt.name} has no other transit departure within ${uWin===1800000?'30 minutes':'1 hour'}.`;return render()}
         }catch{}
       }
     }
@@ -674,11 +676,12 @@ function effect(c){
     const oldLL=roundLL(where(G.p.H)||G.hide?.ll);
     const oldName=G.hide?.name||G.zone?.name||'Old hiding spot';
     const oldZone=G.zone?{ll:roundLL(G.zone.ll),r:G.zoneR||(typeof defaultZoneR==='function'?defaultZoneR():2),name:G.zone.name||oldName}:null;
-    G.discard.push(...G.hand.splice(0));G.moveAt=utcNow();G.moveUntil=G.moveAt+3600000;G.pending=null;
+    const moveMins=(typeof isNYC==='function'&&isNYC())?20:60;
+    G.discard.push(...G.hand.splice(0));G.moveAt=utcNow();G.moveUntil=G.moveAt+moveMins*60000;G.pending=null;
     (G.moveReveals||(G.moveReveals=[])).push({ll:oldLL,name:oldName,zone:oldZone,at:G.moveAt});
     G.p.H.pos=oldLL;G.p.H.trip=null;G.p.H.res=[];
     if(G.hide)G.hide.ll=oldLL;
-    log(`Hider played Move — revealed old location: ${oldName} (${oldLL[0].toFixed(4)}, ${oldLL[1].toFixed(4)}). Seeker is frozen for 60 min.`);
+    log(`Hider played Move — revealed old location: ${oldName} (${oldLL[0].toFixed(4)}, ${oldLL[1].toFixed(4)}). Seeker is frozen for ${moveMins} min.`);
   }
   if(c.k==='curse'){
     const entry=activeCurses().find(x=>x[0]===c.v);
@@ -698,13 +701,15 @@ function effect(c){
       return;
     }
     if(o.tourist){
-      G.touristPick={center:roundLL(where(G.p.S)),r:0.5,spot:null};
-      log('Hider is choosing an Unguided Tourist spot within 500 m of the Seeker…',true);
+      const trRad=o.touristR||0.5;
+      G.touristPick={center:roundLL(where(G.p.S)),r:trRad,spot:null};
+      log(`Hider is choosing an Unguided Tourist spot within ${Math.round(trRad*1000)} m of the Seeker…`,true);
       return;
     }
     if(o.mta){
-      G.mtaPick={center:roundLL(where(G.p.S)),r:0.8,spot:null};
-      log('Hider is choosing a Mediocre Travel Agent destination within 800 m of the Seeker…',true);
+      const mRad=o.mtaR||0.8, mMins=o.mtaMins||10;
+      G.mtaPick={center:roundLL(where(G.p.S)),r:mRad,mins:mMins,spot:null};
+      log(`Hider is choosing a Mediocre Travel Agent destination within ${Math.round(mRad*1000)} m of the Seeker…`,true);
       return;
     }
     if(o.uturn){
@@ -732,12 +737,13 @@ function effect(c){
       fog:o.fog,rightTurn:o.rightTurn,
       bridge:o.bridge,grass:o.grass,urban:o.urban,
       census:o.census,origin:(o.census||o.osmCurse?.minTravelKm)?roundLL(where(G.p.S)):null,
-      osmCurse:o.osmCurse||null,lemonDrop:o.lemonDrop||0,slowWalk:o.slowWalk||0,
+      osmCurse:o.osmCurse||null,lemonDrop:o.lemonDrop||0,slowWalk:o.slowWalk||0,egg:o.egg||0,jamMins:o.jamMins||0,
       freewheel:o.freewheel||0,chasm:o.chasm||0,voidLeft:o.voidLeft||0,chalice:o.chalice||0,
       until:o.mins?utcNow()+o.mins*60000:0
     };
-    if(o.jpRansom&&typeof JP_RANSOM_WORDS!=='undefined'&&typeof scrambleWord==='function'){
-      const word=JP_RANSOM_WORDS[Math.random()*JP_RANSOM_WORDS.length|0];
+    if((o.jpRansom||o.nycRansom)&&typeof scrambleWord==='function'){
+      const rPool=o.nycRansom&&typeof NYC_RANSOM_WORDS!=='undefined'?NYC_RANSOM_WORDS:JP_RANSOM_WORDS;
+      const word=rPool[Math.random()*rPool.length|0];
       cast.ransom={scrambled:scrambleWord(word),hash:hangHash(cid,88,word),wrong:0,retryAt:0};
     }
     if(o.hangman){
@@ -783,10 +789,11 @@ async function finishTouristCast(file){
   const photoId='ut_'+cid;
   G.photos.unshift({id:photoId,hidden:true,label:'Unguided Tourist — Street View',url});
   const pk=G.touristPick;
+  const utR=pk.r||0.5;
   G.curses.push({
     cid,name:'Unguided Tourist',
-    text:'Find this Street View location (within 500 m of where you were cursed) and walk within 40 m of it before using transport or asking.',
-    block:'both',tourist:1,center:pk.center,r:0.5,target:pk.spot,photoId
+    text:`Find this Street View location (within ${Math.round(utR*1000)} m of where you were cursed) and walk within 40 m of it before using transport or asking.`,
+    block:'both',tourist:1,center:pk.center,r:utR,target:pk.spot,photoId
   });
   G.touristPick=null;
   log('Hider casts the Curse of the Unguided Tourist and sent a Street View photo.');
@@ -801,10 +808,11 @@ function cancelTouristCast(){
 function confirmMtaCast(){
   if(ROLE!=='H'||!G?.mtaPick?.spot)return;
   const pk=G.mtaPick, cid='c'+utcNow().toString(36)+Math.random().toString(36).slice(2,5);
+  const mMins=pk.mins||10;
   G.curses.push({
     cid,name:'Mediocre Travel Agent',
-    text:'Walk within 50 m of the chosen vacation spot and stay there for 10 minutes before asking another question.',
-    block:'ask',mta:1,target:pk.spot,mtaStayed:0,mtaArrived:0
+    text:`Walk within 50 m of the chosen vacation spot and stay there for ${mMins} minutes before asking another question.`,
+    block:'ask',mta:1,target:pk.spot,mtaMins:mMins,mtaStayed:0,mtaArrived:0
   });
   G.mtaPick=null;
   log('Hider casts the Curse of the Mediocre Travel Agent.');
@@ -861,7 +869,8 @@ function curseTipHtml(name){
   return`<b>${esc(name)}</b>${cc?`<br><span class="mut">Cost: ${esc(cc)}</span>`:''}<br>${esc(text)}`;
 }
 function cardBtn(act,i,c){
-  const tip=c.k==='curse'?curseTip(c):c.k==='move'?`Discard your hand, reveal your old location & zone to the Seeker, freeze the Seeker for 60 min, and relocate to a new ${typeof playAreaLabel==='function'?playAreaLabel():'UK'} hiding spot.`:'';
+  const mMinTip=(typeof isNYC==='function'&&isNYC())?20:60;
+  const tip=c.k==='curse'?curseTip(c):c.k==='move'?`Discard your hand, reveal your old location & zone to the Seeker, freeze the Seeker for ${mMinTip} min, and relocate to a new ${typeof playAreaLabel==='function'?playAreaLabel():'UK'} hiding spot.`:'';
   return`<button data-do="${act}" data-v="${i}"${c.k==='curse'?` data-curse="${esc(c.v)}"`:''}${tip?` title="${esc(tip)}"`:''}${G?.paused||G?.pausing?' disabled':''}>${esc(cardName(c))}</button>`;
 }
 function showCurseTip(btn){
@@ -878,13 +887,13 @@ function handPanel(){
   if(typeof isCH==='function'&&isCH()&&typeof swissHiderShopPanel==='function')return swissHiderShopPanel();
   let h=`<h2>Your cards (${G.hand.length} of ${G.max})${G.noDraws?' · <span class="mut">Empty Mind (no draws)</span>':''}</h2>`;
   if(G.touristPick){
-    const sp=G.touristPick.spot;
-    h+=`<div class="alert"><b>Unguided Tourist — Choose location (within 500 m)</b><br>
-      <span class="mut">1. Click anywhere inside the dashed 500 m circle around the Seeker on the map.</span><br>
+    const sp=G.touristPick.spot, tRadM=Math.round((G.touristPick.r||0.5)*1000);
+    h+=`<div class="alert"><b>Unguided Tourist — Choose location (within ${tRadM} m)</b><br>
+      <span class="mut">1. Click anywhere inside the dashed ${tRadM} m circle around the Seeker on the map.</span><br>
       ${sp?`<span class="mut">Chosen spot: <b class="mono">${sp[0].toFixed(5)}, ${sp[1].toFixed(5)}</b> (${Math.round(km(sp,G.touristPick.center)*1000)} m from Seeker). Click map again to move it.</span><br>
         <a target="_blank" href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${sp[0]},${sp[1]}">2. Open Google Street View at chosen spot ↗</a><br>
         <span class="mut">3. Upload Street View screenshot (crop out address bar):</span><br>
-        <input type="file" accept="image/*" id="touristPhoto" style="margin:6px 0">`:'<span class="mut">Click the map inside the 500 m circle to place the target pin.</span>'}
+        <input type="file" accept="image/*" id="touristPhoto" style="margin:6px 0">`:`<span class="mut">Click the map inside the ${tRadM} m circle to place the target pin.</span>`}
       <div class="q" style="margin:6px 0 0"><button data-do="canceltourist">Cancel (keep card)</button></div></div>`;
   }
   if(G.frozenDotPick){
@@ -895,9 +904,9 @@ function handPanel(){
       <div class="q" style="margin:6px 0 0">${sp?'<button class="btn-h" data-do="confirmfrozendot">Place Frozen Dot (15 min timer)</button>':''}<button data-do="cancelfrozendot">Cancel (keep card)</button></div></div>`;
   }
   if(G.mtaPick){
-    const sp=G.mtaPick.spot;
-    h+=`<div class="alert"><b>Mediocre Travel Agent — Choose spot (within 800 m, further from you)</b><br>
-      <span class="mut">Click anywhere inside the dashed 800 m circle around the Seeker that is further from your hiding spot.</span><br>
+    const sp=G.mtaPick.spot, mRadM=Math.round((G.mtaPick.r||0.8)*1000);
+    h+=`<div class="alert"><b>Mediocre Travel Agent — Choose spot (within ${mRadM} m, further from you)</b><br>
+      <span class="mut">Click anywhere inside the dashed ${mRadM} m circle around the Seeker that is further from your hiding spot.</span><br>
       ${sp?`<span class="mut">Chosen spot: <b class="mono">${sp[0].toFixed(5)}, ${sp[1].toFixed(5)}</b> (${Math.round(km(sp,G.mtaPick.center)*1000)} m from Seeker).</span><br>`:''}
       <div class="q" style="margin:6px 0 0">${sp?'<button class="btn-h" data-do="confirmmta">Send Seeker here</button>':''}<button data-do="cancelmta">Cancel (keep card)</button></div></div>`;
   }
@@ -1080,8 +1089,8 @@ function hiderCurseStatus(){
       extra+=`<br><span class="mut">Seeker is ${d} m from target (auto-clears ≤ 40 m).</span> <button data-do="confirmtourist" data-v="${idx}" ${G.paused||G.pausing?'disabled':''}>Confirm found</button>`;
     }
     if(c.mta&&c.target&&sp){
-      const stayed=mtaStayedMs(c,sp);
-      extra+=`<br><span class="mut">Seeker is ${Math.round(km(sp,c.target)*1000)} m away · ${(stayed/60000).toFixed(1)}/10 min spent.</span>`;
+      const stayed=mtaStayedMs(c,sp), reqM=c.mtaMins||10;
+      extra+=`<br><span class="mut">Seeker is ${Math.round(km(sp,c.target)*1000)} m away · ${(stayed/60000).toFixed(1)}/${reqM} min spent.</span>`;
     }
     if(c.census){extra+=`<br><span class="mut">Seeker must visit a town/city hall within 1 mi &amp; guess its population (±25%, or +30 min bonus).</span>`}
     if(c.frozenDot){
@@ -1104,12 +1113,12 @@ function cursePanel(){
     if(c.name==='Jammed Door'&&(G.jam||0)>now)body+=`<br><span class="mono">Locked out of boarding until ${uk(G.jam)}</span>`;
     if(c.hang)return`<div class="alert">${body}${hangPanel(c,idx)}</div>`;
     if(c.tourist){
-      const ph=(G.photos||[]).find(p=>p.id===c.photoId);
-      return`<div class="alert">${body}${ph?`<figure style="margin:8px 0"><img src="${ph.url}" alt="Unguided Tourist Street View"></figure>`:'<p class="mut">Loading Street View photo…</p>'}<span class="mut">Search inside the 500 m amber ring on your map. Walk within 40 m of the pictured spot to auto-clear.</span></div>`;
+      const ph=(G.photos||[]).find(p=>p.id===c.photoId), tRadM=Math.round((c.r||0.5)*1000);
+      return`<div class="alert">${body}${ph?`<figure style="margin:8px 0"><img src="${ph.url}" alt="Unguided Tourist Street View"></figure>`:'<p class="mut">Loading Street View photo…</p>'}<span class="mut">Search inside the ${tRadM} m amber ring on your map. Walk within 40 m of the pictured spot to auto-clear.</span></div>`;
     }
     if(c.mta&&c.target&&sp){
-      const dist=Math.round(km(sp,c.target)*1000), stayed=mtaStayedMs(c,sp);
-      return`<div class="alert">${body}<br><span class="mono">${dist} m from vacation spot · ${(stayed/60000).toFixed(1)} of 10.0 min spent</span><br><span class="mut">${dist<=50?'Timer running — stay within 50 m until 10 min is complete!':'Walk to the amber vacation pin on your map.'}</span></div>`;
+      const dist=Math.round(km(sp,c.target)*1000), stayed=mtaStayedMs(c,sp), reqM=c.mtaMins||10;
+      return`<div class="alert">${body}<br><span class="mono">${dist} m from vacation spot · ${(stayed/60000).toFixed(1)} of ${reqM}.0 min spent</span><br><span class="mut">${dist<=50?`Timer running — stay within 50 m until ${reqM} min is complete!`:'Walk to the amber vacation pin on your map.'}</span></div>`;
     }
     if(c.tumble){
       const wait=c.retryAt&&c.retryAt>now;
@@ -1192,7 +1201,8 @@ function cursePanel(){
     }
     if(c.egg){
       if(c.frozenUntil&&c.frozenUntil>now)return`<div class="alert">${body}<br><b style="color:var(--red)">FROZEN until ${uk(c.frozenUntil)}</b></div>`;
-      return`<div class="alert">${body}<br><span class="mut">Active until ${uk(c.until)} (walk speed 3.0 km/h; cancelling rides early freezes 10 min).</span><div class="q" style="margin:6px 0 0"><button data-do="dropegg" data-v="${idx}"${dis}>Drop egg (take 15 min freeze)</button></div></div>`;
+      const eggBtn=c.lemonDrop?`<button data-do="droplemon" data-v="${idx}"${dis}>Drop egg (+${c.lemonDrop}m Hider bonus)</button>`:`<button data-do="dropegg" data-v="${idx}"${dis}>Drop egg (take 15 min freeze)</button>`;
+      return`<div class="alert">${body}<br><span class="mut">Active until ${uk(c.until)} (walk speed 3.0 km/h; cancelling rides early freezes 10 min).</span><div class="q" style="margin:6px 0 0">${eggBtn}</div></div>`;
     }
     if(c.threeLeg){
       return`<div class="alert">${body}<br><span class="mut">Active until next question or ${uk(c.until)} (walking speed 2.25 km/h, max 500 m per walk).</span></div>`;

@@ -296,7 +296,7 @@ function buildSeekerG(){
     gid:PUB.gid,
     phase:PUB.phase,
     hideStart:PUB.hideStart,
-    hideDur:Math.min(HIDE,Math.max(3600000,Number(PUB.hideDur)||HIDE)),
+    hideDur:Math.min(HIDE,Math.max(1800000,Number(PUB.hideDur)||HIDE)),
     paused:effectivePaused,
     pausing:effectivePausing,
     pauseReq,
@@ -415,7 +415,7 @@ function onCloudHider(doc){
   if(!shouldAdopt)return;
   const prevPhotos=G?.gid===doc.gid?(G.photos||[]):PHOTOS;
   const docS=doc.pS||(doc.seekerSnap?.pos?{pos:doc.seekerSnap.pos,from:doc.seekerSnap.from||null,arrived:doc.seekerSnap.arrived||0,trip:doc.seekerSnap.trip||null,res:doc.seekerSnap.res||[]}:null);
-  const st0Fallback=(doc.mode==='JP'&&typeof JP_HUBS!=='undefined'?(JP_HUBS[doc.startCode]||JP_HUBS.TYO):(doc.mode==='CH'?(CH_HUBS[doc.startCode]||CH_HUBS.LZ):S.KGX)).ll;
+  const st0Fallback=(doc.mode==='NYC'&&typeof NYC_HUBS!=='undefined'?(NYC_HUBS[doc.startCode]||NYC_HUBS.GCT):doc.mode==='JP'&&typeof JP_HUBS!=='undefined'?(JP_HUBS[doc.startCode]||JP_HUBS.TYO):(doc.mode==='CH'?(CH_HUBS[doc.startCode]||CH_HUBS.LZ):S.KGX)).ll;
   const sameG=G?.gid===doc.gid;
   const prevS=(sameG&&G.p?.S&&(!docS||(G.seekerRev||0)>=(doc.seekerRev||0)))?G.p.S:(docS||{pos:st0Fallback,trip:null,res:[]});
   const keepSnap=(sameG&&G.seekerSnap&&(G.seekerRev||0)>(doc.seekerRev||0))?G.seekerSnap:(doc.seekerSnap||null);
@@ -436,7 +436,7 @@ function onCloudHider(doc){
     updatedAt:doc.updatedAt||utcNow(),
     phase:doc.phase,
     hideStart:doc.hideStart,
-    hideDur:Math.min(HIDE,Math.max(3600000,Number(doc.hideDur)||HIDE)),
+    hideDur:Math.min(HIDE,Math.max(1800000,Number(doc.hideDur)||HIDE)),
     paused:doc.paused||0,
     pausing:doc.pausing||0,
     pauseReq:doc.pauseReq||null,
@@ -836,7 +836,7 @@ function mergeSeekerIntoHider(sdoc){
 
 const json=async url=>{const r=await fetch(url);if(!r.ok)throw Error('HTTP '+r.status);return r.json()};
 const _initM=(typeof qs!=='undefined'?(qs.get('mode')||'').toUpperCase():'');
-let hostModeSel=_initM==='CH'?'CH':_initM==='JP'?'JP':'GB';
+let hostModeSel=_initM==='NYC'?'NYC':_initM==='CH'?'CH':_initM==='JP'?'JP':'GB';
 const carryStartCfg=(()=>{
   if(ROLE!=='H'||typeof qs==='undefined'||qs.get('carry')!=='1')return null;
   const lat=Number(qs.get('slat')), lon=Number(qs.get('slon'));
@@ -844,7 +844,7 @@ const carryStartCfg=(()=>{
   return{
     ll:[+lat.toFixed(5),+lon.toFixed(5)],
     name:(qs.get('sname')||'Previous hiding spot').slice(0,80),
-    hrs:Math.min(10,Math.max(1,Number(qs.get('hdur'))||(hostModeSel==='JP'?3.5:hostModeSel==='CH'?3:10))),
+    hrs:Math.min(10,Math.max(0.5,Number(qs.get('hdur'))||(hostModeSel==='NYC'?1:hostModeSel==='JP'?3.5:hostModeSel==='CH'?3:10))),
     round:Math.max(2,Number(qs.get('rnd'))||2)
   };
 })();
@@ -856,13 +856,14 @@ function start(){
   if(pinInput&&pinInput.length>=4){hiderEncSalt='';hiderKeyCache.clear();saveHiderPin(pinInput)}
   else ensureHiderPin(true);
   const rawMode=($('hostMode')?.value||hostModeSel);
-  const mode=rawMode==='CH'?'CH':rawMode==='JP'?'JP':'GB';
+  const mode=rawMode==='NYC'?'NYC':rawMode==='CH'?'CH':rawMode==='JP'?'JP':'GB';
   const useCarry=!!carryStartCfg&&($('useCarry')?.checked!==false);
-  const startCode=mode==='JP'?($('jpStartHub')?.value||'TYO'):mode==='CH'?($('chStartHub')?.value||'LZ'):'KGX';
-  const startObj=useCarry?{ll:carryStartCfg.ll,n:carryStartCfg.name}:(mode==='JP'&&typeof JP_HUBS!=='undefined'?(JP_HUBS[startCode]||JP_HUBS.TYO):mode==='CH'?(CH_HUBS[startCode]||CH_HUBS.LZ):S.KGX);
-  const defHrs=useCarry?carryStartCfg.hrs:(mode==='JP'?3.5:mode==='CH'?3:10);
-  const hrs=Math.min(10,Math.max(1,Number($('hideHours')?.value)||defHrs));
+  const startCode=mode==='NYC'?($('nycStartHub')?.value||'GCT'):mode==='JP'?($('jpStartHub')?.value||'TYO'):mode==='CH'?($('chStartHub')?.value||'LZ'):'KGX';
+  const startObj=useCarry?{ll:carryStartCfg.ll,n:carryStartCfg.name}:(mode==='NYC'&&typeof NYC_HUBS!=='undefined'?(NYC_HUBS[startCode]||NYC_HUBS.GCT):mode==='JP'&&typeof JP_HUBS!=='undefined'?(JP_HUBS[startCode]||JP_HUBS.TYO):mode==='CH'?(CH_HUBS[startCode]||CH_HUBS.LZ):S.KGX);
+  const defHrs=useCarry?carryStartCfg.hrs:(mode==='NYC'?1:mode==='JP'?3.5:mode==='CH'?3:10);
+  const hrs=Math.min(10,Math.max(0.5,Number($('hideHours')?.value)||defHrs));
   const hideDur=Math.round(hrs*3600000);
+  if(mode==='NYC')tab='tube';
   const p=()=>({pos:startObj.ll,trip:null,res:[],metros:[],ports:[]}), now=utcNow();
   latestSeekerDoc=null;
   G={
@@ -886,7 +887,7 @@ function start(){
   board=sel=peek=boardAt=null;marks.clearLayers();drawn=0;
   if(typeof syncMapMode==='function')syncMapMode(true);
   if(useCarry)map.setView(carryStartCfg.ll,10);
-  const modeTitle=mode==='JP'?'Japan':mode==='CH'?'Switzerland':'Great Britain';
+  const modeTitle=mode==='NYC'?'New York City':mode==='JP'?'Japan':mode==='CH'?'Switzerland':'Great Britain';
   log(useCarry
     ?`Round ${G.round} started at ${startObj.n} (${modeTitle}) — Carry & Release active. Hiding clock (${hrs} hr${hrs===1?'':'s'}) starts only when the Hider lets go of the Seeker!`
     :`Hiding period started at ${startObj.n} (${modeTitle}, up to ${hrs} hr${hrs===1?'':'s'}).`);
@@ -941,10 +942,10 @@ function settleHideStation(ll){
   const hs=hideStationFor(ll,G.p.H), rs=activeStationOf(ll);
   if(hs){
     newZone(hs);
-    G.hide={ll,name:hs.name,hub:(isCH()||isJP())?rs:near(ll),k:rs.k};
+    G.hide={ll,name:hs.name,hub:(isCH()||isJP()||isNYC())?rs:near(ll),k:rs.k};
   }else{
     newZone({ll:rs.ll,c:rs.c,name:rs.n+' station',kind:'rail'});
-    G.hide={ll,name:rs.n+' station',hub:(isCH()||isJP())?rs:near(ll),k:rs.k};
+    G.hide={ll,name:rs.n+' station',hub:(isCH()||isJP()||isNYC())?rs:near(ll),k:rs.k};
   }
 }
 // Repair any legacy/stale game whose zone centered on a far National Rail station instead of the Hider's Metro station
@@ -1282,9 +1283,9 @@ function isTubeOrLocalTrip(t){
 async function departuresAt(ll,kind,at){
   const[,mode,baseRadius,n]=TABS[kind];
   const baseApi=activeApi();
-  const nearSt=station(ll), atUkRail=!isCH()&&!isJP()&&kind==='rail'&&km(ll,nearSt.ll)<=.5;
+  const nearSt=station(ll), atUkRail=!isCH()&&!isJP()&&!isNYC()&&kind==='rail'&&km(ll,nearSt.ll)<=.5;
   const own=atUkRail?nearSt.c:null;
-  const radius=kind==='ferry'?2500:((kind==='rail'&&!own)?800:(kind==='tube'&&isJP()?800:baseRadius));
+  const radius=kind==='ferry'?2500:((kind==='rail'&&!own)?800:(kind==='tube'&&(isJP()||isNYC())?650:baseRadius));
   const fromMs=at&&at>utcNow()?at:utcNow();
   const timeQ=at&&at>utcNow()?`&time=${encodeURIComponent(new Date(fromMs).toISOString())}`:'';
   const query=`mode=${mode}&fetchStops=true&withAlerts=false${timeQ}`;
@@ -1328,7 +1329,36 @@ async function departuresAt(ll,kind,at){
   }
   if(isJP()&&typeof jpEnglishizeTrip==='function')list.forEach(jpEnglishizeTrip);
   // Move all (Local) trains & urban metro/tram/monorail services out of the Trains tab into Tube, tram & cable
-  if(kind==='rail')list=list.filter(t=>!isTubeOrLocalTrip(t));
+  if(kind==='rail'&&!isNYC())list=list.filter(t=>!isTubeOrLocalTrip(t));
+  // NYC multi-pipeline enrichment: MTA Bus Time API (buses), MTA GTFS-RT (Subway/SIR/LIRR/MNR) + published commuter rail fallback
+  if(isNYC()){
+    if(kind==='bus'&&typeof fetchMtaBusDepartures==='function'){
+      const mtaBuses=await fetchMtaBusDepartures(ll,fromMs).catch(()=>[]);
+      for(const b of mtaBuses){
+        const bDep=Date.parse(b.place.departure);
+        const dup=list.some(x=>x.routeShortName===b.routeShortName&&Math.abs(Date.parse(x.place.departure)-bDep)<=180000);
+        if(!dup)list.push(b);
+      }
+    }else if(kind==='tube'||kind==='rail'){
+      if(list.length<12&&typeof fetchMtaRailGtfsRt==='function'){
+        const rtList=await fetchMtaRailGtfsRt(ll,kind,fromMs).catch(()=>[]);
+        for(const t of rtList){
+          const tDep=Date.parse(t.place.departure);
+          const dup=list.some(x=>x.routeShortName===t.routeShortName&&Math.abs(Date.parse(x.place.departure)-tDep)<=180000);
+          if(!dup)list.push(t);
+        }
+      }
+      if(typeof publishedNycRailNear==='function'){
+        const pubNyc=publishedNycRailNear(ll,kind,fromMs);
+        for(const t of pubNyc){
+          const tDep=Date.parse(t.place.departure);
+          const dup=list.some(x=>Math.abs(Date.parse(x.place.departure)-tDep)<=300000&&x.headsign===t.headsign);
+          if(!dup)list.push(t);
+        }
+      }
+    }
+    list=[...new Map(list.map(t=>[t.tripId,t])).values()].sort((a,b)=>Date.parse(a.place.departure)-Date.parse(b.place.departure));
+  }
   // Japan multi-pipeline enrichment: ALWAYS merge ODPT + published Shinkansen & closed-operator JR/private corridors
   // (deduplicated by service class + destination + 12-min window so missing Shinkansen & intercity trains always appear!)
   if(isJP()&&(kind==='rail'||kind==='tube')){
@@ -1409,7 +1439,7 @@ function hideStationFor(ll,p){
   if(!ll||!inPlayArea(ll))return null;
   const maxR=defaultZoneR(), rs=activeStationOf(ll), rd=km(ll,rs.ll);
   let bestM=null, md=Infinity;
-  const staticList=!isCH()&&!isJP()&&typeof METROS!=='undefined'?METROS:null;
+  const staticList=!isCH()&&!isJP()&&!isNYC()&&typeof METROS!=='undefined'?METROS:null;
   for(const list of [p?.metros,metroCache,staticList]){
     if(!list)continue;
     for(const m of list){
@@ -1441,16 +1471,16 @@ async function findMetroNear(ll){
   const prom=(async()=>{
     try{
       const dLat=(maxR+0.05)/111.32, dLon=(maxR+0.05)/(111.32*Math.max(.2,Math.cos(ll[0]*Math.PI/180)));
-      const modes=(isCH()||isJP())?'RAIL,SUBWAY,TRAM,SUBURBAN,AERIAL_LIFT,FUNICULAR,FERRY':'SUBWAY,TRAM,SUBURBAN';
+      const modes=(isCH()||isJP()||isNYC())?'RAIL,SUBWAY,TRAM,SUBURBAN,AERIAL_LIFT,FUNICULAR,FERRY':'SUBWAY,TRAM,SUBURBAN';
       const found=await json(`${activeApi()}/map/stops?min=${ll[0]-dLat},${ll[1]-dLon}&max=${ll[0]+dLat},${ll[1]+dLon}&modes=${modes}`);
       let best=null, bd=Infinity;
       for(const s of (found||[])){
         if(!Number.isFinite(s.lat)||!Number.isFinite(s.lon))continue;
         const mll=[s.lat,s.lon], d=km(ll,mll);
-        if(!inPlayArea(mll)||(!isCH()&&!isJP()&&km(mll,station(mll).ll)<=0.15))continue;
+        if(!inPlayArea(mll)||(!isCH()&&!isJP()&&!isNYC()&&km(mll,station(mll).ll)<=0.15))continue;
         if(d<=maxR){
           addMetro(metroCache,mll,s.name);
-          if(d<bd){bd=d;best={ll:mll,name:s.name||(isJP()?'Japanese transit station':isCH()?'Swiss transit station':'Metro/Tube station'),c:null,kind:'tube',d}}
+          if(d<bd){bd=d;best={ll:mll,name:s.name||(isNYC()?'NYC transit station':isJP()?'Japanese transit station':isCH()?'Swiss transit station':'Metro/Tube station'),c:null,kind:'tube',d}}
         }
       }
       return best;
@@ -1579,10 +1609,14 @@ function stationMenu(x){
     const bar=box.appendChild(document.createElement('div'));
     bar.className='shk-pop-bar';
     bar.innerHTML=shkLines.map(ln=>`<span class="shk-badge" style="background:${ln.color}">🚅 ${esc(ln.short)}</span>`).join(' ');
+  }else if(isNYC()&&x.routes&&typeof nycRoutesBulletsHtml==='function'){
+    const bar=box.appendChild(document.createElement('div'));
+    bar.className='shk-pop-bar';
+    bar.innerHTML=nycRoutesBulletsHtml(x.routes);
   }
   const list=box.appendChild(document.createElement('div'));list.className='pop-list';
   const add=(text,fn)=>{const b=list.appendChild(document.createElement('button'));b.textContent=text;b.onclick=fn};
-  add('Departure board',()=>{peek=x;tab='rail';sel=null;boardAt=etaForStation(G.p[ROLE],x);map.closePopup();document.body.classList.remove('closed');render()});
+  add('Departure board',()=>{peek=x;tab=(isNYC()&&x.mode!=='rail')?'tube':'rail';sel=null;boardAt=etaForStation(G.p[ROLE],x);map.closePopup();document.body.classList.remove('closed');render()});
   if(nearKnownPort(x.ll,5))add('Ferry departures',()=>{peek={...x,kind:'ferry'};tab='ferry';sel=null;boardAt=etaForStation(G.p[ROLE],x);map.closePopup();document.body.classList.remove('closed');render()});
   const p=G.p[ROLE];
   if(!G.over&&p&&canAct(ROLE)&&(!p.trip||p.trip.walk))add('Travel here',()=>offer(x.ll,x));
@@ -1591,7 +1625,7 @@ function stationMenu(x){
 function portMenu(x){
   if(!G||G.paused||G.pausing||(ROLE==='S'&&seekerBlocked()))return;
   const box=document.createElement('div'), title=box.appendChild(document.createElement('b'));
-  box.className='pop';title.textContent=x.n+(inPlayArea(x.ll)?(isJP()?' (Japanese ferry port)':isCH()?' (Swiss lake pier)':' (UK ferry port)'):` (Transit port · outside ${playAreaLabel()})`);
+  box.className='pop';title.textContent=x.n+(inPlayArea(x.ll)?(isNYC()?' (NYC ferry landing)':isJP()?' (Japanese ferry port)':isCH()?' (Swiss lake pier)':' (UK ferry port)'):` (Transit port · outside ${playAreaLabel()})`);
   const list=box.appendChild(document.createElement('div'));list.className='pop-list';
   const add=(text,fn)=>{const b=list.appendChild(document.createElement('button'));b.textContent=text;b.onclick=fn};
   add('Ferry departures',()=>{peek={...x,kind:'ferry'};tab='ferry';sel=null;boardAt=etaForStation(G.p[ROLE],x);map.closePopup();document.body.classList.remove('closed');render()});
@@ -2198,7 +2232,7 @@ async function offer(to,dest){
       });
     }
     if(!ferries.length&&!p.trip&&!noBoard&&(nearKnownPort(p.pos,5)||dest?.kind==='ferry')){
-      const pubHits=(isJP()&&typeof publishedJpFerriesNear==='function'?publishedJpFerriesNear(p.pos,utcNow(),null):(isCH()?[]:publishedFerriesNear(p.pos,utcNow(),null))).filter(it=>km(it.endLL,to)<=6).slice(0,3);
+      const pubHits=(isNYC()&&typeof publishedNycFerriesNear==='function'?publishedNycFerriesNear(p.pos,utcNow(),null):isJP()&&typeof publishedJpFerriesNear==='function'?publishedJpFerriesNear(p.pos,utcNow(),null):(isCH()?[]:publishedFerriesNear(p.pos,utcNow(),null))).filter(it=>km(it.endLL,to)<=6).slice(0,3);
       for(const it of pubHits){
         addRow(`Ferry (${it.operator})`,`${hm(it.dep)}–${hm(it.arr)}`,()=>boardScheduledFerry(it,false),hiding()&&it.arr>deadline());
       }
@@ -2254,7 +2288,7 @@ map.on('click',e=>{
     }
     if(G.touristPick){
       if(km(pt,G.touristPick.center)>G.touristPick.r){
-        window.alert('Pick a spot within 500 m of the Seeker (inside the dashed amber circle).');return;
+        window.alert(`Pick a spot within ${Math.round((G.touristPick.r||0.5)*1000)} m of the Seeker (inside the dashed amber circle).`);return;
       }
       G.touristPick.spot=pt;save();render(true);return;
     }
@@ -2266,7 +2300,7 @@ map.on('click',e=>{
     }
     if(G.mtaPick){
       if(km(pt,G.mtaPick.center)>G.mtaPick.r){
-        window.alert('Pick a spot within 800 m of the Seeker (inside the dashed amber circle).');return;
+        window.alert(`Pick a spot within ${Math.round((G.mtaPick.r||0.8)*1000)} m of the Seeker (inside the dashed amber circle).`);return;
       }
       if(G.hide?.ll&&km(pt,G.hide.ll)<=km(G.mtaPick.center,G.hide.ll)){
         window.alert('Mediocre Travel Agent casting cost: the chosen spot must be further from your hiding spot than the Seeker’s current location.');return;
@@ -2818,7 +2852,7 @@ function deck(){
   else if(tabDisabled)busyWhy=`Spotty Memory: ${qtab} questions are disabled until you ask a question from another category.`;
   const busy=!!busyWhy;
   const visPhotos=(G.photos||[]).filter(p=>!p.hidden);
-  let h=cursePanel()+visPhotos.map(p=>`<figure><img src="${p.url}" alt="${esc(p.label)}"><figcaption class="mut">${esc(p.label)}</figcaption></figure>`).join('')+(isJP()?'<h2>Question deck (Japan · 62 Large Qs)</h2>':isCH()?'<h2>Question menu (Switzerland)</h2>':'<h2>Question deck</h2>');
+  let h=cursePanel()+visPhotos.map(p=>`<figure><img src="${p.url}" alt="${esc(p.label)}"><figcaption class="mut">${esc(p.label)}</figcaption></figure>`).join('')+(isNYC()?'<h2>Question deck (NYC · 72 Medium Qs)</h2>':isJP()?'<h2>Question deck (Japan · 62 Large Qs)</h2>':isCH()?'<h2>Question menu (Switzerland)</h2>':'<h2>Question deck</h2>');
   if(t){const trQ=lookupRule(t.id), m=trQ.m, gone=km(t.start,where(G.p.S));
     h+=`<div class="alert">Thermometer: <span id="gone">${gone.toFixed(2)}</span> of ${m} km${gone>=m?' — <b>ready!</b>':''}<br><button id="tsend" data-do="thermsend" ${gone<m||!!G.pending||blocked('ask')||(spotC&&spotC.disabledCat===trQ.cat)?'disabled':''}>Ask now</button> <button data-do="thermstop">Cancel</button><br><label class="chk"><input type="checkbox" id="tauto" ${t.auto?'checked':''}> Auto-ask as soon as ${m} km is reached</label></div>`}
   if(busyWhy&&!t)h+=`<p class="mut deck-hint">${esc(busyWhy)}</p>`;
@@ -3136,7 +3170,7 @@ function bookedPanel(p){
   }).join('');
 }
 function departures(p,mine){
-  const nearUkSt=activeStationOf(p.pos), nearAbroadHub=!isCH()&&!isJP()&&typeof transitHub==='function'?transitHub(p.pos):null;
+  const nearUkSt=activeStationOf(p.pos), nearAbroadHub=!isCH()&&!isJP()&&!isNYC()&&typeof transitHub==='function'?transitHub(p.pos):null;
   const nearPort=activePortOf(p.pos);
   const atUkSt=km(p.pos,nearUkSt.ll)<=.5, atHub=!!(nearAbroadHub&&km(p.pos,nearAbroadHub.ll)<=.8), atPort=!!(nearPort&&km(p.pos,nearPort.ll)<=5);
   const here=peek||(tab==='ferry'?(atPort?nearPort:{n:'Ferries near you',ll:p.pos}):tab==='rail'?(atUkSt?nearUkSt:atHub?nearAbroadHub:{n:'Trains near you',ll:p.pos}):{n:'Stops near you',ll:p.pos});
@@ -3150,7 +3184,8 @@ function departures(p,mine){
   const slot=queryAt?Math.floor(queryAt/60000):'now';
   const bKey=`${tab}|${ll}|${slot}`;
   const hereDisp=isJP()&&typeof jpTranslateStation==='function'?jpTranslateStation(here.n,here.ll):here.n;
-  let h=`<h2><span class="tag">${reserveMode&&canBook?'EARLY BOOKING':'REAL TIMETABLE'}</span>Departures</h2><div class="q">${Object.entries(TABS).map(([k,v])=>`<button data-do="tab" data-v="${k}" class="${k===tab?'on':''}">${v[0]}</button>`).join('')}</div>`;
+  const tabLbl=k=>isNYC()?({rail:'Rail (LIRR/MNR/SIR)',tube:'Subway & Tram',ferry:'Ferries',bus:'MTA Buses'}[k]||TABS[k][0]):TABS[k][0];
+  let h=`<h2><span class="tag">${reserveMode&&canBook?'EARLY BOOKING':'REAL TIMETABLE'}</span>Departures</h2><div class="q">${Object.entries(TABS).map(([k])=>`<button data-do="tab" data-v="${k}" class="${k===tab?'on':''}">${tabLbl(k)}</button>`).join('')}</div>`;
   h+=`<p><b>${esc(hereDisp)}</b>${peek?` ${canBook?'(early booking)':'(viewing only)'} <button data-do="mine">${p.trip?'Close board':'Back to my location'}</button>`:''}</p>`;
   h+=`<div class="time-bar"><span class="mut">From <b class="mono">${queryAt?uk(queryAt):'now'}</b></span><div class="q" style="margin:0"><button data-do="btime" data-v="now" ${!queryAt?'disabled':''}>Now</button>${etaHere?`<button data-do="btime" data-v="eta" ${queryAt&&Math.abs(queryAt-etaHere)<60000?'disabled':''}>Arrival (${hm(etaHere)})</button>`:''}<button data-do="btime" data-v="-30" ${!queryAt?'disabled':''}>−30m</button><button data-do="btime" data-v="+30">+30m</button><button data-do="btime" data-v="+60">+1h</button></div></div>`;
   if(!board||board.key!==bKey||utcNow()-board.at>60000)load(ll,tab,queryAt);
@@ -3196,13 +3231,14 @@ function departures(p,mine){
     const shkCnt=board.list.filter(t=>!!shinkansenMeta(t)).length;
     h+=`<div class="q" style="margin:0 0 6px"><button data-do="shkfilter" data-v="0" class="${!jpShkOnly?'on':''}" style="padding:3px 8px;font-size:12px">All trains (${board.list.length})</button><button data-do="shkfilter" data-v="1" class="${jpShkOnly?'on':''}" style="padding:3px 8px;font-size:12px">🚅 Shinkansen only (${shkCnt})</button></div>`;
   }else if(jpShkOnly){jpShkOnly=false}
-  const rows=board.list.map((t,i)=>({t,i,shk:isJP()&&typeof shinkansenMeta==='function'?shinkansenMeta(t):null})).filter(r=>!jpShkOnly||!!r.shk);
-  return h+(cursed?`<p class="alert">${curseMsg}</p>`:'')+`<div class="board">${rows.map(({t,i,shk})=>{
+  const rows=board.list.map((t,i)=>({t,i,shk:isJP()&&typeof shinkansenMeta==='function'?shinkansenMeta(t):null,nycB:isNYC()&&typeof nycLineMeta==='function'?nycLineMeta(t):null})).filter(r=>!jpShkOnly||!!r.shk);
+  return h+(cursed?`<p class="alert">${curseMsg}</p>`:'')+`<div class="board">${rows.map(({t,i,shk,nycB})=>{
     const end=t.nextStops.at(-1), depMs=Date.parse(t.place.departure);
     const isB=bookedIds.has(t.tripId), tooEarly=reserveMode&&etaHere&&depMs<etaHere;
     const status=isB?'Booked':tooEarly?'Before arr':(!t.realTime?'Timetabled':late(t.place.departure,t.place.scheduledDeparture)||'On time');
     const rowCls=shk?' class="shk-row"':'', rowSty=shk?` style="border-left:4px solid ${shk.color}"`:'';
-    return`<button data-do="pick" data-v="${i}"${rowCls}${rowSty} ${cursed?'disabled':''}><b>${uk(Date.parse(t.place.scheduledDeparture))}</b><span>${shk?shinkansenBadgeHtml(shk,true)+' ':''}<em>${esc(number(t))}</em> ${esc(t.headsign)}</span><span>${status}</span><small>arr ${uk(Date.parse(end.scheduledArrival))} at ${esc(end.name)}${t.place.track?', plat '+esc(t.place.track):''}, ${esc(tab==='rail'?t.agencyName||'':t.place.name)}</small></button>`}).join('')}</div>`;
+    const badgeHtml=shk?shinkansenBadgeHtml(shk,true)+' ':nycB?nycBulletHtml(nycB)+' ':'';
+    return`<button data-do="pick" data-v="${i}"${rowCls}${rowSty} ${cursed?'disabled':''}><b>${uk(Date.parse(t.place.scheduledDeparture))}</b><span>${badgeHtml}<em>${esc(number(t))}</em> ${esc(t.headsign)}</span><span>${status}</span><small>arr ${uk(Date.parse(end.scheduledArrival))} at ${esc(end.name)}${t.place.track?', plat '+esc(t.place.track):''}, ${esc(tab==='rail'?t.agencyName||'':t.place.name)}</small></button>`}).join('')}</div>`;
 }
 function ferryBoardHtml(here,ll,p,canSailNow,reserveMode,canBook,fromMs,etaHere,bookedIds){
   const k=osmFerryKey(ll);
@@ -3210,8 +3246,9 @@ function ferryBoardHtml(here,ll,p,canSailNow,reserveMode,canBook,fromMs,etaHere,
   if(!entry){loadOsmFerriesNear(ll);entry=osmFerryCache.get(k)}
   const osmList=entry?.state==='ok'?(entry.list||[]):[];
   const jpMode=isJP()&&typeof JP_PORT_MAP!=='undefined';
-  const exactCode=peek?.c&&(jpMode?JP_PORT_MAP[peek.c]:PORT_MAP[peek.c])?peek.c:null;
-  const pubItems=jpMode?publishedJpFerriesNear(ll,fromMs,exactCode):(isCH()?[]:publishedFerriesNear(ll,fromMs,exactCode));
+  const nycMode=isNYC()&&typeof NYC_PORT_MAP!=='undefined';
+  const exactCode=peek?.c&&(nycMode?NYC_PORT_MAP[peek.c]:jpMode?JP_PORT_MAP[peek.c]:PORT_MAP[peek.c])?peek.c:null;
+  const pubItems=nycMode?publishedNycFerriesNear(ll,fromMs,exactCode):jpMode?publishedJpFerriesNear(ll,fromMs,exactCode):(isCH()?[]:publishedFerriesNear(ll,fromMs,exactCode));
 
   const combined=[];
   // 1. Transitous live/GTFS ferries (if available)
@@ -3359,20 +3396,23 @@ function render(forceDom){
       }else{
         const defPin=HIDER_PIN||genPin();
         if(!HIDER_PIN)saveHiderPin(defPin);
-        const chSel=hostModeSel==='CH', jpSel=hostModeSel==='JP';
-        const defHrs=carryStartCfg?carryStartCfg.hrs:(jpSel?3.5:chSel?3:10);
-        const hrsList=jpSel?[10,8,6,4,3.5,2,1]:chSel?[6,4,3,2,1]:[10,8,6,4,2,1];
-        const hrsOpts=hrsList.map(v=>`<option value="${v}"${v===defHrs?' selected':''}>${v} hour${v===1?'':'s'}${v===10&&!chSel&&!jpSel?' (anywhere in UK &amp; NI)':v===3.5&&jpSel?' (official S12 Japan start)':v===3&&chSel?' (official S9 length)':v===1?' (quick game)':''}</option>`).join('');
+        const chSel=hostModeSel==='CH', jpSel=hostModeSel==='JP', nycSel=hostModeSel==='NYC';
+        const defHrs=carryStartCfg?carryStartCfg.hrs:(nycSel?1:jpSel?3.5:chSel?3:10);
+        const hrsList=nycSel?[3,2,1.5,1,0.5]:jpSel?[10,8,6,4,3.5,2,1]:chSel?[6,4,3,2,1]:[10,8,6,4,2,1];
+        const hrsOpts=hrsList.map(v=>`<option value="${v}"${v===defHrs?' selected':''}>${v===0.5?'30 minutes':`${v} hour${v===1?'':'s'}`}${v===10&&!chSel&&!jpSel&&!nycSel?' (anywhere in UK &amp; NI)':v===1&&nycSel?' (official Home Game Medium)':v===3.5&&jpSel?' (official S12 Japan start)':v===3&&chSel?' (official S9 length)':v===1&&!nycSel?' (quick game)':''}</option>`).join('');
         const carryBox=carryStartCfg
           ?`<div class="alert" style="border-color:var(--teal);margin:10px 0"><b>Round ${carryStartCfg.round} · Switched Roles (Carry &amp; Release)</b><p class="mut" style="margin:4px 0 6px">Starting from the previous Hider’s spot: <b>${esc(carryStartCfg.name)}</b> (<span class="mono">${carryStartCfg.ll[0].toFixed(4)}, ${carryStartCfg.ll[1].toFixed(4)}</span>). You (the new Hider) will carry the Seeker — the hiding clock will <b>not</b> start until you click <b>Let go of Seeker</b>.</p><label class="chk"><input type="checkbox" id="useCarry" checked> Enable Hider Carry &amp; Release before hiding clock starts</label></div>`
           :'';
-        const modeLabel=jpSel?'Japan':chSel?'Switzerland':'Great Britain';
+        const modeLabel=nycSel?'New York City':jpSel?'Japan':chSel?'Switzerland':'Great Britain';
         h=`<h2>${carryStartCfg?`Round ${carryStartCfg.round} · `:''}Host room <span class="mono">${esc(ROOM)}</span></h2><p>Share the Seeker link or room code <b class="mono">${esc(ROOM)}</b> with the Seeker.</p>
           ${carryBox}
-          <label class="lobby-field" style="margin:10px 0">Game map &amp; ruleset <select id="hostMode"><option value="GB"${!chSel&&!jpSel?' selected':''}>Great Britain (100-card deck, 2 km zone)</option><option value="CH"${chSel?' selected':''}>Switzerland (S9 Coins, 30-Spot Curse Dice, 800 m zone)</option><option value="JP"${jpSel?' selected':''}>Japan (Season 12 — ~9,000 stations, 62 Large Qs, 100 cards, 2 km zone)</option></select></label>
+          <label class="lobby-field" style="margin:10px 0">Game map &amp; ruleset <select id="hostMode"><option value="GB"${!chSel&&!jpSel&&!nycSel?' selected':''}>Great Britain (100-card deck, 2 km zone)</option><option value="CH"${chSel?' selected':''}>Switzerland (S9 Coins, 30-Spot Curse Dice, 800 m zone)</option><option value="JP"${jpSel?' selected':''}>Japan (Season 12 — ~9,000 stations, 62 Large Qs, 100 cards, 2 km zone)</option><option value="NYC"${nycSel?' selected':''}>New York City (Home Game Medium — 5 Boroughs, 72 Qs, 100 cards, 402 m zone)</option></select></label>
           ${chSel&&!carryStartCfg?'<label class="lobby-field" style="margin:10px 0">Starting station <select id="chStartHub"><option value="LZ" selected>Luzern (official Season 9 start)</option><option value="ZUE">Zürich HB</option><option value="BN">Bern</option><option value="BS">Basel SBB</option><option value="GE">Genève</option></select></label>':''}
           ${jpSel&&!carryStartCfg?'<label class="lobby-field" style="margin:10px 0">Starting station <select id="jpStartHub"><option value="TYO" selected>Tokyo Station (official Season 12 start)</option><option value="SHJ">Shinjuku</option><option value="SOS">Shin-Osaka</option><option value="KYO">Kyoto</option><option value="NGO">Nagoya</option><option value="HKT">Hakata (Fukuoka)</option><option value="SDJ">Sendai</option><option value="SPR">Sapporo</option></select></label>':''}
-          <p class="mut">${jpSel
+          ${nycSel&&!carryStartCfg?'<label class="lobby-field" style="margin:10px 0">Starting station <select id="nycStartHub"><option value="GCT" selected>Grand Central Terminal (Midtown)</option><option value="TSQ">Times Sq–42 St</option><option value="PENN">Penn Station (34 St)</option><option value="FULT">Fulton St (Lower Manhattan)</option><option value="ATLA">Atlantic Ave–Barclays Ctr (Brooklyn)</option><option value="JAM">Jamaica Station (Queens)</option><option value="YANK">161 St–Yankee Stadium (The Bronx)</option><option value="STG">St. George Terminal (Staten Island)</option></select></label>':''}
+          <p class="mut">${nycSel
+            ?'Official <b>5-borough NYC</b> municipal limits (Manhattan, Brooklyn, Queens, The Bronx &amp; Staten Island, ET clock): <b>MTA Subway</b> (~496 stations), <b>MTA Bus Time</b> live API, <b>LIRR</b>, <b>Metro-North</b>, <b>Staten Island Railway</b>, <b>Roosevelt Island Tram</b>, and <b>NYC Ferry / Staten Island Ferry</b>. Exact <b>Home Game Medium</b> rules: 72 questions, 100-card Medium deck, 60-min hide, <b>1/4 mi (402 m)</b> hiding zone.'
+            :jpSel
             ?`Nationwide Japan (47 prefectures, JST clock, <b>${typeof JP_STATIONS!=='undefined'&&JP_STATIONS.length>=3000?JP_STATIONS.length.toLocaleString():'~9,000'} railway stations</b>): Shinkansen, JR/Metro/Private rail (MOTIS/Transitous + ODPT + published timetables), buses, and Japanese ferries. <b>62 Large Game questions &amp; 100-card Large deck</b> with all curses browser-enforced &amp; <b>2 km</b> hiding zone.`
             :chSel
             ?'Live Swiss SBB/PostAuto/tram/lake-boat timetables via Transitous (~1,700 Swiss rail stations + lake piers). Hiding is strictly inside Switzerland within <b>800 m</b> of a Swiss station or pier.'
@@ -3434,11 +3474,11 @@ function render(forceDom){
     }
   }
   if(ROLE==='H'&&G.touristPick){
-    L.circle(G.touristPick.center,{radius:500,color:'#ffb000',weight:2,dashArray:'6 4',fillOpacity:.06,interactive:false}).addTo(route);
+    L.circle(G.touristPick.center,{radius:(G.touristPick.r||0.5)*1000,color:'#ffb000',weight:2,dashArray:'6 4',fillOpacity:.06,interactive:false}).addTo(route);
     if(G.touristPick.spot)L.circleMarker(G.touristPick.spot,{radius:7,color:'#c8102e',weight:2,fillColor:'#ffb000',fillOpacity:.9}).bindTooltip('Chosen Unguided Tourist spot').addTo(route);
   }
   if(ROLE==='H'&&G.mtaPick){
-    L.circle(G.mtaPick.center,{radius:800,color:'#ffb000',weight:2,dashArray:'6 4',fillOpacity:.06,interactive:false}).addTo(route);
+    L.circle(G.mtaPick.center,{radius:(G.mtaPick.r||0.8)*1000,color:'#ffb000',weight:2,dashArray:'6 4',fillOpacity:.06,interactive:false}).addTo(route);
     if(G.mtaPick.spot)L.circleMarker(G.mtaPick.spot,{radius:7,color:'#c8102e',weight:2,fillColor:'#ffb000',fillOpacity:.9}).bindTooltip('Chosen Mediocre Travel Agent spot').addTo(route);
   }
   if(ROLE==='H'&&G.frozenDotPick){
@@ -3514,7 +3554,7 @@ function render(forceDom){
   }
   const hider=ROLE==='H', p=me, mine=!G.paused&&!G.pausing&&ROLE===active(), q=G.pending, off=G.paused||G.pausing||q||p.trip?'disabled':'';
   const pinBox=pinBanner?`<div class="pin-banner"><p style="margin:0 0 6px">${pinBanner}</p><div class="q" style="margin:0"><button data-do="copypin">Copy PIN</button><button data-do="dismisspin">Dismiss</button></div></div>`:'';
-  let h=`<p class="mut">${isJP()?'Japan time':isCH()?'Swiss time':'UTC time'} <span id="ukTime" class="mono"></span><span id="utcSync"></span>${G.pausedTotal?` · Total paused ${durText(G.pausedTotal)}`:''}</p>`+pinBox+pauseBanner()+`<h2>${hider?'Hider':'Seeker'}</h2>`;
+  let h=`<p class="mut">${isNYC()?'NYC time':isJP()?'Japan time':isCH()?'Swiss time':'UTC time'} <span id="ukTime" class="mono"></span><span id="utcSync"></span>${G.pausedTotal?` · Total paused ${durText(G.pausedTotal)}`:''}</p>`+pinBox+pauseBanner()+`<h2>${hider?'Hider':'Seeker'}</h2>`;
   if(G.over){
     const nextR=(G.round||1)+1, newRole=hider?'Seeker':'Hider';
     const pSw=hider?G.partnerRematch:G.rematch;
@@ -3568,14 +3608,16 @@ function render(forceDom){
   const seekerBlackout=!hider&&curses().some(c=>c.blackout);
   if(mine&&!G.over&&!p.trip&&!seekerBlackout&&(ROLE==='S'||!q)){
     const st=activeStationOf(p.pos), sd=km(p.pos,st.ll);
-    const hub=!isCH()&&!isJP()&&typeof transitHub==='function'?transitHub(p.pos):null, hd=hub?km(p.pos,hub.ll):Infinity;
+    const hub=!isCH()&&!isJP()&&!isNYC()&&typeof transitHub==='function'?transitHub(p.pos):null, hd=hub?km(p.pos,hub.ll):Infinity;
     if(hd<sd&&hd>.3&&hd<=20)h+=`<p><button data-do="walkhub">Route to ${esc(hub.n)} (transit hub)</button></p>`;
     else if(sd>.3&&sd<=25)h+=`<p><button data-do="walk">Route to ${esc(st.n)} station</button></p>`;
   }
   if(!G.paused&&!G.pausing&&!seekerBlackout&&(peek||(!G.over&&!p.trip&&(G.phase==='carry'?hider:(hiding()||!hider)))))h+=departures(p,mine);
   else if(seekerBlackout)h+='<p class="alert"><b>Blackout:</b> Departure boards and route planners are hidden until the 20-minute blackout expires.</p>';
   if(!hider&&G.phase==='seek'&&!G.over)h+=deck();
-  const srcFoot=isJP()
+  const srcFoot=isNYC()
+    ?'Transit data: <a href="https://api.mta.info/" target="_blank">MTA Subway/LIRR/MNR/SIR</a> · <a href="https://bustime.mta.info/" target="_blank">MTA Bus Time</a> · <a href="https://www.ferry.nyc/" target="_blank">NYC Ferry / SI Ferry</a> · <a href="https://transitous.org/sources/" target="_blank">Transitous</a>.'
+    :isJP()
     ?'Transit data: <a href="https://transitous.org/sources/" target="_blank">Transitous/MOTIS</a> · <a href="https://developer.odpt.org/" target="_blank">ODPT</a> · <a href="https://openferry.com/destinations/japan" target="_blank">OpenFerry</a> · Published JP Rail.'
     :'Train data: <a href="https://transitous.org/sources/" target="_blank">Transitous and its sources</a>.';
   h+=`<p class="mut">${srcFoot}</p>${hider?'<button data-do="reset">New game</button>':'<button data-do="leave">Leave room</button>'}`;
@@ -3647,7 +3689,8 @@ function tick(){
         const inMta=km(spH,c.target)<=.05;
         if(inMta&&!c.mtaArrived){c.mtaArrived=now;changed=true}
         else if(!inMta&&c.mtaArrived){c.mtaStayed=(c.mtaStayed||0)+Math.max(0,now-c.mtaArrived);c.mtaArrived=0;changed=true}
-        if(mtaStayedMs(c,spH)>=600000){G.curses.splice(i,1);pushLogH('Seeker finished 10 min at the Mediocre Travel Agent spot — curse cleared!',false,now);changed=true;continue}
+        const mtaNeedMs=(c.mtaMins||10)*60000;
+        if(mtaStayedMs(c,spH)>=mtaNeedMs){G.curses.splice(i,1);pushLogH(`Seeker finished ${c.mtaMins||10} min at the Mediocre Travel Agent spot — curse cleared!`,false,now);changed=true;continue}
         if(inMta&&now-rendered>5000)changed=true;
       }
       if(c.frozenDot){
@@ -3744,9 +3787,10 @@ function tick(){
           SDOC.curseOps[cid]={...curOp,mtaStayed:baseStayed,mtaArrived:now,updatedAt:now};sDirty=true;
         }else if(!inMta&&arrAt){
           SDOC.curseOps[cid]={...curOp,mtaStayed:baseStayed+Math.max(0,now-arrAt),mtaArrived:0,updatedAt:now};sDirty=true;
-        }else if(inMta&&baseStayed+(now-arrAt)>=600000){
-          SDOC.curseOps[cid]={...curOp,mtaStayed:600000,mtaArrived:0,cleared:true,updatedAt:now};
-          (SDOC.logS||=[]).unshift(logEntry('Seeker finished 10 min at the Mediocre Travel Agent spot — curse cleared!',false,now));
+        }else if(inMta&&baseStayed+(now-arrAt)>=(c.mtaMins||10)*60000){
+          const mtaNeedMs=(c.mtaMins||10)*60000;
+          SDOC.curseOps[cid]={...curOp,mtaStayed:mtaNeedMs,mtaArrived:0,cleared:true,updatedAt:now};
+          (SDOC.logS||=[]).unshift(logEntry(`Seeker finished ${c.mtaMins||10} min at the Mediocre Travel Agent spot — curse cleared!`,false,now));
           sDirty=true;continue;
         }else if(inMta&&now-rendered>5000)changed=true;
       }
@@ -3952,9 +3996,9 @@ $('panel').onmouseover=e=>{const fb=e.target.closest('[data-ferryidx]');if(fb){c
   highlight(!b?null:b.dataset.do==='pick'?board?.list?.[v]:sel&&{tripId:sel.t.tripId,place:sel.t.place,nextStops:sel.stops.slice(0,v+1)});showPreview(e.target.closest('[data-q]')?.dataset.q);showCurseTip(e.target.closest('[data-curse]'))};
 $('panel').onkeydown=e=>{if(e.key==='Enter'&&e.target.id==='unlockPinInput'){if(ROLE==='H')unlockHiderWithPin(e.target.value);else unlockSeekerWithPin(e.target.value)}if(e.key==='Enter'&&e.target.id==='claimPinInput')claimSeekerWithPin(e.target.value);if(e.key==='Enter'&&e.target.id==='lsInput'){const idx=G?.curses?.findIndex(x=>x.longshot);if(idx>=0)submitLongShot(idx,e.target.value)}if(e.key==='Enter'&&e.target.id==='ransomInput'){const idx=G?.curses?.findIndex(x=>x.ransom);if(idx>=0)submitRansom(idx,e.target.value)}};
 $('panel').onchange=e=>{
-  if(e.target.id==='hostMode'){const v=e.target.value;hostModeSel=v==='CH'?'CH':v==='JP'?'JP':'GB';if(typeof qs!=='undefined')qs.set('mode',hostModeSel);if(typeof syncMapMode==='function'){activeMapMode='';syncMapMode(true)}return render(true)}
+  if(e.target.id==='hostMode'){const v=e.target.value;hostModeSel=v==='NYC'?'NYC':v==='CH'?'CH':v==='JP'?'JP':'GB';if(typeof qs!=='undefined')qs.set('mode',hostModeSel);if(typeof syncMapMode==='function'){activeMapMode='';syncMapMode(true)}return render(true)}
   if(e.target.id==='useCarry'){const sb=$('startBtn');if(sb&&carryStartCfg)sb.textContent=e.target.checked?`Start Round ${carryStartCfg.round} (Carry & Release)`:`Start Round ${carryStartCfg.round} hiding immediately`;return}
-  if(e.target.id==='hideHours'){const sb=$('startBtn');const ml=hostModeSel==='JP'?'Japan':hostModeSel==='CH'?'Switzerland':'Great Britain';if(sb&&!carryStartCfg)sb.textContent=`Start ${ml} hiding period (up to ${e.target.value} hr${e.target.value==='1'?'':'s'})`;return}
+  if(e.target.id==='hideHours'){const sb=$('startBtn');const ml=hostModeSel==='NYC'?'New York City':hostModeSel==='JP'?'Japan':hostModeSel==='CH'?'Switzerland':'Great Britain';const hv=e.target.value==='0.5'?'30 min':`${e.target.value} hr${e.target.value==='1'?'':'s'}`;if(sb&&!carryStartCfg)sb.textContent=`Start ${ml} hiding period (up to ${hv})`;return}
   if(e.target.id==='gild'&&e.target.value&&ROLE==='H'&&!G.paused&&!G.pausing){G.gilded=e.target.value;G.gildPick=false;save();render(true)}
   if(e.target.id==='ban'&&e.target.value&&ROLE==='H'&&!G.paused&&!G.pausing){G.banned.push(e.target.value);(G.banCats||=[]).push(lookupRule(e.target.value).cat);G.banPick--;if(G.banPick<=0)G.banCats=[];save();render(true)}
   if(e.target.id==='photo'&&e.target.files[0]&&ROLE==='H')sendPhoto(e.target.files[0]);

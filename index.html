@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Hide + Seek: Great Britain, Switzerland &amp; Japan</title>
+<title>Hide + Seek: Great Britain, Switzerland, Japan &amp; NYC</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&family=Overpass+Mono:wght@400;700&display=swap">
-<link rel="stylesheet" href="css/style.css?v=57">
+<link rel="stylesheet" href="css/style.css?v=58">
 </head>
 <body class="lobby-page">
 <header>
-  <h1>Hide + Seek: Great Britain, Switzerland &amp; Japan</h1>
+  <h1>Hide + Seek: Great Britain, Switzerland, Japan &amp; NYC</h1>
   <span id="lobbyStatus" class="conn conn-wait">Connecting to lobby…</span>
 </header>
 <div class="lobby-wrap">
@@ -25,6 +25,10 @@
     <button type="button" class="map-opt" data-map="JP">
       <span class="map-opt-head"><span>Japan</span><span class="badge badge-h">JST · S12</span></span>
       <span class="map-opt-sub">All 47 Prefectures · ~9,000 rail stations · 62 Large Qs · 100 cards · 2 km zone · Shinkansen, ODPT &amp; Ferries</span>
+    </button>
+    <button type="button" class="map-opt" data-map="NYC">
+      <span class="map-opt-head"><span>New York City</span><span class="badge badge-s">ET · MEDIUM</span></span>
+      <span class="map-opt-sub">All 5 Boroughs · MTA Subway, Bus Time, LIRR, Metro-North, SIR &amp; Ferries · 72 Medium Qs · 100 cards · 402 m zone</span>
     </button>
   </div>
   <section class="lobby-card lobby-open">
@@ -43,7 +47,7 @@
       <p class="mut">Scanning for open games…</p>
     </div>
     <div class="pub-host-bar">
-      <select id="pubMode" title="Choose game map"><option value="GB" selected>Great Britain</option><option value="CH">Switzerland</option><option value="JP">Japan (Season 12)</option></select>
+      <select id="pubMode" title="Choose game map"><option value="GB" selected>Great Britain</option><option value="CH">Switzerland</option><option value="JP">Japan (Season 12)</option><option value="NYC">New York City (Medium)</option></select>
       <input id="hostName" maxlength="24" placeholder="Your name (e.g. Alex)" autocomplete="nickname">
       <input id="hostNote" maxlength="60" placeholder="Optional note (e.g. 3h Swiss run, 10h UK run)" autocomplete="off">
       <button id="hostPublic" class="btn-h">Host public game</button>
@@ -55,7 +59,7 @@
       <div class="badge badge-h">HIDER · CLOUD SYNC</div>
       <h2>Host or resume as Hider</h2>
       <p class="mut">Game state saves automatically to the cloud. Enter a new code to host, or type an existing room code on <b>any device</b> to resume your Hider game from the cloud.</p>
-      <label class="lobby-field">Game map <select id="hostModeLobby"><option value="GB" selected>Great Britain (100-card deck, 2 km zone)</option><option value="CH">Switzerland (S9 Coins, 30-Spot Curse Dice, 800 m zone)</option><option value="JP">Japan (Season 12 — ~9,000 stations, 62 Large Qs, 100 cards, 2 km zone)</option></select></label>
+      <label class="lobby-field">Game map <select id="hostModeLobby"><option value="GB" selected>Great Britain (100-card deck, 2 km zone)</option><option value="CH">Switzerland (S9 Coins, 30-Spot Curse Dice, 800 m zone)</option><option value="JP">Japan (Season 12 — ~9,000 stations, 62 Large Qs, 100 cards, 2 km zone)</option><option value="NYC">New York City (Home Game Medium — 5 Boroughs, 72 Qs, 100 cards, 402 m zone)</option></select></label>
       <label class="lobby-field">Room code <input id="hostCode" class="mono" maxlength="10" autocomplete="off" spellcheck="false"></label>
       <label class="lobby-field">Hider PIN <span class="mut">(auto-generated for new rooms; enter PIN to resume on another device)</span> <input id="hostPin" class="mono" maxlength="32" placeholder="Auto (or enter PIN)" autocomplete="off" spellcheck="false"></label>
       <div class="lobby-actions">
@@ -106,6 +110,17 @@
     <div id="vaultList" class="vault-list"></div>
   </details>
 
+  <details class="cloud-box" id="nycApiBox">
+    <summary>NYC MTA transit &amp; Bus Time API: <b id="nycApiLabel">Built-in MTA Bus Time Key Active ✓</b></summary>
+    <p class="mut" style="margin:8px 0">New York City mode uses official <b>MTA Subway / SIR / LIRR / Metro-North</b> feeds (no key required), <b>MTA Bus Time</b> real-time bus monitoring (pre-configured with your API key), <b>NY State Open Data</b> (~496 subway stations), <b>NYC Ferry / Staten Island Ferry</b> schedules, and Transitous.</p>
+    <div class="pub-host-bar" style="border:0;padding-top:4px">
+      <input id="nycBusKeyInput" class="mono" type="password" placeholder="MTA Bus Time API key" autocomplete="off" spellcheck="false">
+      <button id="saveNycApi" class="btn-s">Save Key</button>
+      <button id="clearNycApi">Use Built-in Key</button>
+    </div>
+    <p id="nycApiMsg" class="mut" style="margin:6px 0 0"></p>
+  </details>
+
   <details class="cloud-box" id="jpApiBox">
     <summary>Japan transit &amp; MOTIS / ODPT APIs: <b id="jpApiLabel">Built-in (Transitous + Published JP Rail/Ferries)</b></summary>
     <p class="mut" style="margin:8px 0">Japan mode works out of the box with Transitous, public ODPT, real published Shinkansen/JR/private rail &amp; ferry timetables, and OpenStreetMap. For full nationwide live GTFS (ODPT + TokyoGTFS + Mobility Database GTFS-JP + closed-operator scrapers + Geofabrik OSM), optionally plug in your self-hosted <b>MOTIS v2</b> URL and/or free <b>ODPT API key</b> (<span class="mono">developer.odpt.org</span>) below:</p>
@@ -130,12 +145,12 @@
   </details>
 
 
-  <p class="mut lobby-foot">Cloud sync runs asynchronously via MQTT-over-WSS retained storage (or your optional Firebase Realtime Database), with instant same-PC tab sync and real UK, Swiss &amp; Japan timetables from Transitous / MOTIS / ODPT &amp; OpenFerry.</p>
+  <p class="mut lobby-foot">Cloud sync runs asynchronously via MQTT-over-WSS retained storage (or your optional Firebase Realtime Database), with instant same-PC tab sync and real UK, Swiss, Japan &amp; NYC timetables from Transitous / MTA / ODPT &amp; OpenFerry.</p>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.2/dist/mqtt.min.js"></script>
 <script>if(!window.mqtt)document.write('<script src="https://unpkg.com/mqtt@5.10.2/dist/mqtt.min.js"><\/script>');</script>
-<script src="js/core.js?v=57"></script>
-<script src="js/lobby.js?v=57"></script>
+<script src="js/core.js?v=58"></script>
+<script src="js/lobby.js?v=58"></script>
 <script>
 const chars='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const genCode=()=>Array.from({length:6},()=>chars[Math.random()*chars.length|0]).join('');
@@ -175,6 +190,26 @@ document.getElementById('clearCloudDb').onclick=()=>{
   try{localStorage.removeItem('hideseek_cloud_db')}catch{}
   refreshDbUi();
   dbMsg.textContent='Switched back to Built-in Cloud (MQTT Retained).';
+};
+
+// NYC MTA Bus Time API Settings
+const nycKeyIn=document.getElementById('nycBusKeyInput'), nycApiLbl=document.getElementById('nycApiLabel'), nycApiMsg=document.getElementById('nycApiMsg');
+function refreshNycApiUi(){
+  let k='';try{k=(localStorage.getItem('hideseek_mta_bus_key')||'').trim()}catch{}
+  nycKeyIn.value=k;
+  nycApiLbl.textContent=k?'Custom MTA Bus Time Key Active ✓':'Built-in MTA Bus Time Key Active ✓';
+}
+refreshNycApiUi();
+document.getElementById('saveNycApi').onclick=()=>{
+  const k=(nycKeyIn.value||'').trim();
+  try{if(k)localStorage.setItem('hideseek_mta_bus_key',k);else localStorage.removeItem('hideseek_mta_bus_key')}catch{}
+  refreshNycApiUi();
+  nycApiMsg.textContent=k?'Saved custom MTA Bus Time API key!':'Using built-in MTA Bus Time API key.';
+};
+document.getElementById('clearNycApi').onclick=()=>{
+  try{localStorage.removeItem('hideseek_mta_bus_key')}catch{}
+  refreshNycApiUi();
+  nycApiMsg.textContent='Reset to built-in MTA Bus Time API key.';
 };
 
 // Japan MOTIS / ODPT API Settings
@@ -362,7 +397,7 @@ function renderRooms(list){
   }
   openList.innerHTML=list.map(r=>`<div class="open-row">
     <div class="open-info">
-      <div class="open-title"><span class="badge ${r.mode==='JP'?'badge-h':r.mode==='CH'?'badge-h':'badge-s'}" style="margin-right:6px;padding:2px 5px">${r.mode==='JP'?'JAPAN':r.mode==='CH'?'SWITZERLAND':'GB'}</span><b>${esc(r.host)}</b>${r.note?` <span class="mut">— ${esc(r.note)}</span>`:''}</div>
+      <div class="open-title"><span class="badge ${r.mode==='JP'?'badge-h':r.mode==='CH'?'badge-h':'badge-s'}" style="margin-right:6px;padding:2px 5px">${r.mode==='NYC'?'NYC':r.mode==='JP'?'JAPAN':r.mode==='CH'?'SWITZERLAND':'GB'}</span><b>${esc(r.host)}</b>${r.note?` <span class="mut">— ${esc(r.note)}</span>`:''}</div>
       <div class="open-meta mono"><span>${esc(phaseLabel(r))}</span> · <span>${r.via==='local'?'Same PC':'Online'}</span> · <span>${ago(r.createdAt||r.ts)}</span> · <span>#${esc(r.room)}</span></div>
     </div>
     <button class="btn-s" data-join="${esc(r.room)}">Join as Seeker</button>
@@ -385,7 +420,7 @@ function openPublicHost(){
   const host=(nameInput.value||'').trim()||'Hider';
   const note=(noteInput.value||'').trim();
   const _pm=document.getElementById('pubMode')?.value;
-  const mode=_pm==='CH'?'CH':_pm==='JP'?'JP':'GB';
+  const mode=_pm==='NYC'?'NYC':_pm==='CH'?'CH':_pm==='JP'?'JP':'GB';
   const qs=new URLSearchParams({room:code,pub:'1',host,mode});
   if(note)qs.set('note',note);
   location.href='hider.html?'+qs.toString();
@@ -423,7 +458,7 @@ if(lastS){
 const pubModeSel=document.getElementById('pubMode'), hostModeSelEl=document.getElementById('hostModeLobby');
 const mapPickerEl=document.getElementById('mapPicker');
 function setSelectedMap(m){
-  const norm=m==='CH'?'CH':m==='JP'?'JP':'GB';
+  const norm=m==='NYC'?'NYC':m==='CH'?'CH':m==='JP'?'JP':'GB';
   if(pubModeSel)pubModeSel.value=norm;
   if(hostModeSelEl)hostModeSelEl.value=norm;
   try{localStorage.setItem('hideseek6_last_map',norm)}catch{}
@@ -435,7 +470,7 @@ if(hostModeSelEl)hostModeSelEl.onchange=()=>setSelectedMap(hostModeSelEl.value);
 try{const savedMap=localStorage.getItem('hideseek6_last_map');if(savedMap)setSelectedMap(savedMap)}catch{}
 
 const pinHash=()=>{const p=(document.getElementById('hostPin')?.value||'').trim();return p?'#pin='+encodeURIComponent(p):''};
-const modeParam=()=>{const m=document.getElementById('hostModeLobby')?.value;return m==='CH'?'&mode=CH':m==='JP'?'&mode=JP':''};
+const modeParam=()=>{const m=document.getElementById('hostModeLobby')?.value;return m==='NYC'?'&mode=NYC':m==='CH'?'&mode=CH':m==='JP'?'&mode=JP':''};
 document.getElementById('goHider').onclick=()=>{
   const code=clean(hostInput.value)||genCode();
   location.href='hider.html?room='+encodeURIComponent(code)+modeParam()+pinHash();

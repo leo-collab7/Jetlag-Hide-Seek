@@ -260,7 +260,7 @@ function compileShadeSpec(spec){
   }
   if(spec.t==='railst'){
     const{ds,cl}=spec;
-    const stFn=(typeof isJP==='function'&&isJP()&&typeof jpStation==='function')?jpStation:(typeof isCH==='function'&&isCH()&&typeof chStation==='function')?chStation:fastStation;
+    const stFn=(typeof isNYC==='function'&&isNYC()&&typeof nycStation==='function')?nycStation:(typeof isJP==='function'&&isJP()&&typeof jpStation==='function')?jpStation:(typeof isCH==='function'&&isCH()&&typeof chStation==='function')?chStation:fastStation;
     return p=>(km(p,stFn(p).ll)<ds)===cl;
   }
   if(spec.t==='mpts'){
@@ -349,10 +349,50 @@ function instantRegion(c){
   if(q.jpInstant==='coastline'&&typeof JP_COAST_LINES!=='undefined'){
     const ds=distToLines(s,JP_COAST_LINES), cl=c.label==='Closer';return p=>(distToLines(p,JP_COAST_LINES)<ds)===cl;
   }
+  if(q.nycInstant==='airport'&&typeof nearestNycAirport==='function'){
+    const code=nearestNycAirport(s).ap.c;return p=>(nearestNycAirport(p).ap.c===code)===yes;
+  }
+  if(q.nycInstant==='airport_meas'&&typeof nearestNycAirport==='function'){
+    const ds=nearestNycAirport(s).d, cl=c.label==='Closer';return p=>(nearestNycAirport(p).d<ds)===cl;
+  }
+  if(q.nycInstant==='borough'&&typeof nycBorough==='function'){
+    const b=nycBorough(s);return p=>(nycBorough(p)===b)===yes;
+  }
+  if(q.nycInstant==='county'&&typeof nycCounty==='function'){
+    const co=nycCounty(s);return p=>(nycCounty(p)===co)===yes;
+  }
+  if(q.nycInstant==='landmass'&&typeof nycLandmass==='function'){
+    const lm=nycLandmass(s);return p=>(nycLandmass(p)===lm)===yes;
+  }
+  if(q.nycInstant==='station_len'&&typeof nycStation==='function'){
+    const n=nycStation(s).n.length;return p=>(nycStation(p).n.length===n)===yes;
+  }
+  if((q.nycInstant==='state'||q.nycInstant==='muni')&&typeof inNYC==='function'){
+    const ins=inNYC(s);return p=>(inNYC(p)===ins)===yes;
+  }
+  if(q.nycInstant==='railst_meas'&&typeof nycStation==='function'){
+    const ds=km(s,nycStation(s).ll), cl=c.label==='Closer';return p=>(km(p,nycStation(p).ll)<ds)===cl;
+  }
+  if(q.nycInstant==='nec_meas'&&typeof NYC_NEC_HIGHSPEED!=='undefined'){
+    const ds=distToLines(s,NYC_NEC_HIGHSPEED), cl=c.label==='Closer';return p=>(distToLines(p,NYC_NEC_HIGHSPEED)<ds)===cl;
+  }
+  if(q.nycInstant==='intl_border'&&typeof NYC_INTL_BORDER!=='undefined'){
+    const ds=distToLines(s,NYC_INTL_BORDER), cl=c.label==='Closer';return p=>(distToLines(p,NYC_INTL_BORDER)<ds)===cl;
+  }
+  if(q.nycInstant==='state_border'&&typeof NYC_STATE_BORDER!=='undefined'){
+    const ds=distToLines(s,NYC_STATE_BORDER), cl=c.label==='Closer';return p=>(distToLines(p,NYC_STATE_BORDER)<ds)===cl;
+  }
+  if((q.nycInstant==='county_border'||q.nycInstant==='borough_border')&&typeof NYC_COUNTY_BORDERS!=='undefined'){
+    const ds=distToLines(s,NYC_COUNTY_BORDERS), cl=c.label==='Closer';return p=>(distToLines(p,NYC_COUNTY_BORDERS)<ds)===cl;
+  }
+  if(q.nycInstant==='coastline'&&typeof NYC_COAST_LINES!=='undefined'){
+    const ds=distToLines(s,NYC_COAST_LINES), cl=c.label==='Closer';return p=>(distToLines(p,NYC_COAST_LINES)<ds)===cl;
+  }
   if(q.tentRange&&c.label==='Not within range')return p=>km(p,s)>q.tentRange;
   if(q.isTentacle)return undefined;
   if(q.swiss&&!q.adminLevel&&!q.measFilter&&!q.isTransitLine)return null;
   if(q.japan&&!q.adminLevel&&!q.jpAdminBorder&&!q.measFilter&&!q.placeLabel&&!q.measLabel&&!q.isTransitLine)return null;
+  if(q.nyc&&!q.measFilter&&!q.placeLabel&&!q.measLabel&&!q.isTransitLine)return null;
   if(q.cat==='Matching'&&q.label==='Station name’s length'){
     const n=station(s).n.length;
     return p=>(fastStation(p).n.length===n)===yes;
@@ -434,7 +474,7 @@ async function computeShadeSpec(c){
     const ds=(await nearest(s,q.measFilter,'center','nwr')).d;
     const rareM=/airport|zoo|aquarium|amusement|consulate/i.test(q.label);
     const span=Math.min(75,Math.max(18,ds*3));
-    const evalB=rareM?((typeof isJP==='function'&&isJP())?[24.0,122.8,45.6,146.0]:(typeof isCH==='function'&&isCH())?[45.8,5.9,47.9,10.6]:[49.8,-8.7,61,1.9]):[s[0]-span/111,s[1]-span/75,s[0]+span/111,s[1]+span/75];
+    const evalB=rareM?((typeof isNYC==='function'&&isNYC())?[40.48,-74.27,40.93,-73.69]:(typeof isJP==='function'&&isJP())?[24.0,122.8,45.6,146.0]:(typeof isCH==='function'&&isCH())?[45.8,5.9,47.9,10.6]:[49.8,-8.7,61,1.9]):[s[0]-span/111,s[1]-span/75,s[0]+span/111,s[1]+span/75];
     const padKm=Math.min(180,ds+1), dLat=padKm/111, dLon=padKm/65;
     const box=evalB.map(r4), fetchB=[evalB[0]-dLat,evalB[1]-dLon,evalB[2]+dLat,evalB[3]+dLon].map(r4);
     const els=await osm(`nwr${q.measFilter}(${fetchB});out center;`);
@@ -513,7 +553,7 @@ async function computeShadeSpec(c){
   // Pad the OSM fetch box outward by ds + 1 km so no feature just outside the box can be missed inside evalBox!
   const makeBoxes=span=>{
     if(isHS||rare){
-      const evalB=(typeof isJP==='function'&&isJP())?[24.0,122.8,45.6,146.0]:(typeof isCH==='function'&&isCH())?[45.8,5.9,47.9,10.6]:[49.8,-8.7,61,1.9];
+      const evalB=(typeof isNYC==='function'&&isNYC())?[40.48,-74.27,40.93,-73.69]:(typeof isJP==='function'&&isJP())?[24.0,122.8,45.6,146.0]:(typeof isCH==='function'&&isCH())?[45.8,5.9,47.9,10.6]:[49.8,-8.7,61,1.9];
       const padKm=Math.min(180,ds+2), dLat=padKm/111, dLon=padKm/55;
       return{evalB:evalB.map(r4),fetchB:[evalB[0]-dLat,evalB[1]-dLon,evalB[2]+dLat,evalB[3]+dLon].map(r4)};
     }

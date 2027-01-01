@@ -173,12 +173,13 @@ figure{margin:12px 0}figure img{max-width:100%}
 .vault-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border:1px solid var(--line);font-size:12px}
 .vault-row button{padding:2px 7px;font-size:11px}
 .vault-open{color:var(--teal);font-weight:700;text-decoration:none;align-self:center;font-size:12px}
-.map-picker{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:0 0 18px}
+.map-picker{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin:0 0 18px}
 .map-opt{display:flex;flex-direction:column;gap:4px;text-align:left;padding:12px 14px;border:1px solid var(--line);border-top:4px solid var(--line);border-radius:2px;background:var(--bg);cursor:pointer;transition:border-color .15s,background .15s}
 .map-opt:hover{border-color:var(--ink)}
 .map-opt.active{border-color:var(--ink);border-top-color:var(--red);background:color-mix(in srgb,var(--red) 6%,var(--bg))}
 .map-opt.active[data-map="CH"]{border-top-color:var(--red)}
 .map-opt.active[data-map="JP"]{border-top-color:#c8102e}
+.map-opt.active[data-map="NYC"]{border-top-color:#0039A6;background:color-mix(in srgb,#0039A6 8%,var(--bg))}
 .map-opt.active[data-map="GB"]{border-top-color:var(--teal);background:color-mix(in srgb,var(--teal) 6%,var(--bg))}
 .map-opt-head{display:flex;align-items:center;justify-content:space-between;gap:6px;font-weight:800;font-size:15px}
 .map-opt-sub{font-size:12px;color:var(--mut);line-height:1.35}
@@ -198,3 +199,6 @@ figure{margin:12px 0}figure img{max-width:100%}
 .shk-leg-body{border-top:1px solid var(--line);padding:6px 10px;display:flex;flex-direction:column;gap:4px;max-height:240px;overflow-y:auto}
 .shk-leg-row{display:flex;align-items:center;gap:6px;font-size:11px}
 .shk-leg-row .mut{margin-left:auto;font-size:10px}
+
+.nyc-bullet{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;font:800 11px/1 Overpass,system-ui,sans-serif;vertical-align:middle;flex:none}
+.nyc-pill{display:inline-block;padding:1px 5px;border-radius:3px;font:800 10px/1.35 "Overpass Mono",monospace;letter-spacing:.03em;vertical-align:middle;white-space:nowrap}

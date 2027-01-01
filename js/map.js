@@ -221,20 +221,60 @@ if(typeof JP_PORTS!=='undefined')JP_PORTS.forEach(x=>{
     .on('click',()=>portMenu(x)).addTo(jpPortsLayer);
 });
 
+const nycBorderLayer=L.layerGroup();
+if(typeof NYC_BOROUGH_POLYLINES!=='undefined'){
+  NYC_BOROUGH_POLYLINES.forEach(pts=>{
+    L.polyline(pts,{color:'#111418',weight:2.2,opacity:.72,dashArray:'5 4',interactive:false}).addTo(nycBorderLayer);
+  });
+}
+const nycHubsLayer=L.layerGroup(typeof NYC_HUBS!=='undefined'?Object.values(NYC_HUBS).map(s=>{
+  const st=NYC_STATIONS.find(x=>x.c===s.c)||s;
+  const bHtml=st.routes&&typeof nycRoutesBulletsHtml==='function'?`<br>${nycRoutesBulletsHtml(st.routes)}`:'';
+  return L.circleMarker(s.ll,{radius:5.5,bubblingMouseEvents:false,color:'#1d2024',weight:2,fillColor:'#fff',fillOpacity:1})
+    .bindTooltip(`<b>${s.n}</b> (${s.k})${bHtml}`)
+    .on('click',()=>stationMenu(st));
+}):[]);
+let nycAllStations=L.layerGroup();
+function rebuildNycStationsLayer(){
+  const wasOn=map.hasLayer(nycAllStations);
+  nycAllStations.clearLayers();
+  if(typeof NYC_STATIONS!=='undefined'){
+    for(let i=0;i<NYC_STATIONS.length;i++){
+      const x=NYC_STATIONS[i];
+      const col=x.mode==='rail'?'#0039A6':x.mode==='tram'?'#c8102e':'#ee352e';
+      const bHtml=x.routes&&typeof nycRoutesBulletsHtml==='function'?`<br>${nycRoutesBulletsHtml(x.routes)}`:'';
+      L.circleMarker(x.ll,{renderer:canvas,radius:4,bubblingMouseEvents:false,color:col,weight:2,fillColor:'#fff',fillOpacity:1})
+        .bindTooltip(`<b>${x.n}</b> (${x.k})${bHtml}`)
+        .on('click',()=>stationMenu(x)).addTo(nycAllStations);
+    }
+  }
+  if(wasOn||(typeof isNYC==='function'&&isNYC()&&map.getZoom()>=11.5))nycAllStations.addTo(map);
+}
+rebuildNycStationsLayer();
+const nycPortsLayer=L.layerGroup();
+if(typeof NYC_PORTS!=='undefined')NYC_PORTS.forEach(x=>{
+  L.circleMarker(x.ll,{radius:5,bubblingMouseEvents:false,color:'#1d6fa5',weight:2,fillColor:'#e6f4ff',fillOpacity:1})
+    .bindTooltip(`${x.n} (${x.k})`)
+    .on('click',()=>portMenu(x)).addTo(nycPortsLayer);
+});
+
 let activeMapMode='';
 function showStations(){
-  const ch=typeof isCH==='function'&&isCH(), jp=typeof isJP==='function'&&isJP();
+  const ch=typeof isCH==='function'&&isCH(), jp=typeof isJP==='function'&&isJP(), nyc=typeof isNYC==='function'&&isNYC();
   const z=map.getZoom();
-  if(jp){
-    gbAllStations.remove();chAllStations.remove();
+  if(nyc){
+    gbAllStations.remove();chAllStations.remove();jpAllStations.remove();jpShinkansenStationsLayer.remove();
+    if(z>=11.5)nycAllStations.addTo(map);else nycAllStations.remove();
+  }else if(jp){
+    gbAllStations.remove();chAllStations.remove();nycAllStations.remove();
     renderJpViewportStations();
     if(z>=6.5)jpShinkansenStationsLayer.addTo(map);else jpShinkansenStationsLayer.remove();
     if(z>=10&&typeof ensureJpStationsNear==='function'){const c=map.getCenter();ensureJpStationsNear([c.lat,c.lng])}
   }else if(ch){
-    gbAllStations.remove();jpAllStations.remove();jpShinkansenStationsLayer.remove();
+    gbAllStations.remove();jpAllStations.remove();jpShinkansenStationsLayer.remove();nycAllStations.remove();
     if(z>=9)chAllStations.addTo(map);else chAllStations.remove();
   }else{
-    chAllStations.remove();jpAllStations.remove();jpShinkansenStationsLayer.remove();
+    chAllStations.remove();jpAllStations.remove();jpShinkansenStationsLayer.remove();nycAllStations.remove();
     if(z>=9)gbAllStations.addTo(map);else gbAllStations.remove();
   }
 }
@@ -245,10 +285,14 @@ function syncMapMode(forceCenter){
   gbHubsLayer.remove();gbPortsLayer.remove();
   chHubsLayer.remove();chPortsLayer.remove();
   jpHubsLayer.remove();jpPortsLayer.remove();jpShinkansenLayer.remove();jpShinkansenStationsLayer.remove();
+  nycBorderLayer.remove();nycHubsLayer.remove();nycPortsLayer.remove();
   if(m!=='JP'&&jpShkLegendAdded){
     jpShkLegendCtl.remove();jpShkLegendAdded=false;
   }
-  if(m==='JP'){
+  if(m==='NYC'){
+    nycBorderLayer.addTo(map);nycHubsLayer.addTo(map);nycPortsLayer.addTo(allPorts);
+    if(typeof ensureAllNycStations==='function')ensureAllNycStations();
+  }else if(m==='JP'){
     jpShinkansenLayer.addTo(map);jpShinkansenStationsLayer.addTo(map);jpHubsLayer.addTo(map);jpPortsLayer.addTo(allPorts);
     if(!jpShkLegendAdded){jpShkLegendCtl.addTo(map);jpShkLegendAdded=true}
     if(typeof ensureAllJpStations==='function')ensureAllJpStations();
@@ -262,10 +306,11 @@ function syncMapMode(forceCenter){
   if(typeof syncRasterBorder==='function')syncRasterBorder();
   if(changed||forceCenter){
     const brand=document.querySelector('header .brand');
-    const titleStr=m==='JP'?'Hide + Seek: Japan':(m==='CH'?'Hide + Seek: Switzerland':'Hide + Seek: Great Britain');
+    const titleStr=m==='NYC'?'Hide + Seek: New York City':m==='JP'?'Hide + Seek: Japan':(m==='CH'?'Hide + Seek: Switzerland':'Hide + Seek: Great Britain');
     if(brand)brand.textContent=titleStr;
     document.title=(window.ROLE==='H'?'Hider — ':window.ROLE==='S'?'Seeker — ':'')+titleStr;
-    if(m==='JP')map.setView([36.2,138.2],5.5);
+    if(m==='NYC')map.setView([40.7128,-73.96],11);
+    else if(m==='JP')map.setView([36.2,138.2],5.5);
     else if(m==='CH')map.setView([46.82,8.23],8);
     else map.setView([54.7,-4.3],5.5);
   }
