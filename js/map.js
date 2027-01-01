@@ -145,8 +145,45 @@ if(typeof CH_PORTS!=='undefined')CH_PORTS.forEach(x=>{
     .on('click',()=>portMenu(x)).addTo(chPortsLayer);
 });
 
-const jpShinkansenLayer=L.layerGroup(typeof JP_SHINKANSEN_LINES!=='undefined'?JP_SHINKANSEN_LINES.map(ln=>L.polyline(ln.pts,{color:'#0066cc',weight:3.5,opacity:.75,interactive:false})):[]);
-const jpHubsLayer=L.layerGroup(typeof JP_HUBS!=='undefined'?Object.values(JP_HUBS).map(s=>L.circleMarker(s.ll,{radius:5,bubblingMouseEvents:false,color:'#1d2024',weight:2,fillColor:'#fff',fillOpacity:1}).bindTooltip(`${s.n} (${s.c})`).on('click',()=>stationMenu(JP_STATIONS.find(x=>x.c===s.c)||s))):[]);
+const jpShinkansenLayer=L.layerGroup();
+if(typeof JP_SHINKANSEN_LINES!=='undefined'){
+  JP_SHINKANSEN_LINES.forEach(ln=>{
+    L.polyline(ln.pts,{color:'#ffffff',weight:7,opacity:.82,interactive:false}).addTo(jpShinkansenLayer);
+    L.polyline(ln.pts,{color:ln.color||'#005BAC',weight:4,opacity:.94})
+      .bindTooltip(`<span class="shk-tip"><span class="shk-sw" style="background:${ln.color||'#005BAC'}"></span><b>🚅 ${ln.name}</b> · ${ln.op}</span>`,{sticky:true})
+      .addTo(jpShinkansenLayer);
+  });
+}
+const jpShinkansenStationsLayer=L.layerGroup();
+if(typeof JP_SHINKANSEN_STATIONS!=='undefined'){
+  JP_SHINKANSEN_STATIONS.forEach(s=>{
+    const col=s.lines[0]?.color||'#005BAC';
+    const isHub=typeof JP_HUBS!=='undefined'&&!!JP_HUBS[s.c];
+    const lineChips=s.lines.map(ln=>`<span class="shk-badge" style="background:${ln.color}">${ln.short}</span>`).join(' ');
+    L.circleMarker(s.ll,{radius:isHub?6.5:5,bubblingMouseEvents:false,color:'#ffffff',weight:2.5,fillColor:col,fillOpacity:1})
+      .bindTooltip(`<b>🚅 ${s.n}</b> <span class="mut">(${s.k})</span><br>${lineChips}`)
+      .on('click',()=>stationMenu(JP_STATIONS.find(x=>x.c===s.c)||s)).addTo(jpShinkansenStationsLayer);
+  });
+}
+const jpHubsLayer=L.layerGroup(typeof JP_HUBS!=='undefined'?Object.values(JP_HUBS).filter(s=>typeof JP_SHINKANSEN_ST_BY_CODE==='undefined'||!JP_SHINKANSEN_ST_BY_CODE[s.c]).map(s=>L.circleMarker(s.ll,{radius:5,bubblingMouseEvents:false,color:'#1d2024',weight:2,fillColor:'#fff',fillOpacity:1}).bindTooltip(`${s.n} (${s.c})`).on('click',()=>stationMenu(JP_STATIONS.find(x=>x.c===s.c)||s))):[]);
+
+// Collapsible Shinkansen Lines Color Legend (Japan mode only)
+let jpShkLegendOpen=false, jpShkLegendEl=null;
+const jpShkLegendCtl=L.control({position:'bottomright'});
+jpShkLegendCtl.onAdd=()=>{
+  jpShkLegendEl=L.DomUtil.create('div','shk-legend');
+  L.DomEvent.disableClickPropagation(jpShkLegendEl);
+  L.DomEvent.disableScrollPropagation(jpShkLegendEl);
+  renderJpShkLegend();
+  return jpShkLegendEl;
+};
+function renderJpShkLegend(){
+  if(!jpShkLegendEl||typeof JP_SHINKANSEN_LINES==='undefined')return;
+  const rows=JP_SHINKANSEN_LINES.map(ln=>`<div class="shk-leg-row"><span class="shk-sw" style="background:${ln.color}"></span><b>${ln.name.replace(' (Shinkansen)','')}</b><span class="mut">${ln.op}</span></div>`).join('');
+  jpShkLegendEl.innerHTML=`<button type="button" class="shk-leg-btn">🚅 Shinkansen (${JP_SHINKANSEN_LINES.length} lines · ${JP_SHINKANSEN_STATIONS.length} stns) ${jpShkLegendOpen?'▾':'▸'}</button>${jpShkLegendOpen?`<div class="shk-leg-body">${rows}</div>`:''}`;
+  jpShkLegendEl.querySelector('.shk-leg-btn').onclick=()=>{jpShkLegendOpen=!jpShkLegendOpen;renderJpShkLegend()};
+}
+let jpShkLegendAdded=false;
 let jpAllStations=L.layerGroup();
 function renderJpViewportStations(){
   jpAllStations.clearLayers();
@@ -191,7 +228,10 @@ function showStations(){
   if(jp){
     gbAllStations.remove();chAllStations.remove();
     renderJpViewportStations();
+    if(z>=6.5)jpShinkansenStationsLayer.addTo(map);else jpShinkansenStationsLayer.remove();
     if(z>=10&&typeof ensureJpStationsNear==='function'){const c=map.getCenter();ensureJpStationsNear([c.lat,c.lng])}
+  }else{
+    jpShinkansenStationsLayer.remove();
   }else if(ch){
     gbAllStations.remove();jpAllStations.remove();
     if(z>=9)chAllStations.addTo(map);else chAllStations.remove();
@@ -206,10 +246,13 @@ function syncMapMode(forceCenter){
   activeMapMode=m;
   gbHubsLayer.remove();gbPortsLayer.remove();
   chHubsLayer.remove();chPortsLayer.remove();
-  jpHubsLayer.remove();jpPortsLayer.remove();jpShinkansenLayer.remove();
+  jpHubsLayer.remove();jpPortsLayer.remove();jpShinkansenLayer.remove();jpShinkansenStationsLayer.remove();
   if(m==='JP'){
-    jpShinkansenLayer.addTo(map);jpHubsLayer.addTo(map);jpPortsLayer.addTo(allPorts);
+    jpShinkansenLayer.addTo(map);jpShinkansenStationsLayer.addTo(map);jpHubsLayer.addTo(map);jpPortsLayer.addTo(allPorts);
+    if(!jpShkLegendAdded){jpShkLegendCtl.addTo(map);jpShkLegendAdded=true}
     if(typeof ensureAllJpStations==='function')ensureAllJpStations();
+  }else if(jpShkLegendAdded){
+    jpShkLegendCtl.remove();jpShkLegendAdded=false;
   }else if(m==='CH'){
     chHubsLayer.addTo(map);chPortsLayer.addTo(allPorts);
     if(typeof ensureAllChStations==='function')ensureAllChStations();

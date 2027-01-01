@@ -1489,9 +1489,11 @@ const number=t=>[...new Set([t.displayName||t.routeShortName,t.tripShortName].fi
 function highlight(t){
   const id=t?.tripId||null, key=id&&id+'/'+t.nextStops.length;if(key===hovering)return;
   hovering=key;hover.clearLayers();if(!t)return;
+  const shk=isJP()&&typeof shinkansenMeta==='function'?shinkansenMeta(t):null;
+  const col=shk?shk.color:'#7b2cbf';
   const anchors=[t.place,...t.nextStops].map((x,i)=>({ll:[x.lat,x.lon],t:i}));
-  const line=L.polyline(anchors.map(a=>a.ll),{color:'#7b2cbf',weight:5,interactive:false}).addTo(hover);
-  L.circleMarker(anchors.at(-1).ll,{radius:7,color:'#7b2cbf',weight:3,interactive:false}).addTo(hover);
+  const line=L.polyline(anchors.map(a=>a.ll),{color:col,weight:shk?6:5,interactive:false}).addTo(hover);
+  L.circleMarker(anchors.at(-1).ll,{radius:7,color:col,weight:3,interactive:false}).addTo(hover);
   setTimeout(async()=>{
     if(hovering!==key)return;
     try{
@@ -1505,6 +1507,12 @@ function stationMenu(x){
   if(!G||G.paused||G.pausing||(ROLE==='S'&&seekerBlocked()))return;
   const box=document.createElement('div'), title=box.appendChild(document.createElement('b'));
   box.className='pop';title.textContent=x.n+(inPlayArea(x.ll)?'':` (Transit only · outside ${playAreaLabel()})`);
+  const shkLines=isJP()&&typeof jpShinkansenLinesForStation==='function'?jpShinkansenLinesForStation(x):[];
+  if(shkLines.length){
+    const bar=box.appendChild(document.createElement('div'));
+    bar.className='shk-pop-bar';
+    bar.innerHTML=shkLines.map(ln=>`<span class="shk-badge" style="background:${ln.color}">🚅 ${esc(ln.short)}</span>`).join(' ');
+  }
   const list=box.appendChild(document.createElement('div'));list.className='pop-list';
   const add=(text,fn)=>{const b=list.appendChild(document.createElement('button'));b.textContent=text;b.onclick=fn};
   add('Departure board',()=>{peek=x;tab='rail';sel=null;boardAt=etaForStation(G.p[ROLE],x);map.closePopup();document.body.classList.remove('closed');render()});
@@ -1576,7 +1584,8 @@ async function ride(i){
   const start={ll:curPos,t:utcNow()}, at=anchors[0].ll, walk=km(curPos,at)/WALK*3600000, reach=start.t+(km(curPos,at)>.05?walk:0);
   if(reach>dep){window.alert('You can’t walk to that platform before it leaves.');return render()}
   const lead=[start,{ll:reach>start.t?at:curPos,t:reach}];
-  const tr={id:t.tripId,kind,anchors,geom:[],label:stops[i].name,checked:utcNow(),lead,dep,reach};
+  const shkM=isJP()&&typeof shinkansenMeta==='function'?shinkansenMeta(t):null;
+  const tr={id:t.tripId,kind,anchors,geom:[],label:stops[i].name,checked:utcNow(),lead,dep,reach,shk:shkM||null};
   tr.path=[...lead,...anchors];
   const msg=`${who==='S'?'Seeker boarding':(G.phase==='carry'?'Hider (carrying Seeker) boarding':'Boarding')} ${kind==='ferry'?'ferry':'the'} ${uk(dep)} to ${t.headsign}, getting off at ${tr.label}.`;
   if(who==='S'){
@@ -1735,7 +1744,7 @@ async function reserve(i){
   const r={
     rid:'r'+utcNow().toString(36)+Math.random().toString(36).slice(2,6),
     id:t.tripId,kind,fromName:fromSt?fromSt.n:(t.place.name||activeStationOf(anchors[0].ll).n),fromCode:fromSt?fromSt.c:null,fromLL:anchors[0].ll,
-    headsign:t.headsign||'',num:number(t),dep,arr,bookedAt:utcNow(),label:stops[i].name,anchors,geom:[]
+    headsign:t.headsign||'',num:number(t),shk:(isJP()&&typeof shinkansenMeta==='function'?shinkansenMeta(t):null),dep,arr,bookedAt:utcNow(),label:stops[i].name,anchors,geom:[]
   };
   sel=null;
   const msg=`${who==='S'?'Seeker booked':'Booked'} ${uk(dep)} from ${r.fromName} to ${r.label} (arr ${hm(arr)}).`;
@@ -1781,7 +1790,7 @@ function boardReservationFor(p,who,rid,atMs=utcNow(),opts={}){
   list.splice(idx,1);
   const start={ll:p.pos,t:atMs};
   const lead=[start,{ll:reach>atMs?r.fromLL:p.pos,t:reach}];
-  const tr={id:r.id,kind:r.kind,anchors:r.anchors,geom:r.geom||[],label:r.label,checked:0,lead,dep:r.dep,reach};
+  const tr={id:r.id,kind:r.kind,anchors:r.anchors,geom:r.geom||[],label:r.label,checked:0,lead,dep:r.dep,reach,shk:r.shk||null};
   tr.path=tr.geom.length?[...lead,...timed(tr.geom,tr.anchors)]:[...lead,...r.anchors];
   p.trip=tr;
   const msg=`${who==='S'?'Seeker auto-boarded':'Auto-boarded'} reserved ${uk(r.dep)} from ${r.fromName} to ${r.label}.`;
@@ -2101,10 +2110,13 @@ async function offer(to,dest){
       m.textContent=blackedOut?'Blackout active: transit planner hidden for 20 min (blind walking allowed).':(G.jam||0)>utcNow()?`Transit blocked (Jammed Door) until ${hm(G.jam)}.`:'Transit blocked until curse is cleared.';
     }
     for(const{t,stop}of trains){
-      const num=number(t);
-      addRow(num?'Train '+num:'Train',`${hm(Date.parse(t.place.departure))}–${hm(Date.parse(stop.arrival))}`,()=>{
+      const num=number(t), shk=isJP()&&typeof shinkansenMeta==='function'?shinkansenMeta(t):null;
+      const b=list.appendChild(document.createElement('button'));
+      if(shk)b.style.borderLeft=`4px solid ${shk.color}`;
+      b.innerHTML=`<span>${shk?shinkansenBadgeHtml(shk,true)+' ':''}${esc(num?(shk?num:'Train '+num):'Train')}</span><span class="mono">${esc(`${hm(Date.parse(t.place.departure))}–${hm(Date.parse(stop.arrival))}`)}</span>`;
+      b.onclick=()=>{
         if(!G||G.p[who].trip||!canAct(who))return;choose(t,'rail');const i=sel.stops.findIndex(x=>x.name===stop.name);map.closePopup();if(i>=0)ride(i);
-      });
+      };
     }
     for(const{t,stop}of ferries){
       const op=t.routeShortName||t.agencyName||'Ferry';
@@ -3038,8 +3050,9 @@ function bookedPanel(p){
     else if(atSt&&needJam)note='At station — roll Jammed Door to board!';
     else if(atSt&&!canAct(ROLE))note='At station — waiting until you can move';
     else if(atSt)note='At station — auto-boarding…';
-    return`<div class="res-card">
-      <div class="res-top"><b class="mono">${uk(r.dep)}</b> <span>${esc(r.fromName)} → <b>${esc(r.label)}</b></span></div>
+    const rShk=r.shk||(isJP()&&typeof shinkansenMeta==='function'?shinkansenMeta(r.num||'',r.id):null);
+    return`<div class="res-card"${rShk?` style="border-left-color:${rShk.color}"`:''}>
+      <div class="res-top"><b class="mono">${uk(r.dep)}</b> ${rShk?shinkansenBadgeHtml(rShk,true)+' ':''}<span>${esc(r.fromName)} → <b>${esc(r.label)}</b></span></div>
       <div class="mut">${r.num?esc(r.num)+' · ':''}arr ${hm(r.arr)} · ${esc(note)}</div>
       <div class="q" style="margin:6px 0 0">
         ${atSt&&needJam?`<button class="btn-s" data-do="boardres" data-v="${esc(r.rid)}">Roll Jammed Door & board</button>`:''}
@@ -3074,7 +3087,8 @@ function departures(p,mine){
     const fullQ=reserveMode&&(p.res||[]).length>=MAX_RES;
     const hiderSeek=G.phase==='seek'&&!G.moveUntil&&ROLE==='H';
     const depOutZone=hiderSeek&&km([sel.t.place.lat,sel.t.place.lon],G.zone.ll)>G.zoneR;
-    h+=`<p>${uk(sel.dep)} <b>${esc(number(sel.t))}</b> to ${esc(sel.t.headsign)} <button data-do="back">Back</button></p>`;
+    const selShk=isJP()&&typeof shinkansenMeta==='function'?shinkansenMeta(sel.t):null;
+    h+=`<p>${uk(sel.dep)} ${selShk?shinkansenBadgeHtml(selShk,false)+' ':''}<b>${esc(number(sel.t))}</b> to ${esc(sel.t.headsign)} <button data-do="back">Back</button></p>`;
     if(reserveMode&&canBook)h+=`<p class="mut" style="margin:-4px 0 8px">${missedConn?`Departs before your ${hm(etaHere)} arrival here.`:`Booking early — auto-boards when you reach ${esc(here.n)}.`}</p>`;
     h+='<div class="board">';
     return h+sel.stops.map((x,i)=>{
@@ -3107,7 +3121,9 @@ function departures(p,mine){
     const end=t.nextStops.at(-1), depMs=Date.parse(t.place.departure);
     const isB=bookedIds.has(t.tripId), tooEarly=reserveMode&&etaHere&&depMs<etaHere;
     const status=isB?'Booked':tooEarly?'Before arr':(!t.realTime?'Timetabled':late(t.place.departure,t.place.scheduledDeparture)||'On time');
-    return`<button data-do="pick" data-v="${i}" ${cursed?'disabled':''}><b>${uk(Date.parse(t.place.scheduledDeparture))}</b><span><em>${esc(number(t))}</em> ${esc(t.headsign)}</span><span>${status}</span><small>arr ${uk(Date.parse(end.scheduledArrival))} at ${esc(end.name)}${t.place.track?', plat '+esc(t.place.track):''}, ${esc(tab==='rail'?t.agencyName||'':t.place.name)}</small></button>`}).join('')}</div>`;
+    const shk=isJP()&&typeof shinkansenMeta==='function'?shinkansenMeta(t):null;
+    const rowCls=shk?' class="shk-row"':'', rowSty=shk?` style="border-left:4px solid ${shk.color}"`:'';
+    return`<button data-do="pick" data-v="${i}"${rowCls}${rowSty} ${cursed?'disabled':''}><b>${uk(Date.parse(t.place.scheduledDeparture))}</b><span>${shk?shinkansenBadgeHtml(shk,true)+' ':''}<em>${esc(number(t))}</em> ${esc(t.headsign)}</span><span>${status}</span><small>arr ${uk(Date.parse(end.scheduledArrival))} at ${esc(end.name)}${t.place.track?', plat '+esc(t.place.track):''}, ${esc(tab==='rail'?t.agencyName||'':t.place.name)}</small></button>`}).join('')}</div>`;
 }
 function ferryBoardHtml(here,ll,p,canSailNow,reserveMode,canBook,fromMs,etaHere,bookedIds){
   const k=osmFerryKey(ll);
@@ -3429,7 +3445,8 @@ function render(forceDom){
   else if(p.trip&&!(G.phase==='carry'&&!hider)){
     const endPt=p.trip.path.at(-1), nearEndSt=activeStationOf(endPt.ll), isUkRailDest=p.trip.kind==='rail'&&km(endPt.ll,nearEndSt.ll)<=1.5, destSt=isUkRailDest?nearEndSt:{ll:endPt.ll,n:p.trip.label,kind:p.trip.kind}, canPlanOnward=canAct(ROLE)&&(p.trip.kind==='rail'||p.trip.kind==='tube'||p.trip.kind==='ferry'||km(endPt.ll,nearEndSt.ll)<=1.5)&&(p.res||[]).length<MAX_RES;
     const rem=Math.max(0,endPt.t-nowMs());
-    h+=`<div class="alert">${G.paused?'Journey frozen — ':''}Travelling to ${esc(p.trip.label)}${G.paused?` (${durText(rem)} left on resume)`:`, arriving ${uk(endPt.t)}`}.${!G.paused&&p.trip.dep>nowMs()?` Departs ${uk(p.trip.dep)}.`:''}${!G.paused&&!G.pausing&&canAct(ROLE)?`<div class="q" style="margin:8px 0 0">${p.trip.dep>nowMs()?'<button data-do="cancel">Cancel this ride</button>':''}${canPlanOnward?`<button class="btn-s" data-do="plan">Book onward from ${esc(destSt.n)}</button>`:''}</div>`:''}</div>`;
+    const tShk=p.trip.shk||(isJP()&&typeof shinkansenMeta==='function'?shinkansenMeta(p.trip.label||'',p.trip.id):null);
+    h+=`<div class="alert"${tShk?` style="border-color:${tShk.color}"`:''}>${tShk?shinkansenBadgeHtml(tShk,false)+'<br>':''}${G.paused?'Journey frozen — ':''}Travelling to ${esc(p.trip.label)}${G.paused?` (${durText(rem)} left on resume)`:`, arriving ${uk(endPt.t)}`}.${!G.paused&&p.trip.dep>nowMs()?` Departs ${uk(p.trip.dep)}.`:''}${!G.paused&&!G.pausing&&canAct(ROLE)?`<div class="q" style="margin:8px 0 0">${p.trip.dep>nowMs()?'<button data-do="cancel">Cancel this ride</button>':''}${canPlanOnward?`<button class="btn-s" data-do="plan">Book onward from ${esc(destSt.n)}</button>`:''}</div>`:''}</div>`;
   }
   if(!G.over&&!G.paused&&!G.pausing&&p.trip&&canAct(ROLE)){
     const early=stopsAhead(ROLE,p.trip);

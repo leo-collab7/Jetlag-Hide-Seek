@@ -287,7 +287,36 @@ MRR|Muroran|42.3156|140.9735|Hokkaido
 NAH|Naha (Kencho-mae)|26.2144|127.6793|Okinawa
 NHAP|Naha Airport (Yui Rail)|26.2066|127.6522|Okinawa
 SHR|Shuri|26.2192|127.7255|Okinawa
-TDC|Tedako-Uranishi|26.2417|127.7422|Okinawa`.split('\n').map(r=>{const[c,n,a,o,k]=r.split('|');return{c,n,ll:[+a,+o],k}});
+TDC|Tedako-Uranishi|26.2417|127.7422|Okinawa
+ASA|Asa|34.0536|131.1586|Yamaguchi
+HKMN|Hakata-Minami|33.5194|130.4367|Fukuoka
+STOS|Shin-Tosu|33.3698|130.4910|Saga
+CFNG|Chikugo-Funagoya|33.1778|130.4912|Fukuoka
+STMN|Shin-Tamana|32.9421|130.5748|Kumamoto
+SMNM|Shin-Minamata|32.2102|130.4275|Kumamoto
+IZMI|Izumi|32.0921|130.3574|Kagoshima
+URSH|Ureshino-Onsen|33.1003|129.9922|Saga
+SOMR|Shin-Omura|32.9317|129.9562|Nagasaki
+KRKM|Kurikoma-Kogen|38.7491|141.0715|Miyagi
+MZES|Mizusawa-Esashi|39.1453|141.1879|Iwate
+IWNM|Iwate-Numakunai|39.9606|141.2172|Iwate
+NNH|Ninohe|40.2597|141.2856|Iwate
+OKIM|Okutsugaru-Imabetsu|41.1450|140.5156|Aomori
+HNJW|Honjo-Waseda|36.2194|139.1806|Saitama
+GALA|Gala-Yuzawa|36.9508|138.7994|Niigata
+URAS|Urasa|37.1684|138.9225|Niigata
+TBSJ|Tsubame-Sanjo|37.6484|138.9388|Niigata
+ANKH|Annaka-Haruna|36.3652|138.8492|Gunma
+SKDR|Sakudaira|36.2781|138.4631|Nagano
+EZTK|Echizen-Takefu|35.8998|136.2038|Fukui
+TKHT|Takahata|38.0061|140.1658|Yamagata
+AKYU|Akayu|38.0468|140.1489|Yamagata
+KMYM|Kaminoyama-Onsen|38.1520|140.2788|Yamagata
+TND|Tendo|38.3598|140.3696|Yamagata
+SKHG|Sakuranbo-Higashine|38.4281|140.3806|Yamagata
+MRYM|Murayama|38.4765|140.3879|Yamagata
+OISD|Oishida|38.5945|140.3752|Yamagata
+SZKS|Shizukuishi|39.6897|140.9756|Iwate`.split('\n').map(r=>{const[c,n,a,o,k]=r.split('|');return{c,n,ll:[+a,+o],k}});
 
 // Major Japanese Ferry Ports (Honshu, Hokkaido, Kyushu, Shikoku, Sado, Izu, Okinawa + Busan transit)
 const JP_PORTS=`JPTK|Tokyo Takeshiba Pier|35.6549|139.7634|Tokyo
@@ -507,19 +536,118 @@ function nearestJpAirport(ll){
   return{ap:best,d:bd};
 }
 
-// Named Shinkansen corridors for instant zero-network Matching & Measuring shading
+// All 10 operational Shinkansen lines in Japan (+ Hakata-Minami spur) with official JR colors, badges & complete station lists
 const JP_SHINKANSEN_LINES=[
-  {name:'Tokaido Shinkansen',pts:[[35.6812,139.7671],[35.6285,139.7388],[35.5075,139.6176],[35.2561,139.1558],[35.1037,139.0777],[35.1264,138.9107],[35.1420,138.6635],[34.9717,138.3890],[34.7692,138.0149],[34.7037,137.7347],[34.7628,137.3818],[34.9690,137.0608],[35.1709,136.8815],[35.3156,136.6856],[35.3147,136.2896],[34.9858,135.7588],[34.7335,135.5003]]},
-  {name:'Sanyo Shinkansen',pts:[[34.7335,135.5003],[34.7065,135.1955],[34.6667,134.9606],[34.8270,134.6907],[34.8180,134.4741],[34.6665,133.9180],[34.5646,133.6787],[34.4892,133.3614],[34.4301,133.1897],[34.4006,133.0825],[34.3987,132.7289],[34.3977,132.4754],[34.1647,132.1494],[34.0513,131.8027],[34.0933,131.3976],[34.0063,130.9482],[33.8868,130.8825],[33.5902,130.4207]]},
-  {name:'Kyushu Shinkansen',pts:[[33.5902,130.4207],[33.3700,130.4910],[33.3198,130.5015],[33.0637,130.4910],[32.7902,130.6889],[32.5177,130.6350],[32.0920,130.3570],[31.8136,130.3125],[31.5838,130.5413]]},
-  {name:'Nishi-Kyushu Shinkansen',pts:[[33.1966,130.0233],[33.0998,129.9922],[32.9125,129.9612],[32.8520,130.0419],[32.7525,129.8705]]},
-  {name:'Tohoku Shinkansen',pts:[[35.6812,139.7671],[35.7138,139.7773],[35.9063,139.6240],[36.3128,139.8065],[36.5590,139.8984],[36.9317,140.0209],[37.1228,140.1886],[37.3982,140.3883],[37.7541,140.4592],[37.9949,140.6331],[38.2601,140.8824],[38.5707,140.9679],[38.9267,141.1384],[39.2819,141.1225],[39.4063,141.1731],[39.7017,141.1363],[40.1846,141.2980],[40.5091,141.4310],[40.7200,141.1536],[40.8275,140.6935]]},
-  {name:'Hokkaido Shinkansen',pts:[[40.8275,140.6935],[41.1860,140.5200],[41.6782,140.4342],[41.9046,140.6484]]},
-  {name:'Joetsu Shinkansen',pts:[[35.9063,139.6240],[36.1397,139.3898],[36.3225,139.0128],[36.6934,138.9776],[36.9359,138.8096],[37.4478,138.8539],[37.6483,138.9388],[37.9121,139.0616]]},
-  {name:'Hokuriku Shinkansen',pts:[[36.3225,139.0128],[36.3426,138.6350],[36.3963,138.2500],[36.6431,138.1887],[36.8449,138.3587],[37.0813,138.2484],[37.0434,137.8617],[36.8744,137.4813],[36.7016,137.2133],[36.7267,137.0119],[36.5781,136.6482],[36.4017,136.4533],[36.3198,136.3502],[36.2144,136.2358],[36.0612,136.2235],[35.6448,136.0764]]},
-  {name:'Yamagata Shinkansen',pts:[[37.7541,140.4592],[37.9094,140.1282],[38.2487,140.3277],[38.5562,140.3886],[38.7629,140.3054]]},
-  {name:'Akita Shinkansen',pts:[[39.7017,141.1363],[39.7001,140.7224],[39.5919,140.5712],[39.4659,140.4796],[39.7170,140.1297]]}
+  {id:'tokaido',name:'Tokaido Shinkansen',short:'TOKAIDO',op:'JR Central',color:'#005BAC',
+    codes:['TYO','SHG','SYK','ODW','ATM','MSH','SFJ','SZK','KGW','HMM','TYH','MKW','NGO','GHM','MBR','KYO','SOS']},
+  {id:'sanyo',name:'Sanyo Shinkansen',short:'SANYO',op:'JR West',color:'#003E8C',
+    codes:['SOS','SKB','AKS','HMJ','AIO','OKY','SKR','FKY','SON','MHR','HHM','HIR','SIW','TKYM','SYG','ASA','SSM','KKR','HKT']},
+  {id:'kyushu',name:'Kyushu Shinkansen',short:'KYUSHU',op:'JR Kyushu',color:'#E60012',
+    codes:['HKT','STOS','KRM','CFNG','OMT','STMN','KMT','SYT','SMNM','IZMI','SND','KGC']},
+  {id:'nishikyushu',name:'Nishi-Kyushu Shinkansen',short:'NISHI-KYUSHU',op:'JR Kyushu',color:'#C8102E',
+    codes:['TKO','URSH','SOMR','ISH','NGS']},
+  {id:'tohoku',name:'Tohoku Shinkansen',short:'TOHOKU',op:'JR East',color:'#008B45',
+    codes:['TYO','UEN','OMY','OYM','UTM','NSB','SSR','KRYM','FKS','SRZ','SDJ','FRK','KRKM','ICN','MZES','KTK','SHM2','MRK','IWNM','NNH','HCN','SCT','SAM']},
+  {id:'hokkaido',name:'Hokkaido Shinkansen',short:'HOKKAIDO',op:'JR Hokkaido',color:'#5CB531',
+    codes:['SAM','OKIM','KIK','SHK']},
+  {id:'joetsu',name:'Joetsu Shinkansen',short:'JOETSU',op:'JR East',color:'#E85298',
+    codes:['OMY','KMG','HNJW','TKSK','JMK','EYZ','URAS','NGK','TBSJ','NGT'],extraCodes:['TYO','UEN','GALA']},
+  {id:'hokuriku',name:'Hokuriku Shinkansen',short:'HOKURIKU',op:'JR East / JR West',color:'#2B54A3',
+    codes:['TKSK','ANKH','KRZ','SKDR','UED','NGN','IYM','JEM','ITG','KURO','TYM','SHT','KNZ','KMT2','KGO','AWR','FKI','EZTK','TSR'],extraCodes:['TYO','UEN','OMY']},
+  {id:'yamagata',name:'Yamagata Shinkansen',short:'YAMAGATA',op:'JR East',color:'#F37021',
+    codes:['FKS','YNZ','TKHT','AKYU','KMYM','YMG','TND','SKHG','MRYM','OISD','SHJ2'],extraCodes:['TYO','UEN','OMY','UTM','KRYM']},
+  {id:'akita',name:'Akita Shinkansen',short:'AKITA',op:'JR East',color:'#C9166B',
+    codes:['MRK','SZKS','TZW','KAK','OMG','AKT'],extraCodes:['TYO','UEN','OMY','SDJ']},
+  {id:'hakataminami',name:'Hakata-Minami Line (Shinkansen)',short:'HAKATA-MINAMI',op:'JR West',color:'#0077B6',
+    codes:['HKT','HKMN']}
 ];
+const _JP_ST_LOOKUP=Object.fromEntries(JP_STATIONS.map(s=>[s.c,s]));
+JP_SHINKANSEN_LINES.forEach(ln=>{
+  ln.pts=ln.codes.map(c=>_JP_ST_LOOKUP[c]?.ll).filter(Boolean);
+});
+const JP_SHINKANSEN_LINE_MAP=Object.fromEntries(JP_SHINKANSEN_LINES.map(ln=>[ln.id,ln]));
+// Complete set of all 120 Shinkansen stations in Japan with their serving line objects
+const JP_SHINKANSEN_STATIONS=(()=>{
+  const byCode=new Map();
+  for(const ln of JP_SHINKANSEN_LINES){
+    for(const c of [...ln.codes,...(ln.extraCodes||[])]){
+      const st=_JP_ST_LOOKUP[c];
+      if(!st)continue;
+      if(!byCode.has(c))byCode.set(c,{...st,lines:[]});
+      const rec=byCode.get(c);
+      if(!rec.lines.includes(ln))rec.lines.push(ln);
+    }
+  }
+  return [...byCode.values()];
+})();
+const JP_SHINKANSEN_ST_BY_CODE=Object.fromEntries(JP_SHINKANSEN_STATIONS.map(s=>[s.c,s]));
+function jpShinkansenStationAt(ll){
+  if(!ll)return null;
+  let best=null, bd=Infinity;
+  for(let i=0;i<JP_SHINKANSEN_STATIONS.length;i++){
+    const st=JP_SHINKANSEN_STATIONS[i], d=km(ll,st.ll);
+    if(d<=0.55&&d<bd){bd=d;best=st}
+  }
+  return best;
+}
+function jpShinkansenLinesForStation(st){
+  if(!st)return[];
+  if(st.c&&JP_SHINKANSEN_ST_BY_CODE[st.c])return JP_SHINKANSEN_ST_BY_CODE[st.c].lines;
+  const near=st.ll?jpShinkansenStationAt(st.ll):null;
+  return near?near.lines:[];
+}
+// Universal Shinkansen detector for departure boards, popups, active rides & bookings
+// Works for Published JP, Transitous/MOTIS (HIGHSPEED_RAIL), and ODPT!
+const JP_SHINKANSEN_SERVICES=[
+  [/\bnozomi\b|\bhikari\b|\bkodama\b|tokaido/i,'tokaido'],
+  [/\bmizuho\b|\bsakura\b|sanyo/i,'sanyo'],
+  [/\btsubame\b|kyushu(?!.*nishi)/i,'kyushu'],
+  [/\bkamome\b|nishi[-\s]?kyushu/i,'nishikyushu'],
+  [/\bhayabusa\b|\bhayate\b|\byamabiko\b|\bnasuno\b|tohoku/i,'tohoku'],
+  [/hokkaido\s+shinkansen/i,'hokkaido'],
+  [/\btoki\b|\btanigawa\b|joetsu|gala/i,'joetsu'],
+  [/\bkagayaki\b|\bhakutaka\b|\basama\b|\btsurugi\b|hokuriku/i,'hokuriku'],
+  [/\btsubasa\b|yamagata/i,'yamagata'],
+  [/\bkomachi\b|akita/i,'akita'],
+  [/hakata[-\s]?minami/i,'hakataminami']
+];
+function shinkansenMeta(tOrStr,tripId){
+  if(typeof tOrStr==='string'){
+    const raw=tOrStr, tid=String(tripId||'');
+    if(tid.startsWith('pub:JP:')){
+      const cid=tid.split(':')[2]||'';
+      const cor=typeof JP_RAIL_CORRIDORS!=='undefined'&&JP_RAIL_CORRIDORS.find(x=>x.id===cid);
+      if(cor?.shkLine&&JP_SHINKANSEN_LINE_MAP[cor.shkLine]){
+        const ln=JP_SHINKANSEN_LINE_MAP[cor.shkLine];
+        return{line:ln.name,short:ln.short,color:ln.color,op:ln.op};
+      }
+    }
+    if(!/shinkansen|nozomi|hikari|kodama|mizuho|sakura|tsubame|kamome|hayabusa|hayate|yamabiko|nasuno|tsubasa|komachi|toki|tanigawa|kagayaki|hakutaka|asama|tsurugi|hakata[-\s]?minami/i.test(raw))return null;
+    for(const[re,lid]of JP_SHINKANSEN_SERVICES){
+      if(re.test(raw)){const ln=JP_SHINKANSEN_LINE_MAP[lid];return{line:ln.name,short:ln.short,color:ln.color,op:ln.op}}
+    }
+    return{line:'Shinkansen',short:'SHINKANSEN',color:'#005BAC',op:'JR'};
+  }
+  if(!tOrStr||typeof tOrStr!=='object')return null;
+  if(tOrStr.shkLine&&JP_SHINKANSEN_LINE_MAP[tOrStr.shkLine]){
+    const ln=JP_SHINKANSEN_LINE_MAP[tOrStr.shkLine];
+    return{line:ln.name,short:ln.short,color:ln.color,op:ln.op};
+  }
+  const combined=[tOrStr.displayName,tOrStr.routeShortName,tOrStr.tripShortName,tOrStr.headsign,tOrStr.agencyName].filter(Boolean).join(' ');
+  const hit=shinkansenMeta(combined,tOrStr.tripId||tOrStr.id||'');
+  if(hit)return hit;
+  if(tOrStr.mode==='HIGHSPEED_RAIL'||tOrStr.routeType===101){
+    const nearLn=tOrStr.place?.lat!=null?JP_SHINKANSEN_LINES.find(ln=>ln.name===jpNearestShinkansen([tOrStr.place.lat,tOrStr.place.lon]).name):null;
+    const ln=nearLn||JP_SHINKANSEN_LINES[0];
+    return{line:ln.name,short:ln.short,color:ln.color,op:ln.op};
+  }
+  return null;
+}
+function shinkansenBadgeHtml(meta,compact){
+  if(!meta)return'';
+  const lbl=compact?`🚅 ${meta.short}`:`🚅 SHINKANSEN · ${meta.short}`;
+  return`<span class="shk-badge" style="background:${meta.color}">${esc(lbl)}</span>`;
+}
 const JP_ALL_SHINKANSEN_POLYS=JP_SHINKANSEN_LINES.map(x=>x.pts);
 function jpNearestShinkansen(ll){
   let best=null, bd=Infinity;
@@ -1015,28 +1143,40 @@ async function ensureJpStationsNear(ll){
 const JP_ST_MAP=Object.fromEntries(JP_STATIONS.map(s=>[s.c,s]));
 // Corridor definitions: {id, name, agency, headsignA, headsignB, intervalMins, startH, endH, stops:[[code, minsFromStart], ...]}
 const JP_RAIL_CORRIDORS=[
-  {id:'tokaido_noz',name:'Tokaido-Sanyo Shinkansen (Nozomi)',agency:'JR Central / JR West',interval:20,startH:6,endH:21,
+  {id:'tokaido_noz',name:'Tokaido-Sanyo Shinkansen (Nozomi)',agency:'JR Central / JR West',shkLine:'tokaido',interval:20,startH:6,endH:21,
     stops:[['TYO',0],['SHG',7],['SYK',18],['NGO',95],['KYO',129],['SOS',145],['SKB',158],['OKY',190],['HIR',226],['KKR',275],['HKT',292]]},
-  {id:'tokaido_hik',name:'Tokaido Shinkansen (Hikari)',agency:'JR Central',interval:30,startH:6,endH:21,
+  {id:'tokaido_hik',name:'Tokaido Shinkansen (Hikari)',agency:'JR Central',shkLine:'tokaido',interval:30,startH:6,endH:21,
     stops:[['TYO',0],['SHG',7],['SYK',18],['ODW',34],['ATM',42],['MSH',49],['SZK',62],['HMM',82],['TYH',96],['NGO',116],['GHM',126],['MBR',140],['KYO',160],['SOS',175]]},
-  {id:'sanyo_kod',name:'Sanyo Shinkansen (Sakura/Kodama)',agency:'JR West',interval:40,startH:6,endH:21,
-    stops:[['SOS',0],['SKB',13],['AKS',23],['HMJ',36],['AIO',45],['OKY',60],['SKR',72],['FKY',83],['SON',92],['MHR',99],['HHM',111],['HIR',122],['SIW',137],['TKYM',152],['SYG',167],['SSM',185],['KKR',195],['HKT',212]]},
-  {id:'kyushu_shk',name:'Kyushu Shinkansen (Sakura/Tsubame)',agency:'JR Kyushu',interval:30,startH:6,endH:22,
-    stops:[['HKT',0],['KRM',17],['OMT',29],['KMT',38],['SYT',50],['SND',72],['KGC',85]]},
-  {id:'nishikyushu',name:'Nishi-Kyushu Shinkansen (Kamome)',agency:'JR Kyushu',interval:45,startH:6,endH:22,
-    stops:[['HKT',0],['TSU2',19],['SGA',36],['TKO',58],['ISH',73],['NGS',83]]},
-  {id:'tohoku_hay',name:'Tohoku-Hokkaido Shinkansen (Hayabusa)',agency:'JR East / JR Hokkaido',interval:45,startH:6,endH:21,
-    stops:[['TYO',0],['UEN',6],['OMY',25],['SDJ',92],['MRK',132],['HCN',162],['SCT',175],['SAM',192],['KIK',232],['SHK',246]]},
-  {id:'tohoku_yam',name:'Tohoku Shinkansen (Yamabiko)',agency:'JR East',interval:30,startH:6,endH:21,
-    stops:[['TYO',0],['UEN',6],['OMY',25],['OYM',42],['UTM',51],['NSB',69],['SSR',81],['KRYM',94],['FKS',108],['SRZ',121],['SDJ',135],['FRK',149],['ICN',166],['KTK',182],['SHM2',190],['MRK',204]]},
-  {id:'yamagata_shk',name:'Yamagata Shinkansen (Tsubasa)',agency:'JR East',interval:60,startH:6,endH:20,
-    stops:[['TYO',0],['UEN',6],['OMY',25],['UTM',51],['KRYM',80],['FKS',94],['YNZ',127],['YMG',166],['SHJ2',215]]},
-  {id:'akita_shk',name:'Akita Shinkansen (Komachi)',agency:'JR East',interval:60,startH:6,endH:20,
-    stops:[['TYO',0],['UEN',6],['OMY',25],['SDJ',92],['MRK',132],['TZW',165],['KAK',180],['OMG',193],['AKT',226]]},
-  {id:'joetsu_shk',name:'Joetsu Shinkansen (Toki)',agency:'JR East',interval:40,startH:6,endH:21,
-    stops:[['TYO',0],['UEN',6],['OMY',25],['KMG',39],['TKSK',51],['JMK',68],['EYZ',80],['NGK',102],['NGT',126]]},
-  {id:'hokuriku_shk',name:'Hokuriku Shinkansen (Kagayaki/Hakutaka)',agency:'JR East / JR West',interval:40,startH:6,endH:21,
-    stops:[['TYO',0],['UEN',6],['OMY',25],['TKSK',50],['KRZ',66],['UED',79],['NGN',92],['IYM',105],['JEM',116],['ITG',130],['KURO',144],['TYM',157],['SHT',166],['KNZ',180],['KMT2',192],['KGO',200],['AWR',209],['FKI',218],['TSR',238]]},
+  {id:'tokaido_kod',name:'Tokaido Shinkansen (Kodama All-Stops)',agency:'JR Central',shkLine:'tokaido',interval:30,startH:6,endH:22,
+    stops:[['TYO',0],['SHG',7],['SYK',18],['ODW',35],['ATM',43],['MSH',51],['SFJ',62],['SZK',74],['KGW',90],['HMM',104],['TYH',120],['MKW',137],['NGO',150],['GHM',164],['MBR',182],['KYO',204],['SOS',220]]},
+  {id:'sanyo_miz',name:'Sanyo-Kyushu Shinkansen (Mizuho / Sakura)',agency:'JR West / JR Kyushu',shkLine:'sanyo',interval:40,startH:6,endH:21,
+    stops:[['SOS',0],['SKB',12],['HMJ',31],['OKY',45],['FKY',62],['HIR',82],['SYG',114],['KKR',133],['HKT',150],['STOS',163],['KRM',168],['KMT',188],['SYT',200],['SND',222],['KGC',235]]},
+  {id:'sanyo_kod',name:'Sanyo Shinkansen (Kodama All-Stops)',agency:'JR West',shkLine:'sanyo',interval:40,startH:6,endH:21,
+    stops:[['SOS',0],['SKB',13],['AKS',23],['HMJ',36],['AIO',45],['OKY',60],['SKR',72],['FKY',83],['SON',92],['MHR',99],['HHM',111],['HIR',122],['SIW',137],['TKYM',152],['SYG',167],['ASA',180],['SSM',192],['KKR',202],['HKT',220]]},
+  {id:'hakataminami',name:'Hakata-Minami Line (Shinkansen)',agency:'JR West',shkLine:'hakataminami',interval:30,startH:6,endH:23,
+    stops:[['HKT',0],['HKMN',8]]},
+  {id:'kyushu_shk',name:'Kyushu Shinkansen (Tsubame All-Stops)',agency:'JR Kyushu',shkLine:'kyushu',interval:30,startH:6,endH:22,
+    stops:[['HKT',0],['STOS',13],['KRM',19],['CFNG',26],['OMT',33],['STMN',40],['KMT',49],['SYT',61],['SMNM',74],['IZMI',82],['SND',93],['KGC',106]]},
+  {id:'nishikyushu',name:'Nishi-Kyushu Shinkansen (Kamome)',agency:'JR Kyushu',shkLine:'nishikyushu',interval:40,startH:6,endH:22,
+    stops:[['TKO',0],['URSH',6],['SOMR',15],['ISH',21],['NGS',30]]},
+  {id:'relay_kamome',name:'Relay Kamome (Hakata–Takeo-Onsen)',agency:'JR Kyushu',interval:40,startH:6,endH:22,
+    stops:[['HKT',0],['TSU2',19],['SGA',36],['TKO',55]]},
+  {id:'tohoku_hay',name:'Tohoku-Hokkaido Shinkansen (Hayabusa)',agency:'JR East / JR Hokkaido',shkLine:'hokkaido',interval:45,startH:6,endH:21,
+    stops:[['TYO',0],['UEN',6],['OMY',25],['SDJ',92],['MRK',132],['IWNM',144],['NNH',154],['HCN',165],['SCT',178],['SAM',194],['OKIM',212],['KIK',234],['SHK',248]]},
+  {id:'tohoku_yam',name:'Tohoku Shinkansen (Yamabiko / Nasuno All-Stops)',agency:'JR East',shkLine:'tohoku',interval:30,startH:6,endH:21,
+    stops:[['TYO',0],['UEN',6],['OMY',25],['OYM',42],['UTM',51],['NSB',69],['SSR',81],['KRYM',94],['FKS',108],['SRZ',121],['SDJ',135],['FRK',149],['KRKM',158],['ICN',168],['MZES',178],['KTK',186],['SHM2',194],['MRK',208]]},
+  {id:'yamagata_shk',name:'Yamagata Shinkansen (Tsubasa All-Stops)',agency:'JR East',shkLine:'yamagata',interval:60,startH:6,endH:20,
+    stops:[['TYO',0],['UEN',6],['OMY',25],['UTM',51],['KRYM',80],['FKS',94],['YNZ',127],['TKHT',134],['AKYU',140],['KMYM',154],['YMG',166],['TND',177],['SKHG',184],['MRYM',190],['OISD',201],['SHJ2',215]]},
+  {id:'akita_shk',name:'Akita Shinkansen (Komachi)',agency:'JR East',shkLine:'akita',interval:60,startH:6,endH:20,
+    stops:[['TYO',0],['UEN',6],['OMY',25],['SDJ',92],['MRK',132],['SZKS',146],['TZW',165],['KAK',180],['OMG',193],['AKT',226]]},
+  {id:'joetsu_shk',name:'Joetsu Shinkansen (Toki / Tanigawa All-Stops)',agency:'JR East',shkLine:'joetsu',interval:35,startH:6,endH:21,
+    stops:[['TYO',0],['UEN',6],['OMY',25],['KMG',39],['HNJW',46],['TKSK',53],['JMK',69],['EYZ',80],['URAS',93],['NGK',105],['TBSJ',116],['NGT',129]]},
+  {id:'joetsu_gala',name:'Joetsu Shinkansen (Tanigawa Gala-Yuzawa)',agency:'JR East',shkLine:'joetsu',interval:60,startH:7,endH:18,
+    stops:[['TYO',0],['UEN',6],['OMY',25],['KMG',39],['HNJW',46],['TKSK',53],['JMK',69],['EYZ',80],['GALA',84]]},
+  {id:'hokuriku_kag',name:'Hokuriku Shinkansen (Kagayaki Express)',agency:'JR East / JR West',shkLine:'hokuriku',interval:60,startH:6,endH:21,
+    stops:[['TYO',0],['UEN',6],['OMY',25],['NGN',80],['TYM',126],['KNZ',148],['FKI',172],['TSR',190]]},
+  {id:'hokuriku_shk',name:'Hokuriku Shinkansen (Hakutaka / Asama / Tsurugi)',agency:'JR East / JR West',shkLine:'hokuriku',interval:40,startH:6,endH:21,
+    stops:[['TYO',0],['UEN',6],['OMY',25],['TKSK',50],['ANKH',58],['KRZ',68],['SKDR',77],['UED',87],['NGN',99],['IYM',111],['JEM',122],['ITG',136],['KURO',150],['TYM',163],['SHT',172],['KNZ',186],['KMT2',198],['KGO',206],['AWR',215],['FKI',224],['EZTK',234],['TSR',246]]},
   {id:'hokkaido_hok',name:'Limited Express Hokuto',agency:'JR Hokkaido',interval:75,startH:6,endH:20,
     stops:[['HKD',0],['SHK',18],['MRR',125],['TMR',168],['CTSA',190],['SPR',222]]},
   {id:'hokkaido_kam',name:'Limited Express Kamui / Soya',agency:'JR Hokkaido',interval:60,startH:7,endH:21,
@@ -1144,6 +1284,8 @@ function publishedJpRailNear(ll,fromMs){
               displayName:cor.name,
               routeShortName:cor.name,
               tripShortName:'',
+              shkLine:cor.shkLine||'',
+              mode:cor.shkLine?'HIGHSPEED_RAIL':'RAIL',
               headsign:endSt.n,
               agencyName:cor.agency+' (Published JP)',
               realTime:false,
