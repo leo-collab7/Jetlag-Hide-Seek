@@ -18,6 +18,7 @@ All game timers, timetables, deadlines, and logs run on **network-synced UTC** (
 
 ## Hider & Seeker PIN security
 - **Hider PIN (AES-256-GCM encryption):** Private Hider state (`hider` cloud document — hiding spot, zone, hand, deck, and secret Hangman words) is encrypted in-browser with **AES-256-GCM** (PBKDF2-SHA256) using a private **Hider PIN**. Anyone opening `hider.html` without the PIN is blocked and cannot decrypt your game.
+- **Backup Access & Lost PIN Recovery:** Set a personal **Master Recovery Key** (in the Lobby, inside any room’s `PIN` modal, or via `DEFAULT_MASTER_KEY` in `js/net.js`) so every room you host or join automatically wraps its room PIN with AES-256-GCM; enter your Master Key on any locked room to recover the PIN and unlock immediately. Also includes copyable `HSREC-…` Recovery Codes, a local Saved Room PIN Vault with `.json` backup Export/Import, a Hider **Reset Seeker PIN lock** button (lets a locked-out Seeker set a new PIN without losing progress), and an emergency room reset option.
 - **Seeker PIN (ECDSA P-256 signed updates):** When the Seeker joins a room, an **ECDSA P-256** signing keypair is created and its private key is backed up to the cloud encrypted with the **Seeker PIN**. Every Seeker move, booking, curse update, and question is signed, and the Hider anchors the Seeker’s public key — blocking the Hider or anyone else from opening `seeker.html` or forging Seeker updates while letting the Seeker switch devices freely using their PIN or private `#pin=` resume link.
 
 ## 10-hour max hiding time

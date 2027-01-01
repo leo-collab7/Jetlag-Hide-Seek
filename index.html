@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Hide + Seek: Great Britain &amp; Switzerland</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&family=Overpass+Mono:wght@400;700&display=swap">
-<link rel="stylesheet" href="css/style.css?v=45">
+<link rel="stylesheet" href="css/style.css?v=46">
 </head>
 <body class="lobby-page">
 <header>
@@ -63,6 +63,35 @@
     </section>
   </div>
 
+  <details class="cloud-box" id="backupBox">
+    <summary>Backup access &amp; lost PIN recovery: <b id="masterKeyStatus">Not set</b></summary>
+    <p class="mut" style="margin:8px 0">Set a personal <b>Master Recovery Key</b> once below — every room you host or join on this browser will automatically back up its room PIN encrypted with your Master Key. If you ever lose a room PIN on any device, just enter your Master Recovery Key on the locked screen to unlock the room.</p>
+    <div class="pub-host-bar" style="border:0;padding-top:4px">
+      <input id="masterKeyInput" class="mono" type="password" maxlength="128" placeholder="Personal Master Recovery Key (4+ chars)" autocomplete="off" spellcheck="false">
+      <button id="saveMasterKey" class="btn-s">Save Key</button>
+      <button id="genMasterKey">Generate</button>
+      <button id="toggleMasterKey">Show</button>
+      <button id="clearMasterKey">Clear</button>
+    </div>
+    <p id="masterKeyMsg" class="mut" style="margin:6px 0 10px"></p>
+
+    <div class="pub-host-bar" style="padding-top:10px">
+      <input id="recCodeInput" class="mono" maxlength="256" placeholder="Paste HSREC-… Recovery Code to jump straight into a room" autocomplete="off" spellcheck="false">
+      <button id="openRecCode" class="btn-h">Open room</button>
+    </div>
+    <p id="recCodeMsg" class="mut" style="margin:6px 0 10px"></p>
+
+    <div class="vault-head">
+      <span class="mut"><b>Saved room PINs on this browser</b></span>
+      <div class="lobby-actions" style="margin:0">
+        <button id="exportVaultBtn">Export backup (.json)</button>
+        <button id="importVaultBtn">Import backup (.json)</button>
+        <input type="file" id="importVaultFile" accept=".json,application/json" hidden>
+      </div>
+    </div>
+    <div id="vaultList" class="vault-list"></div>
+  </details>
+
   <details class="cloud-box">
     <summary>Cloud storage: <b id="cloudModeLabel">Built-in Cloud (MQTT Retained)</b></summary>
     <p class="mut" style="margin:8px 0">By default, games sync asynchronously via built-in MQTT retained cloud topics (zero setup, works across devices even when the other player is offline). For permanent multi-week storage, you can optionally paste any free <b>Firebase Realtime Database</b> URL below:</p>
@@ -79,8 +108,8 @@
 </div>
 <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.2/dist/mqtt.min.js"></script>
 <script>if(!window.mqtt)document.write('<script src="https://unpkg.com/mqtt@5.10.2/dist/mqtt.min.js"><\/script>');</script>
-<script src="js/core.js?v=45"></script>
-<script src="js/lobby.js?v=45"></script>
+<script src="js/core.js?v=46"></script>
+<script src="js/lobby.js?v=46"></script>
 <script>
 const chars='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const genCode=()=>Array.from({length:6},()=>chars[Math.random()*chars.length|0]).join('');
@@ -120,6 +149,133 @@ document.getElementById('clearCloudDb').onclick=()=>{
   try{localStorage.removeItem('hideseek_cloud_db')}catch{}
   refreshDbUi();
   dbMsg.textContent='Switched back to Built-in Cloud (MQTT Retained).';
+};
+
+// Backup Access, Master Recovery Key & Room PIN Vault
+const MK_STORE='hideseek6_master_key', VAULT_STORE='hideseek6_pin_vault';
+const mkIn=document.getElementById('masterKeyInput'), mkStat=document.getElementById('masterKeyStatus'), mkMsg=document.getElementById('masterKeyMsg');
+const vaultListEl=document.getElementById('vaultList'), recIn=document.getElementById('recCodeInput'), recMsg=document.getElementById('recCodeMsg');
+const revealedVault=new Set();
+function genLobbyMasterKey(){
+  const b=new Uint8Array(16);
+  if(crypto?.getRandomValues)crypto.getRandomValues(b);else for(let i=0;i<16;i++)b[i]=Math.random()*256|0;
+  let out='';for(let i=0;i<16;i++){if(i&&i%4===0)out+='-';out+=chars[b[i]%chars.length]}
+  return out;
+}
+function readLobbyVault(){
+  let v={};
+  try{const raw=localStorage.getItem(VAULT_STORE);if(raw)v=JSON.parse(raw)||{}}catch{}
+  try{
+    for(let i=0;i<localStorage.length;i++){
+      const k=localStorage.key(i), m=k&&k.match(/^hideseek6_pin_(H|S)_([A-Z0-9]{1,10})$/);
+      if(!m)continue;
+      const role=m[1], rm=m[2], p=(localStorage.getItem(k)||'').trim();
+      if(!p)continue;
+      if(!v[rm])v[rm]={};
+      if(!v[rm][role])v[rm][role]=p;
+    }
+  }catch{}
+  return v;
+}
+function parseLobbyRecCode(raw){
+  const s=String(raw||'').trim();
+  if(!s.startsWith('HSREC-'))return null;
+  try{
+    let b=s.slice(6).replace(/-/g,'+').replace(/_/g,'/');
+    while(b.length%4)b+='=';
+    const bin=atob(b), bytes=new Uint8Array(bin.length);
+    for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+    const obj=JSON.parse(new TextDecoder().decode(bytes));
+    if(!obj?.r||!obj?.p)return null;
+    return{room:clean(obj.r),role:obj.role==='S'?'S':'H',pin:String(obj.p).trim().slice(0,32),db:cleanDb(obj.db||'')};
+  }catch{return null}
+}
+function renderVault(){
+  let mk='';try{mk=(localStorage.getItem(MK_STORE)||'').trim()}catch{}
+  mkIn.value=mk;
+  const v=readLobbyVault();
+  const entries=Object.entries(v).sort((a,b)=>(b[1].ts||0)-(a[1].ts||0));
+  mkStat.textContent=mk?`Master Key active · ${entries.length} saved room${entries.length===1?'':'s'}`:(entries.length?`${entries.length} saved room PIN${entries.length===1?'':'s'} (no Master Key)`:'Not set');
+  if(!entries.length){
+    vaultListEl.innerHTML='<p class="mut" style="margin:6px 0 0">No saved room PINs on this browser yet. Every room you host or join is saved here automatically.</p>';
+    return;
+  }
+  vaultListEl.innerHTML=entries.map(([rm,info])=>{
+    const rows=[];
+    for(const role of ['H','S']){
+      const pin=info[role];if(!pin)continue;
+      const rk=rm+':'+role, show=revealedVault.has(rk);
+      const page=role==='H'?'hider.html':'seeker.html';
+      rows.push(`<div class="vault-row"><span class="mono"><b>${esc(rm)}</b> · ${role==='H'?'Hider':'Seeker'}</span><span class="mono">${show?esc(pin):'••••••'}</span><div class="q" style="margin:0"><button data-vact="show" data-rk="${esc(rk)}">${show?'Hide':'Show'}</button><button data-vact="copy" data-pin="${esc(pin)}">Copy</button><a class="vault-open" href="${page}?room=${encodeURIComponent(rm)}#pin=${encodeURIComponent(pin)}">Open ↗</a></div></div>`);
+    }
+    return rows.join('');
+  }).join('');
+}
+renderVault();
+document.getElementById('saveMasterKey').onclick=()=>{
+  const k=(mkIn.value||'').trim().slice(0,128);
+  if(k.length<4){mkMsg.textContent='Master Recovery Key must be at least 4 characters.';return}
+  try{localStorage.setItem(MK_STORE,k)}catch{}
+  mkMsg.textContent='Master Recovery Key saved! Every room you host or join from now on will automatically back up its PIN with this key.';
+  renderVault();
+};
+document.getElementById('genMasterKey').onclick=()=>{mkIn.type='text';document.getElementById('toggleMasterKey').textContent='Hide';mkIn.value=genLobbyMasterKey();mkMsg.textContent='Generated a strong key — click Save Key and note it down somewhere safe!'};
+document.getElementById('toggleMasterKey').onclick=()=>{const show=mkIn.type==='password';mkIn.type=show?'text':'password';document.getElementById('toggleMasterKey').textContent=show?'Hide':'Show'};
+document.getElementById('clearMasterKey').onclick=()=>{
+  if(!window.confirm('Clear Master Recovery Key from this browser? (Existing rooms backed up with it can still be unlocked if you remember the key.)'))return;
+  try{localStorage.removeItem(MK_STORE)}catch{}
+  mkMsg.textContent='Master Recovery Key removed from this browser.';
+  renderVault();
+};
+vaultListEl.onclick=e=>{
+  const b=e.target.closest('[data-vact]');if(!b)return;
+  if(b.dataset.vact==='show'){
+    const rk=b.dataset.rk;
+    if(revealedVault.has(rk))revealedVault.delete(rk);else revealedVault.add(rk);
+    renderVault();
+  }else if(b.dataset.vact==='copy'){
+    const p=b.dataset.pin||'';
+    navigator.clipboard?.writeText(p).then(()=>{b.textContent='Copied!';setTimeout(()=>{b.textContent='Copy'},1400)}).catch(()=>window.prompt('Room PIN:',p));
+  }
+};
+document.getElementById('exportVaultBtn').onclick=()=>{
+  let mk='', db='';
+  try{mk=(localStorage.getItem(MK_STORE)||'').trim();db=cleanDb(localStorage.getItem('hideseek_cloud_db'))}catch{}
+  const payload=JSON.stringify({app:'hide-and-seek-backup',v:1,exportedAt:utcNow(),masterKey:mk,cloudDb:db,rooms:readLobbyVault()},null,2);
+  const blob=new Blob([payload],{type:'application/json'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='hide-and-seek-pin-backup.json';
+  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1500);
+  mkMsg.textContent='Downloaded hide-and-seek-pin-backup.json!';
+};
+const impInp=document.getElementById('importVaultFile');
+document.getElementById('importVaultBtn').onclick=()=>{impInp.value='';impInp.click()};
+impInp.onchange=async()=>{
+  const f=impInp.files[0];if(!f)return;
+  try{
+    const obj=JSON.parse(await f.text());
+    if(obj.masterKey)try{localStorage.setItem(MK_STORE,String(obj.masterKey).trim().slice(0,128))}catch{}
+    if(obj.cloudDb){const u=cleanDb(obj.cloudDb);if(u)try{localStorage.setItem('hideseek_cloud_db',u);refreshDbUi()}catch{}}
+    const v=readLobbyVault();let n=0;
+    for(const[rmRaw,en]of Object.entries(obj.rooms||{})){
+      const rm=clean(rmRaw);if(!rm||!en)continue;
+      if(!v[rm])v[rm]={};
+      for(const r of ['H','S']){
+        const p=String(en[r]||'').trim().slice(0,32);
+        if(p){v[rm][r]=p;v[rm].ts=en.ts||utcNow();try{localStorage.setItem(`hideseek6_pin_${r}_${rm}`,p)}catch{};n++}
+      }
+    }
+    try{localStorage.setItem(VAULT_STORE,JSON.stringify(v))}catch{}
+    mkMsg.textContent=`Imported ${n} saved room PIN${n===1?'':'s'}${obj.masterKey?' and Master Recovery Key':''}!`;
+    renderVault();
+  }catch(e){mkMsg.textContent='Could not import backup file ('+(e?.message||'invalid JSON')+').'}
+};
+document.getElementById('openRecCode').onclick=()=>{
+  const parsed=parseLobbyRecCode(recIn.value);
+  if(!parsed){recMsg.textContent='Paste a valid HSREC-… Recovery Code copied from a room’s PIN menu.';return}
+  const page=parsed.role==='H'?'hider.html':'seeker.html';
+  const qsOut=new URLSearchParams({room:parsed.room});
+  if(parsed.db)qsOut.set('db',parsed.db);
+  location.href=page+'?'+qsOut.toString()+'#pin='+encodeURIComponent(parsed.pin);
 };
 
 

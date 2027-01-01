@@ -442,6 +442,7 @@ function onCloudHider(doc){
     pay:doc.pay||null,
     last:doc.last||null,
     seekerKey:doc.seekerKey||null,
+    seekerResetAt:doc.seekerResetAt||0,
     patches:doc.patches||[]
   };
   const migratedCurses=typeof migrateLegacyCurses==='function'&&migrateLegacyCurses(G);
@@ -484,13 +485,23 @@ function onCloudPub(doc){
     resetSeekerAuthState();
     hadLocalSdoc=false;
   }
+  // If Hider authorized a Seeker PIN reset, clear stale pre-reset lock so Seeker can set a fresh PIN while keeping progress
+  if(PUB.seekerResetAt&&!PUB.seekerPubJwk&&hasWebCrypto){
+    if(seekerAuth&&(seekerAuth.createdAt||0)<PUB.seekerResetAt){
+      if(SDOC)pendingSeekerDoc=SDOC;
+      seekerAuth=null;seekerPrivKey=null;seekerPubJwk=null;seekerClaimed=false;seekerLocked=false;pendingSeekerAuth=null;
+      seekerPinErr='';updatePinBtn();
+    }else if(pendingSeekerAuth&&(pendingSeekerAuth.createdAt||0)<PUB.seekerResetAt){
+      pendingSeekerAuth=null;seekerLocked=false;seekerClaimed=false;seekerPinErr='';updatePinBtn();
+    }
+  }
   // If Hider already anchored a Seeker public key and this device doesn't hold its private key, lock immediately!
   if(PUB.seekerPubJwk&&hasWebCrypto&&(!seekerClaimed||!samePubJwk(seekerPubJwk,PUB.seekerPubJwk))){
     seekerClaimed=false;seekerPrivKey=null;seekerLocked=true;
     updatePinBtn();
-    if(SEEKER_PIN&&pendingSeekerAuth&&samePubJwk(pendingSeekerAuth.pubJwk,PUB.seekerPubJwk)){
-      unlockSeekerWithPin(SEEKER_PIN,pendingSeekerAuth,{silent:true});
-      return;
+    if(pendingSeekerAuth&&samePubJwk(pendingSeekerAuth.pubJwk,PUB.seekerPubJwk)){
+      if(SEEKER_PIN){unlockSeekerWithPin(SEEKER_PIN,pendingSeekerAuth,{silent:true});return}
+      if(MASTER_KEY&&pendingSeekerAuth.rec&&!isManualLocked()){unlockSeekerWithPin(MASTER_KEY,pendingSeekerAuth,{silent:true});return}
     }
     G=buildSeekerG();
     render(true);
@@ -597,7 +608,7 @@ function onCloudReady(force){
 function mergeSeekerIntoHider(sdoc){
   if(ROLE!=='H'||!G||!sdoc||sdoc.gid!==(G.gid||G.hideStart))return;
   let hChanged=false;
-  if(sdoc.sAuth?.pubJwk&&!G.seekerKey){
+  if(sdoc.sAuth?.pubJwk&&!G.seekerKey&&(sdoc.sAuth.createdAt||0)>=(G.seekerResetAt||0)){
     G.seekerKey={pubJwk:minimalPubJwk(sdoc.sAuth.pubJwk)};
     hChanged=true;
   }
@@ -753,6 +764,8 @@ const carryStartCfg=(()=>{
 })();
 function start(){
   if(ROLE!=='H'||hiderLocked||seenActivePub)return;
+  const mkIn=cleanMasterKey($('startMasterInput')?.value);
+  if(mkIn&&mkIn.length>=4)saveMasterKey(mkIn);
   const pinInput=cleanPin($('startPinInput')?.value);
   if(pinInput&&pinInput.length>=4){hiderEncSalt='';hiderKeyCache.clear();saveHiderPin(pinInput)}
   else ensureHiderPin(true);
@@ -781,7 +794,7 @@ function start(){
     p:{H:p(),S:p()},pending:null,handledReqs:[],checkedTrapTrips:[],count:{},penalty:0,
     hand:[],deck:newDeck(),discard:[],max:6,curses:[],banned:[],vetoed:[],traps:[],sprungTrapIds:[],
     trapMins:0,curseMins:0,jam:0,draw:null,drawQueue:[],therm:null,photos:[],clues:[],
-    moveReveals:[],log:[],asked:0,trains:0,bonus:0,curse:0,over:0,seekerKey:null,patches:[]
+    moveReveals:[],log:[],asked:0,trains:0,bonus:0,curse:0,over:0,seekerKey:null,seekerResetAt:0,patches:[]
   };
   board=sel=peek=boardAt=null;marks.clearLayers();drawn=0;
   if(typeof syncMapMode==='function')syncMapMode(true);
@@ -3094,10 +3107,21 @@ function render(forceDom){
     let h='';
     if(ROLE==='H'){
       if(hiderLocked||pendingEncHider||seenActivePub){
+        const hasMasterRec=!!pendingEncHider?.rec;
         h=`<div class="pin-lock"><h2>Hider screen locked · <span class="mono">${esc(ROOM)}</span></h2>
-          <p>This room is already active and its Hider data is <b>AES-256 encrypted</b>. Enter the Hider PIN to unlock and resume on this device.</p>
-          <div class="q" style="margin:10px 0"><input id="unlockPinInput" class="mono" type="password" inputmode="numeric" maxlength="32" placeholder="Enter Hider PIN" autocomplete="off" spellcheck="false" style="flex:1;min-width:140px"><button class="btn-h" data-do="unlockpin">Unlock Hider</button></div>
+          <p>This room is already active and its Hider data is <b>AES-256 encrypted</b>. Enter your <b>Hider PIN</b>, <b>Master Recovery Key</b>, or pasted <span class="mono">HSREC-</span> Recovery Code to unlock.</p>
+          <div class="q" style="margin:10px 0"><input id="unlockPinInput" class="mono" type="password" maxlength="256" placeholder="PIN, Master Key, or HSREC code" autocomplete="off" spellcheck="false" style="flex:1;min-width:140px"><button class="btn-h" data-do="unlockpin">Unlock Hider</button></div>
           ${hiderPinErr?`<p class="alert" style="margin-top:8px">${esc(hiderPinErr)}</p><div class="q" style="margin-top:6px"><button data-do="retrycloud">Retry cloud</button></div>`:''}
+          <details class="backup-drawer">
+            <summary>Lost PIN? Backup access options</summary>
+            <p class="mut" style="margin:6px 0">${hasMasterRec?'<b>Master Recovery Key enabled on this room:</b> enter your personal Master Key in the box above to automatically recover the PIN and decrypt the room.':'If you saved a Recovery Code (<span class="mono">HSREC-…</span>), paste it into the box above, or import your exported PIN backup file below.'}</p>
+            <div class="q" style="margin:6px 0">
+              <button data-do="importvault">Import backup file (.json)</button>
+              <button data-do="forceresetroom">Emergency reset room</button>
+            </div>
+            <input type="file" id="vaultFileInput" accept=".json,application/json" hidden>
+            <p class="mut" style="margin:4px 0 0">Emergency reset permanently wipes room <b class="mono">${esc(ROOM)}</b> so you can host a fresh game if both PIN and backup were lost.</p>
+          </details>
           <p class="mut" style="margin-top:12px">Are you the Seeker? <a href="seeker.html?room=${encodeURIComponent(ROOM)}">Open Seeker screen for ${esc(ROOM)} →</a></p>
           <p class="mut"><a href="index.html">Back to lobby</a></p></div>`;
       }else if(!cloudChecked){
@@ -3122,6 +3146,7 @@ function render(forceDom){
           } Your Hider state is encrypted in the cloud with the PIN below.</p>
           <label class="lobby-field" style="margin:10px 0">Max hiding time <select id="hideHours">${hrsOpts}</select></label>
           <label class="lobby-field" style="margin:10px 0">Hider PIN (private — saved on this device) <input id="startPinInput" class="mono" maxlength="32" value="${esc(defPin)}" autocomplete="off" spellcheck="false"></label>
+          ${MASTER_KEY?'<p class="mut" style="margin:-4px 0 10px;color:var(--teal)">✓ Master Recovery Key active — this room will be backed up automatically.</p>':'<label class="lobby-field" style="margin:8px 0 10px">Backup Master Recovery Key <span class="mut">(optional — unlocks any room if you lose a PIN)</span> <input id="startMasterInput" class="mono" maxlength="128" placeholder="Optional personal passphrase" autocomplete="off" spellcheck="false"></label>'}
           <button class="btn-h" data-do="start" id="startBtn">${carryStartCfg?`Start Round ${carryStartCfg.round} (Carry &amp; Release)`:`Start ${chSel?'Switzerland':'Great Britain'} hiding period (up to ${defHrs} hrs)`}</button>`;
       }
     }else if(!ROOM){
@@ -3211,21 +3236,33 @@ function render(forceDom){
   if(ROLE==='S'&&seekerBlocked()){
     let sh='';
     if(seekerLocked){
+      const hasMasterRec=!!(pendingSeekerAuth?.rec||SDOC?.sAuth?.rec);
       sh=`<div class="pin-lock pin-lock-s"><h2>Seeker screen locked · <span class="mono">${esc(ROOM)}</span></h2>
-        <p>Seeker controls for this room are protected by a <b>Seeker PIN</b> (ECDSA-signed). Enter the Seeker PIN to unlock and continue seeking on this device.</p>
-        <div class="q" style="margin:10px 0"><input id="unlockPinInput" class="mono" type="password" inputmode="numeric" maxlength="32" placeholder="Enter Seeker PIN" autocomplete="off" spellcheck="false" style="flex:1;min-width:140px"><button class="btn-s" data-do="unlockpin">Unlock Seeker</button></div>
+        <p>Seeker controls for this room are protected by a <b>Seeker PIN</b> (ECDSA-signed). Enter your <b>Seeker PIN</b>, <b>Master Recovery Key</b>, or pasted <span class="mono">HSREC-</span> Recovery Code to unlock.</p>
+        <div class="q" style="margin:10px 0"><input id="unlockPinInput" class="mono" type="password" maxlength="256" placeholder="PIN, Master Key, or HSREC code" autocomplete="off" spellcheck="false" style="flex:1;min-width:140px"><button class="btn-s" data-do="unlockpin">Unlock Seeker</button></div>
         ${seekerPinErr?`<p class="alert" style="margin-top:8px">${esc(seekerPinErr)}</p><div class="q" style="margin-top:6px"><button data-do="retrycloud">Retry cloud</button></div>`:''}
+        <details class="backup-drawer">
+          <summary>Lost PIN? Backup access options</summary>
+          <p class="mut" style="margin:6px 0">${hasMasterRec?'<b>Master Recovery Key enabled on this room:</b> enter your personal Master Key in the box above to recover the PIN and unlock immediately.':'Paste a saved <span class="mono">HSREC-…</span> Recovery Code above, import your backup file below, or ask the Hider to click <b>PIN → Reset Seeker PIN lock</b> (lets you set a new PIN without losing any game progress!).'}</p>
+          <div class="q" style="margin:6px 0">
+            <button data-do="importvault">Import backup file (.json)</button>
+            <button data-do="retrycloud">Check for Hider reset</button>
+          </div>
+          <input type="file" id="vaultFileInput" accept=".json,application/json" hidden>
+        </details>
         <p class="mut" style="margin-top:12px">Are you the Hider? <a href="hider.html?room=${encodeURIComponent(ROOM)}">Open Hider screen for ${esc(ROOM)} →</a></p>
         <p class="mut"><a href="index.html">Back to lobby</a></p></div>`;
     }else if(!cloudChecked){
       sh=`<h2>Room <span class="mono">${esc(ROOM)}</span></h2><p>Checking cloud for Seeker PIN &amp; saved state in room <b class="mono">${esc(ROOM)}</b>…</p><p class="mut">If you joined this game on another device, it will sync automatically.</p><div class="q" style="margin-top:10px"><button data-do="retrycloud">Retry cloud</button><button data-do="skipcloud">Continue now</button></div>`;
     }else{
       const defSPin=SEEKER_PIN||genPin();
-      sh=`<div class="pin-lock pin-lock-s"><h2>Join as Seeker · <span class="mono">${esc(ROOM)}</span></h2>
-        <p>Set a private <b>Seeker PIN</b> below to claim the Seeker role. Your moves and questions are cryptographically signed so the Hider cannot take control of the Seeker screen — and you can use this PIN to switch devices anytime.</p>
+      const wasReset=!!(PUB?.seekerResetAt&&!PUB?.seekerPubJwk);
+      sh=`<div class="pin-lock pin-lock-s"><h2>${wasReset?'Set New Seeker PIN':'Join as Seeker'} · <span class="mono">${esc(ROOM)}</span></h2>
+        <p>${wasReset?'The Hider reset the Seeker PIN lock! Set a new <b>Seeker PIN</b> below to resume immediately with your current position, trips, and clues intact.':'Set a private <b>Seeker PIN</b> below to claim the Seeker role. Your moves and questions are cryptographically signed so the Hider cannot take control of the Seeker screen — and you can use this PIN to switch devices anytime.'}</p>
         <label class="lobby-field" style="margin:10px 0">Seeker PIN (private — saved on this device) <input id="claimPinInput" class="mono" maxlength="32" value="${esc(defSPin)}" autocomplete="off" spellcheck="false"></label>
+        ${MASTER_KEY?'<p class="mut" style="margin:-4px 0 8px;color:var(--teal)">✓ Master Recovery Key active — your Seeker PIN will be backed up automatically.</p>':'<label class="lobby-field" style="margin:8px 0">Backup Master Recovery Key <span class="mut">(optional — unlocks any room if you lose a PIN)</span> <input id="claimMasterInput" class="mono" maxlength="128" placeholder="Optional personal passphrase" autocomplete="off" spellcheck="false"></label>'}
         ${seekerPinErr?`<p class="alert" style="margin:8px 0">${esc(seekerPinErr)}</p>`:''}
-        <div class="q" style="margin:10px 0"><button class="btn-fill-s" data-do="claimseeker">Join as Seeker</button></div>
+        <div class="q" style="margin:10px 0"><button class="btn-fill-s" data-do="claimseeker">${wasReset?'Save new PIN &amp; resume':'Join as Seeker'}</button></div>
         <p class="mut" style="margin-top:10px">Are you the Hider? <a href="hider.html?room=${encodeURIComponent(ROOM)}">Open Hider screen for ${esc(ROOM)} →</a></p>
         <p class="mut"><a href="index.html">Back to lobby</a></p></div>`;
     }
@@ -3506,7 +3543,13 @@ $('panel').onclick=e=>{
   const b=e.target.closest('[data-do]');if(!b)return;
   const{do:act,v}=b.dataset;
   if(act==='unlockpin')return ROLE==='H'?unlockHiderWithPin($('unlockPinInput')?.value):unlockSeekerWithPin($('unlockPinInput')?.value);
-  if(act==='claimseeker')return claimSeekerWithPin($('claimPinInput')?.value);
+  if(act==='claimseeker'){
+    const mk=cleanMasterKey($('claimMasterInput')?.value);
+    if(mk&&mk.length>=4)saveMasterKey(mk);
+    return claimSeekerWithPin($('claimPinInput')?.value);
+  }
+  if(act==='importvault'){const inp=$('vaultFileInput');if(inp){inp.value='';inp.click()}return}
+  if(act==='forceresetroom'&&ROLE==='H')return forceResetLockedRoom();
   if(act==='copypin'){const p=activeRolePin()||'';return navigator.clipboard?.writeText(p).then(()=>{b.textContent='Copied!';setTimeout(()=>b.textContent='Copy PIN',1500)}).catch(()=>window.prompt(`${ROLE==='H'?'Hider':'Seeker'} PIN:`,p))}
   if(act==='dismisspin'){pinBanner='';return render(true)}
   if(act==='retrycloud'){wakeCloud(false);return render(true)}
@@ -3632,6 +3675,7 @@ $('panel').onchange=e=>{
   if(e.target.id==='ban'&&e.target.value&&ROLE==='H'&&!G.paused&&!G.pausing){G.banned.push(e.target.value);(G.banCats||=[]).push(lookupRule(e.target.value).cat);G.banPick--;if(G.banPick<=0)G.banCats=[];save();render(true)}
   if(e.target.id==='photo'&&e.target.files[0]&&ROLE==='H')sendPhoto(e.target.files[0]);
   if(e.target.id==='touristPhoto'&&e.target.files[0]&&ROLE==='H')finishTouristCast(e.target.files[0]);
+  if(e.target.id==='vaultFileInput'&&e.target.files[0])importVaultFile(e.target.files[0]);
   if(e.target.id==='tauto'&&G.therm){
     if(ROLE==='S')seekerMutate(s=>{if(s.therm)s.therm.auto=e.target.checked},null,{noRender:true});
     else{G.therm.auto=e.target.checked;save()}
@@ -3682,6 +3726,7 @@ if(ROLE==='H'){
     if(SDOC?.sAuth){
       pendingSeekerAuth=SDOC.sAuth;
       if(SEEKER_PIN&&hasWebCrypto)unlockSeekerWithPin(SEEKER_PIN,SDOC.sAuth,{silent:true,sdoc:SDOC});
+      else if(MASTER_KEY&&SDOC.sAuth.rec&&!isManualLocked()&&hasWebCrypto)unlockSeekerWithPin(MASTER_KEY,SDOC.sAuth,{silent:true,sdoc:SDOC});
       else if(hasWebCrypto)seekerLocked=true;
     }else if(PUB?.seekerPubJwk&&hasWebCrypto){
       seekerLocked=true;
