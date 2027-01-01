@@ -761,10 +761,46 @@ const JP_AGENCY_REPL=[
   ['東急電鉄','Tokyu'],['東武鉄道','Tobu'],['西武鉄道','Seibu'],['京成電鉄','Keisei'],
   ['京浜急行電鉄','Keikyu'],['相模鉄道','Sotetsu'],['西日本鉄道','Nishitetsu'],['首都圏新都市鉄道','Tsukuba Express']
 ];
+Object.assign(JP_KANJI_TO_EN,{
+  '黒磯':'Kuroiso','西那須野':'Nishi-Nasuno','矢板':'Yaita','氏家':'Ujiie','宝積寺':'Hoshakuji','雀宮':'Suzumenomiya',
+  '石橋':'Ishibashi','自治医大':'Jichiidai','小金井':'Koganei','間々田':'Mamada','野木':'Nogi','栗橋':'Kurihashi',
+  '久喜':'Kuki','蓮田':'Hasuda','白岡':'Shiraoka','新白岡':'Shin-Shiraoka','土呂':'Toro','東大宮':'Higashi-Omiya',
+  '白河':'Shirakawa','矢吹':'Yabuki','須賀川':'Sukagawa','安積永盛':'Asaka-Nagamori','二本松':'Nihonmatsu','松川':'Matsukawa',
+  '白石':'Shiroishi','大河原':'Ogawara','岩沼':'Iwanuma','名取':'Natori','長町':'Nagamachi','利府':'Rifu','松島':'Matsushima',
+  '小牛田':'Kogota','塩釜':'Shiogama','本塩釜':'Hon-Shiogama','多賀城':'Tagajo','気仙沼':'Kesennuma','女川':'Onagawa',
+  '黒沢尻':'Kurosawajiri','花巻':'Hanamaki','水沢':'Mizusawa','平泉':'Hiraizumi','宮古':'Miyako','釜石':'Kamaishi','大船渡':'Ofunato',
+  '沼津':'Numazu','富士':'Fuji','清水':'Shimizu','焼津':'Yaizu','藤枝':'Fujieda','島田':'Shimada','菊川':'Kikugawa',
+  '磐田':'Iwata','袋井':'Fukuroi','豊田':'Toyota','刈谷':'Kariya','安城':'Anjo','大府':'Obu','一宮':'Ichinomiya',
+  '尾張一宮':'Owari-Ichinomiya','春日井':'Kasugai','多治見':'Tajimi','中津川':'Nakatsugawa','塩尻':'Shiojiri','上諏訪':'Kami-Suwa',
+  '茅野':'Chino','小淵沢':'Kobuchizawa','韮崎':'Nirasaki','韮山':'Nirayama','伊豆急下田':'Izukyu-Shimoda','伊東':'Ito',
+  '小田急相模原':'Odakyu-Sagamihara','本厚木':'Hon-Atsugi','海老名':'Ebina','相模大野':'Sagami-Ono','登戸':'Noborito',
+  '調布':'Chofu','府中':'Fuchu','高幡不動':'Takahatafudo','橋本':'Hashimoto','所沢':'Tokorozawa','川越':'Kawagoe',
+  '飯能':'Hanno','本川越':'Hon-Kawagoe','春日部':'Kasukabe','館林':'Tatebayashi','伊勢崎':'Isesaki','太田':'Ota',
+  '桐生':'Kiryu','高麗川':'Komagawa','木更津':'Kisarazu','館山':'Tateyama','銚子':'Choshi','佐倉':'Sakura (Chiba)',
+  '成東':'Naruto','大原':'Ohara','安房鴨川':'Awa-Kamogawa','蘇我':'Soga','海浜幕張':'Kaihimmakuhari','舞浜':'Maihama',
+  '新木場':'Shin-Kiba','西船橋':'Nishi-Funabashi','我孫子':'Abiko (Chiba)','つくば':'Tsukuba','守谷':'Moriya','流山おおたかの森':'Nagareyama-otakanomori',
+  '七尾':'Nanao','和倉温泉':'Wakura-Onsen','高岡':'Takaoka','直江津':'Naoetsu','柏崎':'Kashiwazaki','新津':'Niitsu','村上':'Murakami',
+  '桑名':'Kuwana','松阪':'Matsusaka','熊野市':'Kumanoshi','尾鷲':'Owase','大和八木':'Yamato-Yagi','大和西大寺':'Yamato-Saidaiji',
+  '生駒':'Ikoma','近鉄奈良':'Kintetsu-Nara','吉野':'Yoshino','橿原神宮前':'Kashiharajingu-mae','京都':'Kyoto','桂':'Katsura',
+  '高槻市':'Takatsuki-shi','茨木市':'Ibaraki-shi','十三':'Juso','西宮北口':'Nishinomiya-Kitaguchi','神戸三宮':'Kobe-Sannomiya',
+  '新開地':'Shinkaichi','山陽姫路':'Sanyo-Himeji','和歌山市':'Wakayamashi','泉佐野':'Izumisano','岸和田':'Kishiwada',
+  '中書島':'Chushojima','枚方市':'Hirakatashi','出町柳':'Demachiyanagi','三条':'Sanjo','祇園四条':'Gion-Shijo',
+  '西条':'Saijo','呉':'Kure','尾道':'Onomichi','総社':'Soja','津山':'Tsuyama','新見':'Niimi','児島':'Kojima',
+  '観音寺':'Kanonji','琴平':'Kotohira','阿波池田':'Awa-Ikeda','新居浜':'Niihama','伊予西条':'Iyo-Saijo','窪川':'Kubokawa','中村':'Nakamura',
+  '行橋':'Yukuhashi','中津':'Nakatsu','宇佐':'Usa','佐伯':'Saiki','日向市':'Hyugashi','都城':'Miyakonojo','国分':'Kokubu',
+  '隼人':'Hayato','阿蘇':'Aso','八代':'Yatsushiro','大牟田':'Omuta','荒尾':'Arao','唐津':'Karatsu','伊万里':'Imari','早岐':'Haiki',
+  '江別':'Ebetsu','岩見沢':'Iwamizawa','滝川':'Takikawa','深川':'Fukagawa','富良野':'Furano','名寄':'Nayoro','北見':'Kitami',
+  '遠軽':'Engaru','根室':'Nemuro','東室蘭':'Higashi-Muroran','登別':'Noboribetsu','長万部':'Oshamambe','倶知安':'Kutchan'
+});
 function jpTranslateStation(name,ll){
   if(!name)return'';
   const raw=String(name).trim();
   if(!HAS_JP_RE.test(raw))return raw;
+  // If Transitous already provides bilingual "漢字 English" (e.g. "黒磯 Kuroiso" or "宇都宮 Utsunomiya"), extract the clean English name!
+  const biMatch=raw.match(/^[\u3000-\u30ff\u4e00-\u9faf\u30fc・ー\s]+[\s(（]+([A-Za-z][A-Za-z0-9\s\-'.\/&]{1,})[)）]?$/);
+  if(biMatch&&biMatch[1].trim().length>=2)return biMatch[1].trim();
+  const biMatch2=raw.match(/^([A-Za-z][A-Za-z0-9\s\-'.\/&]{1,})[\s(（]+[\u3000-\u30ff\u4e00-\u9faf\u30fc・ー\s]+[)）]?$/);
+  if(biMatch2&&biMatch2[1].trim().length>=2)return biMatch2[1].trim();
   const clean=raw.replace(/(?:鉄道|地下鉄|JR)?駅$/,'').replace(/^JR(?=[一-龥ぁ-んァ-ン])/,'').trim();
   if(JP_KANJI_TO_EN[raw])return JP_KANJI_TO_EN[raw];
   if(JP_KANJI_TO_EN[clean])return JP_KANJI_TO_EN[clean];
@@ -772,11 +808,11 @@ function jpTranslateStation(name,ll){
   if(ll&&Number.isFinite(ll[0])&&Number.isFinite(ll[1])){
     if(typeof jpStation==='function'){
       const st=jpStation(ll);
-      if(st&&!HAS_JP_RE.test(st.n)&&km(ll,st.ll)<=0.45)return st.n;
+      if(st&&!HAS_JP_RE.test(st.n)&&km(ll,st.ll)<=0.55)return st.n;
     }
     if(typeof jpPort==='function'){
       const pt=jpPort(ll);
-      if(pt&&!HAS_JP_RE.test(pt.n)&&km(ll,pt.ll)<=0.6)return pt.n;
+      if(pt&&!HAS_JP_RE.test(pt.n)&&km(ll,pt.ll)<=0.65)return pt.n;
     }
   }
   // Handle parenthetical or middot station names e.g. 福岡（天神）
@@ -789,17 +825,23 @@ function jpTranslateStation(name,ll){
 function jpTranslateService(name){
   if(!name)return'';
   let s=String(name).trim();
-  if(!HAS_JP_RE.test(s))return s;
+  if(!HAS_JP_RE.test(s))return s.replace(/\b(\w+)(\s+\1\b)+/gi,'$1').replace(/\(\s+/g,'(').replace(/\s+\)/g,')').trim();
+  // Strip redundant bilingual Japanese inside parens when English already precedes it, e.g. "Local 普通" -> "Local"
   for(const[jp,en]of JP_SERVICE_REPL)if(s.includes(jp))s=s.split(jp).join(' '+en);
   // Strip trailing 号 after train numbers (e.g. Nozomi 59号 -> Nozomi 59)
   s=s.replace(/(\d+)\s*号/g,'$1').replace(/号$/,'');
   // Replace remaining station kanji inside line/service names
   if(HAS_JP_RE.test(s)){
-    s=s.replace(/([A-Za-z])([A-Z])/g,'$1$2').replace(/線\b|線$/g,' Line');
+    s=s.replace(/線\b|線$/g,' Line');
     if(JP_KANJI_TO_EN[s.trim()])s=JP_KANJI_TO_EN[s.trim()];
     else if(!/[\u4e00-\u9faf]/.test(s))s=jpKanaToRomaji(s);
   }
-  return s.replace(/\s{2,}/g,' ').replace(/([A-Za-z])(\d)/g,'$1 $2').replace(/\s+/g,' ').trim();
+  return s
+    .replace(/([A-Za-z])(\d)/g,'$1 $2')
+    .replace(/\s+/g,' ')
+    .replace(/\(\s+/g,'(').replace(/\s+\)/g,')')
+    .replace(/\b(Local|Rapid|Express|Special Rapid|Limited Express|Semi-Express|Shinkansen)(\s+\1)+\b/gi,'$1')
+    .trim();
 }
 function jpTranslateAgency(name){
   if(!name)return'';
@@ -836,28 +878,31 @@ function jpEnglishizeTrip(t){
 }
 
 // Universal Shinkansen detector & exact line classifier for departure boards, popups, active rides & bookings.
-// Inspects actual route stops so Sanyo trains departing Shin-Osaka show SANYO (not Tokaido!),
-// Tokaido trains show TOKAIDO, and through-trains show TOKAIDO·SANYO / SANYO·KYUSHU / TOHOKU·HOKKAIDO!
+// 1. Unambiguous service names (Yamabiko/Nasuno=Tohoku, Tsubasa=Yamagata, Komachi=Akita, Toki/Tanigawa=Joetsu,
+//    Kagayaki/Hakutaka/Asama/Tsurugi=Hokuriku, Tsubame=Kyushu, Kamome=Nishi-Kyushu, Hakata-Minami) resolve immediately.
+// 2. Cross-boundary families (Nozomi/Hikari/Kodama, Mizuho/Sakura, Hayabusa/Hayate) inspect ONLY strictly-exclusive
+//    interior stations (NEVER shared hubs like TYO/UEN/OMY/SOS/HKT/SAM/TKSK) so badges are 100% accurate!
 const JP_SHK_DIRECT_PATTERNS=[
-  [/\btsubame\b|つばめ|kyushu\s+shinkansen|九州新幹線/i,'kyushu'],
-  [/\bkamome\b|かもめ|nishi[-\s]?kyushu|西九州新幹線/i,'nishikyushu'],
+  [/\byamabiko\b|\bnasuno\b|やまびこ|なすの/i,'tohoku'],
   [/\btsubasa\b|つばさ|yamagata|山形新幹線/i,'yamagata'],
   [/\bkomachi\b|こまち|akita|秋田新幹線/i,'akita'],
   [/\btoki\b(?!wa)|\btanigawa\b|とき(?!わ)|たにがわ|joetsu|上越新幹線|gala|ガーラ/i,'joetsu'],
   [/\bkagayaki\b|\bhakutaka\b|\basama\b|\btsurugi\b|かがやき|はくたか|あさま|つるぎ|hokuriku|北陸新幹線/i,'hokuriku'],
+  [/\btsubame\b|つばめ|kyushu\s+shinkansen|九州新幹線/i,'kyushu'],
+  [/\bkamome\b|かもめ|nishi[-\s]?kyushu|西九州新幹線/i,'nishikyushu'],
   [/hakata[-\s]?minami|博多南/i,'hakataminami']
 ];
 const JP_SHK_ANY_RE=/shinkansen|新幹線|nozomi|のぞみ|hikari|ひかり|kodama|こだま|mizuho|みずほ|sakura|さくら|tsubame|つばめ|kamome|かもめ|hayabusa|はやぶさ|hayate|はやて|yamabiko|やまびこ|nasuno|なすの|tsubasa|つばさ|komachi|こまち|\btoki\b(?!wa)|とき(?!わ)|tanigawa|たにがわ|kagayaki|かがやき|hakutaka|はくたか|asama|あさま|tsurugi|つるぎ|hakata[-\s]?minami|博多南/i;
 
-// Exclusive interior station sets (excluding boundary junction hubs SOS, HKT, SAM) for unambiguous corridor detection
+// Strictly exclusive interior station sets — shared junction terminals (TYO, UEN, OMY, SOS, HKT, SAM, TKSK) are EXCLUDED!
 const _SHK_EXCL={
-  tokaido:new Set(['TYO','SHG','SYK','ODW','ATM','MSH','SFJ','SZK','KGW','HMM','TYH','MKW','NGO','GHM','MBR','KYO']),
+  tokaido:new Set(['SHG','SYK','ODW','ATM','MSH','SFJ','SZK','KGW','HMM','TYH','MKW','NGO','GHM','MBR','KYO']),
   sanyo:new Set(['SKB','AKS','HMJ','AIO','OKY','SKR','FKY','SON','MHR','HHM','HIR','SIW','TKYM','SYG','ASA','SSM','KKR']),
   kyushu:new Set(['STOS','KRM','CFNG','OMT','STMN','KMT','SYT','SMNM','IZMI','SND','KGC']),
   nishikyushu:new Set(['TKO','URSH','SOMR','ISH','NGS']),
-  tohoku:new Set(['UEN','OMY','OYM','UTM','NSB','SSR','KRYM','FKS','SRZ','SDJ','FRK','KRKM','ICN','MZES','KTK','SHM2','MRK','IWNM','NNH','HCN','SCT']),
+  tohoku:new Set(['OYM','UTM','NSB','SSR','KRYM','FKS','SRZ','SDJ','FRK','KRKM','ICN','MZES','KTK','SHM2','MRK','IWNM','NNH','HCN','SCT']),
   hokkaido:new Set(['OKIM','KIK','SHK']),
-  joetsu:new Set(['KMG','HNJW','TKSK','JMK','EYZ','GALA','URAS','NGK','TBSJ','NGT']),
+  joetsu:new Set(['KMG','HNJW','JMK','EYZ','GALA','URAS','NGK','TBSJ','NGT']),
   hokuriku:new Set(['ANKH','KRZ','SKDR','UED','NGN','IYM','JEM','ITG','KURO','TYM','SHT','KNZ','KMT2','KGO','AWR','FKI','EZTK','TSR']),
   yamagata:new Set(['YNZ','TKHT','AKYU','KMYM','YMG','TND','SKHG','MRYM','OISD','SHJ2']),
   akita:new Set(['SZKS','TZW','KAK','OMG','AKT']),
@@ -878,21 +923,41 @@ function _shkDualObj(idA,idB){
     op:a.op===b.op?a.op:`${a.op} / ${b.op}`
   };
 }
-function _classifyShkByStops(pts){
+function _classifyShkByStops(pts,familyHint){
   if(!pts||pts.length<2)return null;
   const hitExcl={};
+  const codes=new Set();
   for(const pt of pts){
     const st=jpShinkansenStationAt(pt);
     if(!st)continue;
+    codes.add(st.c);
     for(const[lid,set]of Object.entries(_SHK_EXCL)){
       if(set.has(st.c))hitExcl[lid]=(hitExcl[lid]||0)+1;
     }
   }
-  // Through-running Shinkansen combinations
+  // Family-constrained disambiguation first (prevents any false cross-family match!)
+  if(familyHint==='tok_san'){
+    if(hitExcl.tokaido&&hitExcl.sanyo)return _shkDualObj('tokaido','sanyo');
+    if(hitExcl.sanyo||(codes.has('SOS')&&codes.has('HKT')))return _shkLineObj('sanyo');
+    if(hitExcl.tokaido||(codes.has('TYO')&&codes.has('SOS')))return _shkLineObj('tokaido');
+    return _shkLineObj(pts[0][1]<135.55&&pts.at(-1)[1]<135.55?'sanyo':'tokaido');
+  }
+  if(familyHint==='san_kyu'){
+    if(hitExcl.sanyo&&hitExcl.kyushu)return _shkDualObj('sanyo','kyushu');
+    if(hitExcl.kyushu)return _shkLineObj('kyushu');
+    if(hitExcl.sanyo)return _shkLineObj('sanyo');
+    return _shkLineObj(pts[0][0]<33.62&&pts.at(-1)[0]<33.62?'kyushu':'sanyo');
+  }
+  if(familyHint==='toh_hok'){
+    if(hitExcl.tohoku&&hitExcl.hokkaido)return _shkDualObj('tohoku','hokkaido');
+    if(hitExcl.hokkaido&&!codes.has('TYO')&&!codes.has('SDJ')&&!codes.has('MRK'))return _shkLineObj('hokkaido');
+    if(hitExcl.hokkaido)return _shkDualObj('tohoku','hokkaido');
+    return _shkLineObj('tohoku');
+  }
+  // General stop classification (when no service name hint exists)
   if(hitExcl.tokaido&&hitExcl.sanyo)return _shkDualObj('tokaido','sanyo');
   if(hitExcl.sanyo&&hitExcl.kyushu)return _shkDualObj('sanyo','kyushu');
   if(hitExcl.tohoku&&hitExcl.hokkaido)return _shkDualObj('tohoku','hokkaido');
-  // Mini-Shinkansen / branch lines take priority over Tohoku trunk
   if(hitExcl.yamagata)return _shkLineObj('yamagata');
   if(hitExcl.akita)return _shkLineObj('akita');
   if(hitExcl.hokuriku)return _shkLineObj('hokuriku');
@@ -903,8 +968,8 @@ function _classifyShkByStops(pts){
   if(hitExcl.sanyo)return _shkLineObj('sanyo');
   if(hitExcl.tokaido)return _shkLineObj('tokaido');
   if(hitExcl.hokkaido)return _shkLineObj('hokkaido');
-  if(hitExcl.tohoku)return _shkLineObj('tohoku');
-  // Fallback: check midpoint of origin -> destination against polylines (handles 2-stop SOS<->HKT express!)
+  if(hitExcl.tohoku||codes.has('UEN')||codes.has('OMY'))return _shkLineObj('tohoku');
+  // Fallback: midpoint of origin -> destination
   const a=pts[0], b=pts.at(-1), mid=[(a[0]+b[0])/2,(a[1]+b[1])/2];
   const nearLn=JP_SHINKANSEN_LINES.find(ln=>ln.name===jpNearestShinkansen(mid).name);
   return nearLn?_shkLineObj(nearLn.id):null;
@@ -923,24 +988,30 @@ function shinkansenMeta(tOrStr,tripId){
     if(/sanyo|山陽|mizuho|みずほ|sakura|さくら/i.test(raw))return _shkLineObj('sanyo');
     if(/tokaido|東海道|nozomi|のぞみ|hikari|ひかり|kodama|こだま/i.test(raw))return _shkLineObj('tokaido');
     if(/hokkaido|北海道/i.test(raw))return _shkLineObj('hokkaido');
-    if(/tohoku|東北|hayabusa|はやぶさ|hayate|はやて|yamabiko|やまびこ|nasuno|なすの/i.test(raw))return _shkLineObj('tohoku');
+    if(/tohoku|東北|hayabusa|はやぶさ|hayate|はやて/i.test(raw))return _shkLineObj('tohoku');
     return{line:'Shinkansen',short:'SHINKANSEN',color:'#005BAC',bg:'#005BAC',op:'JR'};
   }
   if(!tOrStr||typeof tOrStr!=='object')return null;
-  const combined=[tOrStr.displayName,tOrStr.routeShortName,tOrStr.tripShortName,tOrStr.headsign,tOrStr.agencyName].filter(Boolean).join(' ');
+  const svcStr=[tOrStr.displayName,tOrStr.routeShortName,tOrStr.tripShortName].filter(Boolean).join(' ');
+  const combined=[svcStr,tOrStr.headsign,tOrStr.agencyName].filter(Boolean).join(' ');
   if(/relay\s*kamome|リレーかもめ/i.test(combined))return null;
-  const isShk=!!tOrStr.shkLine||tOrStr.mode==='HIGHSPEED_RAIL'||tOrStr.routeType===101||JP_SHK_ANY_RE.test(combined);
+  const isShk=!!tOrStr.shkLine||tOrStr.mode==='HIGHSPEED_RAIL'||tOrStr.routeType===101||JP_SHK_ANY_RE.test(svcStr);
   if(!isShk)return null;
-  // 1. Check unambiguous branch/mini-Shinkansen service names first
-  for(const[re,lid]of JP_SHK_DIRECT_PATTERNS)if(re.test(combined))return _shkLineObj(lid);
-  // 2. Use actual remaining stops (origin + nextStops or anchors) to distinguish Tokaido vs Sanyo vs Kyushu vs Tohoku vs Hokkaido!
+  // 1. Unambiguous single-line Shinkansen service names ALWAYS win!
+  for(const[re,lid]of JP_SHK_DIRECT_PATTERNS)if(re.test(svcStr)||re.test(combined))return _shkLineObj(lid);
+  // 2. Detect cross-boundary family hint from service name
+  let fam='';
+  if(/nozomi|のぞみ|hikari|ひかり|kodama|こだま/i.test(svcStr))fam='tok_san';
+  else if(/mizuho|みずほ|sakura|さくら/i.test(svcStr))fam='san_kyu';
+  else if(/hayabusa|はやぶさ|hayate|はやて/i.test(svcStr))fam='toh_hok';
+  // 3. Classify using remaining stops (excluding shared boundary hubs)
   const pts=[];
   if(tOrStr.place?.lat!=null)pts.push([tOrStr.place.lat,tOrStr.place.lon]);
   if(Array.isArray(tOrStr.nextStops))for(const st of tOrStr.nextStops)if(st?.lat!=null)pts.push([st.lat,st.lon]);
   if(!pts.length&&Array.isArray(tOrStr.anchors))for(const a of tOrStr.anchors)if(a?.ll)pts.push(a.ll);
-  const byStops=_classifyShkByStops(pts);
+  const byStops=_classifyShkByStops(pts,fam);
   if(byStops)return byStops;
-  // 3. Fallback to corridor tag or string pattern
+  // 4. Fallback to corridor tag or string pattern
   if(tOrStr.shkLine)return _shkLineObj(tOrStr.shkLine);
   return shinkansenMeta(combined,tOrStr.tripId||tOrStr.id||'');
 }
@@ -1449,107 +1520,192 @@ async function ensureJpStationsNear(ll){
 const JP_ST_MAP=Object.fromEntries(JP_STATIONS.map(s=>[s.c,s]));
 // Corridor definitions: {id, name, agency, headsignA, headsignB, intervalMins, startH, endH, stops:[[code, minsFromStart], ...]}
 const JP_RAIL_CORRIDORS=[
-  {id:'tokaido_noz',name:'Tokaido-Sanyo Shinkansen (Nozomi)',agency:'JR Central / JR West',shkLine:'tokaido',interval:20,startH:6,endH:21,
+  // ======== ALL 11 SHINKANSEN LINES & EVERY NAMED SERVICE (06:00–22:30/23:00 JST) ========
+  {id:'tokaido_noz',name:'Nozomi (Tokaido–Sanyo Shinkansen)',agency:'JR Central / JR West',shkLine:'tokaido',interval:20,off:0,startH:6,endH:21,
     stops:[['TYO',0],['SHG',7],['SYK',18],['NGO',95],['KYO',129],['SOS',145],['SKB',158],['OKY',190],['HIR',226],['KKR',275],['HKT',292]]},
-  {id:'tokaido_hik',name:'Tokaido Shinkansen (Hikari)',agency:'JR Central',shkLine:'tokaido',interval:30,startH:6,endH:21,
+  {id:'tokaido_noz_s',name:'Nozomi (Tokaido Shinkansen)',agency:'JR Central',shkLine:'tokaido',interval:15,off:7,startH:6,endH:22,
+    stops:[['TYO',0],['SHG',7],['SYK',18],['NGO',95],['KYO',129],['SOS',145]]},
+  {id:'tokaido_hik',name:'Hikari (Tokaido Shinkansen)',agency:'JR Central',shkLine:'tokaido',interval:30,off:3,startH:6,endH:22,
     stops:[['TYO',0],['SHG',7],['SYK',18],['ODW',34],['ATM',42],['MSH',49],['SZK',62],['HMM',82],['TYH',96],['NGO',116],['GHM',126],['MBR',140],['KYO',160],['SOS',175]]},
-  {id:'tokaido_kod',name:'Tokaido Shinkansen (Kodama All-Stops)',agency:'JR Central',shkLine:'tokaido',interval:30,startH:6,endH:22,
+  {id:'tokaido_kod',name:'Kodama (Tokaido Shinkansen)',agency:'JR Central',shkLine:'tokaido',interval:30,off:17,startH:6,endH:22,
     stops:[['TYO',0],['SHG',7],['SYK',18],['ODW',35],['ATM',43],['MSH',51],['SFJ',62],['SZK',74],['KGW',90],['HMM',104],['TYH',120],['MKW',137],['NGO',150],['GHM',164],['MBR',182],['KYO',204],['SOS',220]]},
-  {id:'sanyo_miz',name:'Sanyo-Kyushu Shinkansen (Mizuho / Sakura)',agency:'JR West / JR Kyushu',shkLine:'sanyo',interval:40,startH:6,endH:21,
+  {id:'sanyo_noz',name:'Nozomi (Sanyo Shinkansen)',agency:'JR West',shkLine:'sanyo',interval:30,off:10,startH:6,endH:22,
+    stops:[['SOS',0],['SKB',12],['OKY',44],['FKY',60],['HIR',80],['SYG',112],['KKR',131],['HKT',148]]},
+  {id:'sanyo_miz',name:'Mizuho / Sakura (Sanyo–Kyushu Shinkansen)',agency:'JR West / JR Kyushu',shkLine:'sanyo',interval:30,off:5,startH:6,endH:21,
     stops:[['SOS',0],['SKB',12],['HMJ',31],['OKY',45],['FKY',62],['HIR',82],['SYG',114],['KKR',133],['HKT',150],['STOS',163],['KRM',168],['KMT',188],['SYT',200],['SND',222],['KGC',235]]},
-  {id:'sanyo_kod',name:'Sanyo Shinkansen (Kodama All-Stops)',agency:'JR West',shkLine:'sanyo',interval:40,startH:6,endH:21,
+  {id:'sanyo_hik',name:'Hikari Rail Star (Sanyo Shinkansen)',agency:'JR West',shkLine:'sanyo',interval:45,off:22,startH:6,endH:22,
+    stops:[['SOS',0],['SKB',12],['AKS',21],['HMJ',33],['OKY',52],['FKY',69],['MHR',80],['HIR',99],['TKYM',121],['SYG',135],['SSM',153],['KKR',162],['HKT',179]]},
+  {id:'sanyo_kod',name:'Kodama (Sanyo Shinkansen)',agency:'JR West',shkLine:'sanyo',interval:30,off:14,startH:6,endH:22,
     stops:[['SOS',0],['SKB',13],['AKS',23],['HMJ',36],['AIO',45],['OKY',60],['SKR',72],['FKY',83],['SON',92],['MHR',99],['HHM',111],['HIR',122],['SIW',137],['TKYM',152],['SYG',167],['ASA',180],['SSM',192],['KKR',202],['HKT',220]]},
-  {id:'hakataminami',name:'Hakata-Minami Line (Shinkansen)',agency:'JR West',shkLine:'hakataminami',interval:30,startH:6,endH:23,
+  {id:'hakataminami',name:'Hakata-Minami Line (Shinkansen)',agency:'JR West',shkLine:'hakataminami',interval:25,off:4,startH:6,endH:23,
     stops:[['HKT',0],['HKMN',8]]},
-  {id:'kyushu_shk',name:'Kyushu Shinkansen (Tsubame All-Stops)',agency:'JR Kyushu',shkLine:'kyushu',interval:30,startH:6,endH:22,
+  {id:'kyushu_sak',name:'Sakura (Kyushu Shinkansen)',agency:'JR Kyushu',shkLine:'kyushu',interval:30,off:12,startH:6,endH:22,
+    stops:[['HKT',0],['STOS',12],['KRM',17],['OMT',30],['KMT',38],['SYT',49],['SND',71],['KGC',83]]},
+  {id:'kyushu_shk',name:'Tsubame (Kyushu Shinkansen)',agency:'JR Kyushu',shkLine:'kyushu',interval:30,off:26,startH:6,endH:22,
     stops:[['HKT',0],['STOS',13],['KRM',19],['CFNG',26],['OMT',33],['STMN',40],['KMT',49],['SYT',61],['SMNM',74],['IZMI',82],['SND',93],['KGC',106]]},
-  {id:'nishikyushu',name:'Nishi-Kyushu Shinkansen (Kamome)',agency:'JR Kyushu',shkLine:'nishikyushu',interval:40,startH:6,endH:22,
+  {id:'nishikyushu',name:'Kamome (Nishi-Kyushu Shinkansen)',agency:'JR Kyushu',shkLine:'nishikyushu',interval:30,off:8,startH:6,endH:22,
     stops:[['TKO',0],['URSH',6],['SOMR',15],['ISH',21],['NGS',30]]},
-  {id:'relay_kamome',name:'Relay Kamome (Hakata–Takeo-Onsen)',agency:'JR Kyushu',interval:40,startH:6,endH:22,
-    stops:[['HKT',0],['TSU2',19],['SGA',36],['TKO',55]]},
-  {id:'tohoku_hay',name:'Tohoku-Hokkaido Shinkansen (Hayabusa)',agency:'JR East / JR Hokkaido',shkLine:'hokkaido',interval:45,startH:6,endH:21,
+  {id:'tohoku_hay_hok',name:'Hayabusa (Tohoku–Hokkaido Shinkansen)',agency:'JR East / JR Hokkaido',shkLine:'hokkaido',interval:60,off:20,startH:6,endH:21,
     stops:[['TYO',0],['UEN',6],['OMY',25],['SDJ',92],['MRK',132],['IWNM',144],['NNH',154],['HCN',165],['SCT',178],['SAM',194],['OKIM',212],['KIK',234],['SHK',248]]},
-  {id:'tohoku_yam',name:'Tohoku Shinkansen (Yamabiko / Nasuno All-Stops)',agency:'JR East',shkLine:'tohoku',interval:30,startH:6,endH:21,
+  {id:'tohoku_hay',name:'Hayabusa (Tohoku Shinkansen)',agency:'JR East',shkLine:'tohoku',interval:30,off:5,startH:6,endH:22,
+    stops:[['TYO',0],['UEN',6],['OMY',25],['SDJ',91],['MRK',131],['HCN',160],['SAM',184]]},
+  {id:'hokkaido_hyt',name:'Hayate (Hokkaido Shinkansen)',agency:'JR Hokkaido',shkLine:'hokkaido',interval:90,off:35,startH:6,endH:22,
+    stops:[['MRK',0],['HCN',29],['SAM',54],['OKIM',71],['KIK',92],['SHK',105]]},
+  {id:'tohoku_yam',name:'Yamabiko (Tohoku Shinkansen)',agency:'JR East',shkLine:'tohoku',interval:30,off:12,startH:6,endH:22,
     stops:[['TYO',0],['UEN',6],['OMY',25],['OYM',42],['UTM',51],['NSB',69],['SSR',81],['KRYM',94],['FKS',108],['SRZ',121],['SDJ',135],['FRK',149],['KRKM',158],['ICN',168],['MZES',178],['KTK',186],['SHM2',194],['MRK',208]]},
-  {id:'yamagata_shk',name:'Yamagata Shinkansen (Tsubasa All-Stops)',agency:'JR East',shkLine:'yamagata',interval:60,startH:6,endH:20,
+  {id:'tohoku_nas',name:'Nasuno (Tohoku Shinkansen)',agency:'JR East',shkLine:'tohoku',interval:30,off:26,startH:6,endH:22,
+    stops:[['TYO',0],['UEN',6],['OMY',25],['OYM',41],['UTM',50],['NSB',67],['SSR',79],['KRYM',91]]},
+  {id:'yamagata_shk',name:'Tsubasa (Yamagata Shinkansen)',agency:'JR East',shkLine:'yamagata',interval:45,off:0,startH:6,endH:21,
     stops:[['TYO',0],['UEN',6],['OMY',25],['UTM',51],['KRYM',80],['FKS',94],['YNZ',127],['TKHT',134],['AKYU',140],['KMYM',154],['YMG',166],['TND',177],['SKHG',184],['MRYM',190],['OISD',201],['SHJ2',215]]},
-  {id:'akita_shk',name:'Akita Shinkansen (Komachi)',agency:'JR East',shkLine:'akita',interval:60,startH:6,endH:20,
+  {id:'akita_shk',name:'Komachi (Akita Shinkansen)',agency:'JR East',shkLine:'akita',interval:45,off:20,startH:6,endH:21,
     stops:[['TYO',0],['UEN',6],['OMY',25],['SDJ',92],['MRK',132],['SZKS',146],['TZW',165],['KAK',180],['OMG',193],['AKT',226]]},
-  {id:'joetsu_shk',name:'Joetsu Shinkansen (Toki / Tanigawa All-Stops)',agency:'JR East',shkLine:'joetsu',interval:35,startH:6,endH:21,
-    stops:[['TYO',0],['UEN',6],['OMY',25],['KMG',39],['HNJW',46],['TKSK',53],['JMK',69],['EYZ',80],['URAS',93],['NGK',105],['TBSJ',116],['NGT',129]]},
-  {id:'joetsu_gala',name:'Joetsu Shinkansen (Tanigawa Gala-Yuzawa)',agency:'JR East',shkLine:'joetsu',interval:60,startH:7,endH:18,
+  {id:'joetsu_shk',name:'Toki (Joetsu Shinkansen)',agency:'JR East',shkLine:'joetsu',interval:30,off:12,startH:6,endH:22,
+    stops:[['TYO',0],['UEN',6],['OMY',25],['KMG',39],['TKSK',51],['EYZ',77],['URAS',89],['NGK',100],['TBSJ',110],['NGT',122]]},
+  {id:'joetsu_tan',name:'Tanigawa (Joetsu Shinkansen)',agency:'JR East',shkLine:'joetsu',interval:45,off:24,startH:6,endH:22,
     stops:[['TYO',0],['UEN',6],['OMY',25],['KMG',39],['HNJW',46],['TKSK',53],['JMK',69],['EYZ',80],['GALA',84]]},
-  {id:'hokuriku_kag',name:'Hokuriku Shinkansen (Kagayaki Express)',agency:'JR East / JR West',shkLine:'hokuriku',interval:60,startH:6,endH:21,
+  {id:'hokuriku_kag',name:'Kagayaki (Hokuriku Shinkansen)',agency:'JR East / JR West',shkLine:'hokuriku',interval:45,off:24,startH:6,endH:21,
     stops:[['TYO',0],['UEN',6],['OMY',25],['NGN',80],['TYM',126],['KNZ',148],['FKI',172],['TSR',190]]},
-  {id:'hokuriku_shk',name:'Hokuriku Shinkansen (Hakutaka / Asama / Tsurugi)',agency:'JR East / JR West',shkLine:'hokuriku',interval:40,startH:6,endH:21,
-    stops:[['TYO',0],['UEN',6],['OMY',25],['TKSK',50],['ANKH',58],['KRZ',68],['SKDR',77],['UED',87],['NGN',99],['IYM',111],['JEM',122],['ITG',136],['KURO',150],['TYM',163],['SHT',172],['KNZ',186],['KMT2',198],['KGO',206],['AWR',215],['FKI',224],['EZTK',234],['TSR',246]]},
-  {id:'hokkaido_hok',name:'Limited Express Hokuto',agency:'JR Hokkaido',interval:75,startH:6,endH:20,
+  {id:'hokuriku_shk',name:'Hakutaka (Hokuriku Shinkansen)',agency:'JR East / JR West',shkLine:'hokuriku',interval:40,off:8,startH:6,endH:21,
+    stops:[['TYO',0],['UEN',6],['OMY',25],['TKSK',50],['KRZ',68],['SKDR',77],['UED',87],['NGN',99],['IYM',111],['JEM',122],['ITG',136],['KURO',150],['TYM',163],['SHT',172],['KNZ',186],['KMT2',198],['KGO',206],['AWR',215],['FKI',224],['EZTK',234],['TSR',246]]},
+  {id:'hokuriku_asa',name:'Asama (Hokuriku Shinkansen)',agency:'JR East',shkLine:'hokuriku',interval:45,off:32,startH:6,endH:22,
+    stops:[['TYO',0],['UEN',6],['OMY',25],['KMG',38],['HNJW',45],['TKSK',52],['ANKH',60],['KRZ',70],['SKDR',79],['UED',89],['NGN',101]]},
+  {id:'hokuriku_tsu',name:'Tsurugi (Hokuriku Shinkansen)',agency:'JR West',shkLine:'hokuriku',interval:30,off:15,startH:6,endH:22,
+    stops:[['TYM',0],['SHT',9],['KNZ',23],['KMT2',35],['KGO',43],['AWR',52],['FKI',61],['EZTK',71],['TSR',83]]},
+
+  // ======== CONVENTIONAL JR LIMITED EXPRESS, RAPID & PRIVATE RAILWAYS NATIONWIDE ========
+  {id:'relay_kamome',name:'Relay Kamome (Hakata–Takeo-Onsen)',agency:'JR Kyushu',interval:30,off:4,startH:6,endH:22,
+    stops:[['HKT',0],['TSU2',19],['SGA',36],['TKO',55]]},
+  {id:'jr_midori',name:'Limited Express Midori (Hakata–Sasebo)',agency:'JR Kyushu',interval:60,off:34,startH:6,endH:22,
+    stops:[['HKT',0],['TSU2',19],['SGA',36],['TKO',55],['SSB',108]]},
+  {id:'jr_tokaido_east',name:'JR Tokaido Main Line Rapid',agency:'JR East / JR Central',interval:15,off:5,startH:5,endH:23,
+    stops:[['TYO',0],['SHG',8],['KWS',17],['YKH',25],['FJS',45],['ODW',76],['ATM',98],['MSH',112],['SZK',164],['HMM',235]]},
+  {id:'jr_odoriko',name:'Limited Express Odoriko (Tokyo–Shimoda)',agency:'JR East / Izukyu',interval:60,off:0,startH:7,endH:20,
+    stops:[['TYO',0],['SHG',7],['YKH',24],['ODW',62],['ATM',80],['IZK',162]]},
+  {id:'jr_tohoku_local',name:'JR Utsunomiya / Tohoku Main Line',agency:'JR East',interval:25,off:10,startH:5,endH:23,
+    stops:[['UEN',0],['OMY',25],['OYM',68],['UTM',96],['NSB',142],['KRYM',196],['FKS',242],['SDJ',320]]},
+  {id:'jr_chuo_rapid',name:'JR Chuo Line Rapid',agency:'JR East',interval:12,off:3,startH:5,endH:23,
+    stops:[['TYO',0],['SHJ',14],['KCH',28],['TCK',41],['HCJ',52],['OTS',92],['KOF',140]]},
+  {id:'fujikyu',name:'Fuji Excursion / Fujikyuko Express',agency:'JR East / Fujikyu',interval:45,off:15,startH:7,endH:21,
+    stops:[['SHJ',0],['TCK',26],['HCJ',36],['OTS',62],['KWGK',115]]},
+  {id:'jr_takasaki',name:'JR Takasaki / Ryomo Line Rapid',agency:'JR East',interval:20,off:8,startH:5,endH:23,
+    stops:[['UEN',0],['OMY',25],['KMG',58],['TKSK',96],['MBSH',112],['KRY',148]]},
+  {id:'hokkaido_hok',name:'Limited Express Hokuto',agency:'JR Hokkaido',interval:60,off:10,startH:6,endH:21,
     stops:[['HKD',0],['SHK',18],['MRR',125],['TMR',168],['CTSA',190],['SPR',222]]},
-  {id:'hokkaido_kam',name:'Limited Express Kamui / Soya',agency:'JR Hokkaido',interval:60,startH:7,endH:21,
+  {id:'jr_hakodate_liner',name:'Hakodate Liner',agency:'JR Hokkaido',interval:30,off:5,startH:6,endH:23,
+    stops:[['HKD',0],['SHK',18]]},
+  {id:'hokkaido_kam',name:'Limited Express Kamui / Soya',agency:'JR Hokkaido',interval:60,off:0,startH:6,endH:22,
     stops:[['SPR',0],['ASK2',85],['WKJ',310]]},
-  {id:'hokkaido_ozr',name:'Limited Express Ozora',agency:'JR Hokkaido',interval:120,startH:7,endH:19,
+  {id:'jr_okhotsk',name:'Limited Express Okhotsk',agency:'JR Hokkaido',interval:150,off:30,startH:6,endH:19,
+    stops:[['SPR',0],['ASK2',85],['ABS',320]]},
+  {id:'hokkaido_ozr',name:'Limited Express Ozora',agency:'JR Hokkaido',interval:90,off:15,startH:6,endH:20,
     stops:[['SPR',0],['CTSA',35],['OBH',155],['KSR2',250]]},
-  {id:'hokkaido_otaru',name:'Rapid Airport (Sapporo–Otaru–Chitose)',agency:'JR Hokkaido',interval:20,startH:6,endH:22,
+  {id:'hokkaido_otaru',name:'Rapid Airport (Otaru–Sapporo–Chitose)',agency:'JR Hokkaido',interval:15,off:5,startH:6,endH:23,
     stops:[['OTR',0],['SPR',34],['CTSA',72]]},
-  {id:'thunderbird',name:'Limited Express Thunderbird',agency:'JR West',interval:40,startH:6,endH:21,
+  {id:'thunderbird',name:'Limited Express Thunderbird',agency:'JR West',interval:30,off:12,startH:6,endH:22,
     stops:[['OSA',0],['SOS',5],['KYO',30],['OTSU',40],['TSR',85]]},
-  {id:'kuroshio',name:'Limited Express Kuroshio',agency:'JR West',interval:60,startH:7,endH:20,
+  {id:'jr_shirasagi',name:'Limited Express Shirasagi',agency:'JR Central / JR West',interval:60,off:48,startH:6,endH:21,
+    stops:[['NGO',0],['GFU',19],['MBR',57],['TSR',92]]},
+  {id:'kuroshio',name:'Limited Express Kuroshio',agency:'JR West',interval:60,off:15,startH:6,endH:21,
     stops:[['SOS',0],['TNN',18],['WKY',62],['SRH',138],['KIIK',230],['SHG2',250]]},
-  {id:'haruka',name:'Limited Express Haruka (Kansai Airport)',agency:'JR West',interval:30,startH:6,endH:22,
+  {id:'haruka',name:'Limited Express Haruka (Kansai Airport)',agency:'JR West',interval:30,off:0,startH:6,endH:22,
     stops:[['KYO',0],['SOS',24],['TNN',44],['KIXS',78]]},
-  {id:'kintetsu_nag',name:'Kintetsu Limited Express Hinotori',agency:'Kintetsu Railway',interval:30,startH:6,endH:21,
+  {id:'jr_yamatoji',name:'JR Yamatoji Rapid (Osaka–Nara)',agency:'JR West',interval:15,off:6,startH:5,endH:23,
+    stops:[['OSA',0],['TNN',16],['NRA',52]]},
+  {id:'jr_kounotori',name:'Limited Express Kounotori',agency:'JR West',interval:60,off:10,startH:6,endH:21,
+    stops:[['OSA',0],['SOS',5],['FUKC',98],['TYK',152],['KNSK',165]]},
+  {id:'jr_hashidate',name:'Limited Express Hashidate',agency:'JR West / Kyoto Tango',interval:90,off:25,startH:7,endH:20,
+    stops:[['KYO',0],['FUKC',76],['AMH',125]]},
+  {id:'kintetsu_nag',name:'Kintetsu Limited Express Hinotori',agency:'Kintetsu Railway',interval:30,off:0,startH:6,endH:22,
     stops:[['NMB',0],['YMT',32],['TSU',85],['YKC',105],['NGO',128]]},
-  {id:'kintetsu_ise',name:'Kintetsu Limited Express Shimakaze/Ise',agency:'Kintetsu Railway',interval:45,startH:7,endH:20,
+  {id:'kintetsu_ise',name:'Kintetsu Limited Express Shimakaze / Ise',agency:'Kintetsu Railway',interval:45,off:15,startH:6,endH:21,
     stops:[['KYO',0],['KNRA',34],['YMT',58],['ISE',128],['TBO',142]]},
-  {id:'hankyu_kyo',name:'Hankyu Kyoto-Kobe Rapid Express',agency:'Hankyu Railway',interval:15,startH:6,endH:23,
+  {id:'hankyu_kyo',name:'Hankyu Kyoto–Kobe Rapid Express',agency:'Hankyu Railway',interval:12,off:4,startH:5,endH:23,
     stops:[['SNM',0],['OSA',28],['KYO',72]]},
-  {id:'meitetsu_air',name:'Meitetsu μ-SKY Airport Express',agency:'Meitetsu',interval:30,startH:6,endH:22,
+  {id:'keihan_exp',name:'Keihan Limited Express (Osaka–Kyoto)',agency:'Keihan Railway',interval:15,off:0,startH:5,endH:23,
+    stops:[['OSA',0],['UJI',42],['KYO',54]]},
+  {id:'hanshin_exp',name:'Hanshin Direct Limited Express',agency:'Hanshin / Sanyo',interval:15,off:7,startH:5,endH:23,
+    stops:[['OSA',0],['SNM',32],['HMJ',92]]},
+  {id:'meitetsu_air',name:'Meitetsu μ-SKY Airport Express',agency:'Meitetsu',interval:30,off:7,startH:6,endH:23,
     stops:[['GFU',0],['NGO',28],['KNY',33],['CNG',60]]},
-  {id:'nankai_rapit',name:'Nankai Rapi:t Airport Express',agency:'Nankai Electric Railway',interval:30,startH:6,endH:22,
+  {id:'nankai_rapit',name:'Nankai Rapi:t Airport Express',agency:'Nankai Electric Railway',interval:30,off:5,startH:6,endH:23,
     stops:[['NMB',0],['SKY',10],['KIXS',37]]},
-  {id:'shinkaisoku',name:'JR Special Rapid (Shinkaisoku)',agency:'JR West',interval:15,startH:6,endH:23,
-    stops:[['HMJ',0],['AKS',23],['SNM',39],['OSA',61],['KYO',90],['OTSU',100],['KST',112],['HKN',142],['MBR',148]]},
-  {id:'chuo_azusa',name:'Limited Express Azusa / Shinano',agency:'JR East / JR Central',interval:60,startH:7,endH:20,
-    stops:[['SHJ',0],['TCK',24],['HCJ',34],['OTS',58],['KOF',90],['MTM',155],['KSW2',200],['NKT',230],['NGO',285]]},
-  {id:'shikoku_mar',name:'Marine Liner & Shiokaze Express',agency:'JR Shikoku',interval:30,startH:6,endH:22,
+  {id:'shinkaisoku',name:'JR Special Rapid (Shinkaisoku)',agency:'JR West',interval:15,off:0,startH:5,endH:23,
+    stops:[['HMJ',0],['AKS',23],['SNM',39],['OSA',61],['SOS',65],['KYO',90],['OTSU',100],['KST',112],['HKN',142],['MBR',148],['TSR',195]]},
+  {id:'jr_seto_sanyo',name:'JR Sanyo Line Rapid',agency:'JR West',interval:30,off:12,startH:5,endH:23,
+    stops:[['HMJ',0],['OKY',84],['KRS',101],['FKY',142],['MHR',175],['HIR',250],['MYJG',278],['SHM',455]]},
+  {id:'chuo_azusa',name:'Limited Express Azusa (Shinjuku–Matsumoto)',agency:'JR East',interval:45,off:0,startH:6,endH:21,
+    stops:[['SHJ',0],['TCK',24],['HCJ',34],['OTS',58],['KOF',90],['MTM',155]]},
+  {id:'jr_shinano',name:'Limited Express Shinano (Nagoya–Nagano)',agency:'JR Central / JR East',interval:60,off:0,startH:7,endH:20,
+    stops:[['NGO',0],['KNY',5],['NKT',50],['KSW2',85],['MTM',124],['NGN',178]]},
+  {id:'shikoku_mar',name:'Marine Liner (Okayama–Takamatsu)',agency:'JR Shikoku / JR West',interval:30,off:12,startH:6,endH:23,
     stops:[['OKY',0],['SKD',38],['TKM',54]]},
-  {id:'shikoku_mat',name:'Limited Express Shiokaze (Okayama–Matsuyama)',agency:'JR Shikoku',interval:60,startH:7,endH:20,
+  {id:'shikoku_mat',name:'Limited Express Shiokaze (Okayama–Matsuyama)',agency:'JR Shikoku',interval:60,off:35,startH:6,endH:21,
     stops:[['OKY',0],['MRG',42],['NII',110],['IMB',138],['MTY',168]]},
-  {id:'shikoku_nan',name:'Limited Express Nanpu (Okayama–Kochi)',agency:'JR Shikoku',interval:60,startH:7,endH:20,
+  {id:'jr_uwakai',name:'Limited Express Uwakai (Matsuyama–Uwajima)',agency:'JR Shikoku',interval:60,off:50,startH:6,endH:21,
+    stops:[['MTY',0],['UWJ',84]]},
+  {id:'shikoku_nan',name:'Limited Express Nanpu (Okayama–Kochi)',agency:'JR Shikoku',interval:60,off:5,startH:6,endH:21,
     stops:[['OKY',0],['MRG',42],['KTH',56],['AIK',88],['KCH2',155]]},
-  {id:'shikoku_uzu',name:'Limited Express Uzushio (Takamatsu–Tokushima)',agency:'JR Shikoku',interval:60,startH:6,endH:21,
+  {id:'jr_ashizuri',name:'Limited Express Ashizuri (Kochi–Nakamura)',agency:'JR Shikoku',interval:90,off:20,startH:6,endH:20,
+    stops:[['KCH2',0],['KUB',64],['NKM',108]]},
+  {id:'shikoku_uzu',name:'Limited Express Uzushio (Takamatsu–Tokushima)',agency:'JR Shikoku',interval:45,off:10,startH:6,endH:22,
     stops:[['TKM',0],['TKS',68]]},
-  {id:'kyushu_son',name:'Limited Express Sonic (Hakata–Oita–Miyazaki)',agency:'JR Kyushu',interval:45,startH:6,endH:21,
+  {id:'kyushu_son',name:'Limited Express Sonic / Nichirin',agency:'JR Kyushu',interval:30,off:20,startH:6,endH:22,
     stops:[['HKT',0],['KKR',45],['NKT2',76],['BPP',116],['OIT',128],['NOB',250],['MYZ',315]]},
-  {id:'sanin_yak',name:'Limited Express Yakumo (Okayama–Izumo)',agency:'JR West',interval:60,startH:7,endH:20,
+  {id:'jr_yufuin',name:'Limited Express Yufuin no Mori / Yufu',agency:'JR Kyushu',interval:90,off:15,startH:7,endH:19,
+    stops:[['HKT',0],['TSU2',22],['KRM',30],['YFN',132],['OIT',182]]},
+  {id:'jr_aso',name:'Limited Express Kyushu Odan (Kumamoto–Oita)',agency:'JR Kyushu',interval:120,off:35,startH:7,endH:19,
+    stops:[['KMT',0],['ASO',75],['OIT',185]]},
+  {id:'jr_kirishima',name:'Limited Express Kirishima',agency:'JR Kyushu',interval:60,off:25,startH:6,endH:21,
+    stops:[['MYZ',0],['MYK',50],['KGC',128]]},
+  {id:'jr_ibusuki',name:'JR Ibusuki Makurazaki Rapid',agency:'JR Kyushu',interval:45,off:12,startH:6,endH:22,
+    stops:[['KGC',0],['IBS',55]]},
+  {id:'sanin_yak',name:'Limited Express Yakumo (Okayama–Izumo)',agency:'JR West',interval:60,off:5,startH:6,endH:21,
     stops:[['OKY',0],['KRS',12],['YNG',130],['MTS',155],['IZM',182]]},
-  {id:'sanin_sup',name:'Limited Express Super Hakuto',agency:'JR West / Chizu Express',interval:90,startH:7,endH:19,
+  {id:'sanin_sup',name:'Limited Express Super Hakuto',agency:'JR West / Chizu Express',interval:90,off:20,startH:7,endH:20,
     stops:[['KYO',0],['OSA',28],['SNM',50],['HMJ',85],['TTR',175],['KRY2',205]]},
-  {id:'tokyo_metro',name:'Yamanote / Chuo / Tokaido Urban Core',agency:'JR East / Tokyo Metro',interval:10,startH:5,endH:23,
+  {id:'jr_sanin_west',name:'Limited Express Super Oki / Matsukaze',agency:'JR West',interval:90,off:40,startH:6,endH:20,
+    stops:[['TTR',0],['KRY2',28],['YNG',68],['MTS',92],['IZM',118],['HMD',195],['MSD',232],['SYG',335]]},
+  {id:'tokyo_metro',name:'Yamanote / Keihin-Tohoku / Ueno-Tokyo',agency:'JR East',interval:10,off:2,startH:5,endH:23,
     stops:[['OMY',0],['URW',7],['IKB',24],['SHJ',30],['SBY',37],['SHG',50],['TYO',58],['AKB',62],['UEN',66],['KTS',76],['KSW',94]]},
-  {id:'tokyo_nex',name:'Narita Express (N\'EX)',agency:'JR East',interval:30,startH:6,endH:21,
+  {id:'tokyo_nex',name:'Narita Express (N\'EX)',agency:'JR East',interval:30,off:3,startH:6,endH:21,
     stops:[['YKH',0],['SHG',17],['TYO',25],['CHB',52],['NRT1',82]]},
-  {id:'joban_hit',name:'Limited Express Hitachi',agency:'JR East',interval:60,startH:7,endH:20,
-    stops:[['SHG',0],['TYO',8],['UEN',14],['TCR',54],['MTO',82],['HTC',104],['IWK',145],['SDJ',275]]},
-  {id:'hida_exp',name:'Limited Express Hida (Nagoya–Takayama–Toyama)',agency:'JR Central',interval:90,startH:7,endH:19,
+  {id:'keisei_sky',name:'Keisei Skyliner (Ueno–Narita Airport)',agency:'Keisei Electric Railway',interval:20,off:0,startH:6,endH:22,
+    stops:[['UEN',0],['NRT1',41]]},
+  {id:'keikyu_air',name:'Keikyu Airport Limited Express',agency:'Keikyu Corporation',interval:15,off:6,startH:5,endH:23,
+    stops:[['SHG',0],['HNDT',13],['KWS',24],['YKH',34]]},
+  {id:'joban_hit',name:'Limited Express Hitachi / Tokiwa',agency:'JR East',interval:30,off:0,startH:6,endH:22,
+    stops:[['SHG',0],['TYO',8],['UEN',14],['KSW',38],['TCR',54],['MTO',82],['HTC',104],['IWK',145],['SDJ',275]]},
+  {id:'hida_exp',name:'Limited Express Hida (Nagoya–Takayama–Toyama)',agency:'JR Central / JR West',interval:90,off:43,startH:7,endH:20,
     stops:[['NGO',0],['GFU',20],['TKY',145],['TYM',235]]},
-  {id:'odakyu_rom',name:'Odakyu Romancecar / Express',agency:'Odakyu Electric Railway',interval:20,startH:6,endH:22,
+  {id:'jr_kisei',name:'Limited Express Nanki (Nagoya–Shingu–Kii-Katsuura)',agency:'JR Central / JR West',interval:120,off:5,startH:7,endH:20,
+    stops:[['NGO',0],['YKC',32],['TSU',54],['KMN',182],['SHG2',206],['KIIK',224]]},
+  {id:'jr_inaho',name:'Limited Express Inaho (Niigata–Akita)',agency:'JR East',interval:90,off:22,startH:6,endH:20,
+    stops:[['NGT',0],['MRK2',48],['TSR2',115],['SKT',135],['AKT',220]]},
+  {id:'jr_tsugaru',name:'Limited Express Tsugaru (Akita–Aomori)',agency:'JR East',interval:120,off:15,startH:6,endH:20,
+    stops:[['AKT',0],['HRS',128],['SAM',158],['AOM',166]]},
+  {id:'jr_nanao',name:'Limited Express Noto Kagaribi (Kanazawa–Nanao)',agency:'JR West',interval:60,off:30,startH:6,endH:21,
+    stops:[['KNZ',0],['NNW',56]]},
+  {id:'jr_banetsu',name:'JR Ban-etsu West Rapid',agency:'JR East',interval:60,off:15,startH:6,endH:21,
+    stops:[['KRYM',0],['AZW',65],['NGT',215]]},
+  {id:'jr_senseki',name:'JR Senseki-Tohoku Line Rapid',agency:'JR East',interval:40,off:10,startH:6,endH:22,
+    stops:[['SDJ',0],['ISH2',52],['KSN',165]]},
+  {id:'odakyu_rom',name:'Odakyu Romancecar / Rapid Express',agency:'Odakyu Electric Railway',interval:15,off:0,startH:5,endH:23,
     stops:[['SHJ',0],['MCD',32],['ODW',72]]},
-  {id:'keio_exp',name:'Keio Special Express',agency:'Keio Corporation',interval:15,startH:6,endH:23,
+  {id:'keio_exp',name:'Keio Special Express',agency:'Keio Corporation',interval:12,off:4,startH:5,endH:23,
     stops:[['SHJ',0],['HCJ',40]]},
-  {id:'tokyu_toy',name:'Tokyu Toyoko / Minatomirai Express',agency:'Tokyu Railways',interval:10,startH:5,endH:23,
+  {id:'tokyu_toy',name:'Tokyu Toyoko / Minatomirai Express',agency:'Tokyu Railways',interval:10,off:3,startH:5,endH:23,
     stops:[['SBY',0],['YKH',27]]},
-  {id:'tx_rapid',name:'Tsukuba Express Rapid',agency:'MIR Tsukuba Express',interval:15,startH:6,endH:23,
+  {id:'tx_rapid',name:'Tsukuba Express Rapid',agency:'MIR Tsukuba Express',interval:15,off:0,startH:5,endH:23,
     stops:[['AKB',0],['KTS',10],['TSK',45]]},
-  {id:'tobu_spacia',name:'Tobu Spacia X (Asakusa–Nikko)',agency:'Tobu Railway',interval:60,startH:7,endH:20,
+  {id:'tobu_spacia',name:'Tobu Spacia X (Asakusa–Nikko)',agency:'Tobu Railway',interval:60,off:0,startH:6,endH:21,
     stops:[['ASK',0],['KTS',11],['NKK',110]]},
-  {id:'seibu_lav',name:'Seibu Shinjuku / Ikebukuro Express',agency:'Seibu Railway',interval:15,startH:6,endH:23,
+  {id:'seibu_lav',name:'Seibu Laview / Express',agency:'Seibu Railway',interval:15,off:5,startH:5,endH:23,
     stops:[['IKB',0],['TKR',24],['KWG',45]]},
-  {id:'jr_shonan',name:'JR Shonan-Shinjuku / Yokosuka Rapid',agency:'JR East',interval:15,startH:6,endH:23,
+  {id:'jr_shonan',name:'JR Shonan-Shinjuku / Yokosuka Rapid',agency:'JR East',interval:15,off:7,startH:5,endH:23,
     stops:[['SHJ',0],['SBY',6],['YKH',32],['KMK',55],['YKS',67]]},
-  {id:'jr_sobu',name:'JR Sobu / Uchibo Rapid',agency:'JR East',interval:20,startH:6,endH:22,
+  {id:'jr_sobu',name:'JR Sobu / Uchibo Rapid',agency:'JR East',interval:20,off:6,startH:5,endH:23,
     stops:[['TYO',0],['FNB',24],['CHB',39],['KSR',75],['TSB',130]]},
-  {id:'yui_rail',name:'Okinawa Yui Rail Monorail',agency:'Okinawa Urban Monorail',interval:10,startH:6,endH:23,
+  {id:'yui_rail',name:'Okinawa Yui Rail Monorail',agency:'Okinawa Urban Monorail',interval:10,off:2,startH:6,endH:23,
     stops:[['NHAP',0],['NAH',13],['SHR',27],['TDC',37]]}
 ];
 
@@ -1568,45 +1724,46 @@ function publishedJpRailNear(ll,fromMs){
       const [originCode, origOff]=seq[idx];
       const originSt=JP_ST_MAP[originCode];if(!originSt)continue;
       const endSt=JP_ST_MAP[seq.at(-1)[0]];if(!endSt)continue;
-      for(let d=0;d<=1;d++){
+      // Pick up to 2 upcoming departures PER corridor PER direction so NO corridor ever starves another!
+      let pickedForDir=0;
+      const stepMin=Math.max(5,cor.interval||30), phase=cor.off||0;
+      const endMin=(cor.endH||22)*60+30;
+      for(let d=0;d<=1&&pickedForDir<2;d++){
         const dStart=day0+d*86400000;
-        for(let h=cor.startH;h<=cor.endH;h++){
-          for(let m=0;m<60;m+=cor.interval){
-            const tripStart=dStart+(h*60+m)*60000;
-            const depMs=tripStart+origOff*60000;
-            if(depMs<fromMs+60000||depMs>fromMs+6*3600000)continue;
-            const depIso=new Date(depMs).toISOString();
-            const nextStops=[];
-            for(let k=idx+1;k<seq.length;k++){
-              const [sc, sm]=seq[k], st=JP_ST_MAP[sc];
-              if(!st)continue;
-              const arrMs=tripStart+sm*60000;
-              const arrIso=new Date(arrMs).toISOString();
-              nextStops.push({name:st.n,lat:st.ll[0],lon:st.ll[1],arrival:arrIso,scheduledArrival:arrIso,scheduledDeparture:k<seq.length-1?new Date(arrMs+60000).toISOString():''});
-            }
-            if(!nextStops.length)continue;
-            out.push({
-              tripId:`pub:JP:${cor.id}:${dir}:${depMs}`,
-              displayName:cor.name,
-              routeShortName:cor.name,
-              tripShortName:'',
-              shkLine:cor.shkLine||'',
-              mode:cor.shkLine?'HIGHSPEED_RAIL':'RAIL',
-              headsign:endSt.n,
-              agencyName:cor.agency+' (Published JP)',
-              realTime:false,
-              place:{name:originSt.n,lat:originSt.ll[0],lon:originSt.ll[1],departure:depIso,scheduledDeparture:depIso},
-              nextStops
-            });
-            if(out.length>=40)break;
+        for(let tMin=(cor.startH||6)*60+phase;tMin<=endMin&&pickedForDir<2;tMin+=stepMin){
+          const tripStart=dStart+tMin*60000;
+          const depMs=tripStart+origOff*60000;
+          if(depMs<fromMs+60000||depMs>fromMs+12*3600000)continue;
+          const depIso=new Date(depMs).toISOString();
+          const nextStops=[];
+          for(let k=idx+1;k<seq.length;k++){
+            const [sc, sm]=seq[k], st=JP_ST_MAP[sc];
+            if(!st)continue;
+            const arrMs=tripStart+sm*60000;
+            const arrIso=new Date(arrMs).toISOString();
+            nextStops.push({name:st.n,lat:st.ll[0],lon:st.ll[1],arrival:arrIso,scheduledArrival:arrIso,scheduledDeparture:k<seq.length-1?new Date(arrMs+60000).toISOString():''});
           }
-          if(out.length>=40)break;
+          if(!nextStops.length)continue;
+          out.push({
+            tripId:`pub:JP:${cor.id}:${dir}:${depMs}`,
+            displayName:cor.name,
+            routeShortName:cor.name,
+            tripShortName:'',
+            shkLine:cor.shkLine||'',
+            mode:cor.shkLine?'HIGHSPEED_RAIL':'RAIL',
+            headsign:endSt.n,
+            agencyName:cor.agency+' (Published JP)',
+            realTime:false,
+            place:{name:originSt.n,lat:originSt.ll[0],lon:originSt.ll[1],departure:depIso,scheduledDeparture:depIso},
+            nextStops
+          });
+          pickedForDir++;
         }
       }
     }
   }
   out.sort((a,b)=>Date.parse(a.place.departure)-Date.parse(b.place.departure));
-  return out.slice(0,18);
+  return out;
 }
 
 // Direct Browser ODPT API v4 live query (when user provides free ODPT key, or keyless public endpoint for Tokyo Toei)
