@@ -34,9 +34,52 @@ function mergedLog(){
 // =========================================================================
 // Persistence & Cloud Split-State Synchronization
 // =========================================================================
+function adoptSeekerSnap(sdoc,snap){
+  if(!sdoc||!snap||!Array.isArray(snap.pos))return false;
+  sdoc.rev=Math.max(sdoc.rev||1,snap.rev||1);
+  sdoc.updatedAt=Math.max(sdoc.updatedAt||0,snap.updatedAt||utcNow());
+  sdoc.pos=snap.pos;
+  sdoc.from=snap.from||null;
+  sdoc.walkFrom=snap.walkFrom||null;
+  sdoc.arrived=snap.arrived||0;
+  sdoc.trip=snap.trip?JSON.parse(JSON.stringify(snap.trip)):null;
+  sdoc.res=snap.res?JSON.parse(JSON.stringify(snap.res)):[];
+  sdoc.trains=Math.max(sdoc.trains||0,snap.trains||0);
+  sdoc.jam=snap.jam||0;
+  sdoc.therm=snap.therm?JSON.parse(JSON.stringify(snap.therm)):null;
+  if(snap.curseOps&&Object.keys(snap.curseOps).length)sdoc.curseOps=JSON.parse(JSON.stringify(snap.curseOps));
+  if(snap.completedRails?.length)sdoc.completedRails=JSON.parse(JSON.stringify(snap.completedRails));
+  if(snap.sprungTraps?.length)sdoc.sprungTraps=JSON.parse(JSON.stringify(snap.sprungTraps));
+  if(snap.recentWalks?.length)sdoc.recentWalks=JSON.parse(JSON.stringify(snap.recentWalks));
+  if(snap.appliedPatches?.length)sdoc.appliedPatches=[...new Set([...(sdoc.appliedPatches||[]),...snap.appliedPatches])];
+  if(!sdoc.sAuth&&snap.sAuth)sdoc.sAuth=snap.sAuth;
+  return true;
+}
+function snapshotFromSeekerDoc(sdoc){
+  if(!sdoc||!Array.isArray(sdoc.pos))return null;
+  return{
+    rev:sdoc.rev||1,
+    updatedAt:sdoc.updatedAt||utcNow(),
+    pos:roundLL(sdoc.pos),
+    from:roundLL(sdoc.from)||null,
+    walkFrom:roundLL(sdoc.walkFrom)||null,
+    arrived:sdoc.arrived||0,
+    trip:compactTrip(sdoc.trip),
+    res:compactRes(sdoc.res),
+    trains:sdoc.trains||0,
+    jam:sdoc.jam||0,
+    therm:sdoc.therm?{...sdoc.therm,start:roundLL(sdoc.therm.start)}:null,
+    curseOps:sdoc.curseOps?JSON.parse(JSON.stringify(sdoc.curseOps)):{},
+    completedRails:(sdoc.completedRails||[]).slice(-10),
+    sprungTraps:(sdoc.sprungTraps||[]).slice(-15),
+    recentWalks:(sdoc.recentWalks||[]).slice(-10),
+    appliedPatches:(sdoc.appliedPatches||[]).slice(-30),
+    sAuth:sdoc.sAuth||null
+  };
+}
 function makeSeekerDoc(gid){
   const st0=typeof startStation==='function'?startStation():S.KGX;
-  return{
+  const doc={
     v:13,gid,rev:1,updatedAt:utcNow(),
     pos:st0.ll,from:null,walkFrom:null,arrived:0,trip:null,res:[],
     trains:0,jam:0,therm:null,pendingReq:null,voidedReqs:[],
@@ -45,6 +88,10 @@ function makeSeekerDoc(gid){
     releaseReq:null,rematch:null,
     logS:[]
   };
+  if(PUB&&PUB.gid===gid&&PUB.seekerSnap&&Array.isArray(PUB.seekerSnap.pos)){
+    adoptSeekerSnap(doc,PUB.seekerSnap);
+  }
+  return doc;
 }
 
 function save(force){
@@ -228,14 +275,14 @@ function checkSeekerTrapsOnTrip(s,tr,upToMs){
 }
 function buildSeekerG(){
   if(!PUB||PUB.cleared)return null;
-  if(!SDOC||SDOC.gid!==PUB.gid)SDOC=makeSeekerDoc(PUB.gid);
+  const s=(SDOC&&SDOC.gid===PUB.gid)?SDOC:makeSeekerDoc(PUB.gid);
   const handled=new Set(PUB.handledReqs||[]);
-  const localPending=SDOC.pendingReq&&!handled.has(SDOC.pendingReq.reqId)?SDOC.pendingReq:null;
-  const effectivePaused=PUB.paused||(SDOC.agreedPauseAt&&!SDOC.agreedPausing?SDOC.agreedPauseAt:0);
-  const effectivePausing=PUB.paused?0:(PUB.pausing||SDOC.agreedPausing||0);
-  const pauseReq=effectivePausing?null:computePauseReq(!!effectivePaused,PUB.hPauseIntent,SDOC.pauseIntent);
+  const localPending=s.pendingReq&&!handled.has(s.pendingReq.reqId)?s.pendingReq:null;
+  const effectivePaused=PUB.paused||(s.agreedPauseAt&&!s.agreedPausing?s.agreedPauseAt:0);
+  const effectivePausing=PUB.paused?0:(PUB.pausing||s.agreedPausing||0);
+  const pauseReq=effectivePausing?null:computePauseReq(!!effectivePaused,PUB.hPauseIntent,s.pauseIntent);
   const carryP=PUB.phase==='carry'&&PUB.carryPos?{pos:PUB.carryPos.pos,from:null,arrived:0,trip:PUB.carryPos.trip||null,res:[]}:null;
-  const pS=carryP||{pos:SDOC.pos,from:SDOC.from,walkFrom:SDOC.walkFrom||null,arrived:SDOC.arrived,trip:SDOC.trip,res:SDOC.res||[]};
+  const pS=carryP||{pos:s.pos,from:s.from,walkFrom:s.walkFrom||null,arrived:s.arrived,trip:s.trip,res:s.res||[]};
   const pMap=PUB.over&&PUB.hPosOver?{H:PUB.hPosOver,S:pS}:(carryP?{H:carryP,S:pS}:{S:pS});
   return{
     mode:PUB.mode||'GB',
@@ -245,7 +292,7 @@ function buildSeekerG(){
     releasedAt:PUB.releasedAt||0,
     round:PUB.round||1,
     rematch:PUB.rematch||null,
-    releaseReq:SDOC.releaseReq||null,
+    releaseReq:s.releaseReq||null,
     gid:PUB.gid,
     phase:PUB.phase,
     hideStart:PUB.hideStart,
@@ -264,19 +311,19 @@ function buildSeekerG(){
     pending:PUB.pending||localPending,
     count:PUB.count||{},
     penalty:PUB.penalty||0,
-    curses:effectiveSeekerCurses(PUB.curses,SDOC.curseOps),
+    curses:effectiveSeekerCurses(PUB.curses,s.curseOps),
     banned:PUB.banned||[],
-    vetoed:[...new Set([...(PUB.vetoed||[]),...(SDOC.voidedReqs||[]).map(x=>x.id)])],
-    traps:(PUB.traps||[]).filter(t=>{const tk=trapKey(t);return!(PUB.sprungTrapIds||[]).includes(tk)&&!(SDOC.sprungTraps||[]).some(x=>x.tk===tk)}),
-    trapMins:(PUB.trapMins||0)+(SDOC.sprungTraps||[]).filter(x=>!(PUB.sprungTrapIds||[]).includes(x.tk)).reduce((a,x)=>a+(x.mins||0),0),
+    vetoed:[...new Set([...(PUB.vetoed||[]),...(s.voidedReqs||[]).map(x=>x.id)])],
+    traps:(PUB.traps||[]).filter(t=>{const tk=trapKey(t);return!(PUB.sprungTrapIds||[]).includes(tk)&&!(s.sprungTraps||[]).some(x=>x.tk===tk)}),
+    trapMins:(PUB.trapMins||0)+(s.sprungTraps||[]).filter(x=>!(PUB.sprungTrapIds||[]).includes(x.tk)).reduce((a,x)=>a+(x.mins||0),0),
     curseMins:PUB.curseMins||0,
-    jam:SDOC.jam||0,
-    therm:SDOC.therm||null,
+    jam:s.jam||0,
+    therm:s.therm||null,
     photos:PHOTOS||[],
     clues:PUB.clues||[],
     log:mergedLog(),
     asked:PUB.asked||0,
-    trains:SDOC.trains||0,
+    trains:s.trains||0,
     last:PUB.last||null,
     bonus:PUB.bonus||0,
     over:PUB.over||0
@@ -322,8 +369,8 @@ function applyPatchesToSeekerDoc(sdoc,patches){
       sdoc.trip.path=sdoc.trip.geom?.length?[...sdoc.trip.lead,...timed(sdoc.trip.geom,pt.anchors)]:[...sdoc.trip.lead,...pt.anchors];
     }else if(pt.type==='pauseCut'){
       prepareSeekerTripForPause(sdoc,pt.at||utcNow());
-    }else if(pt.type==='release'&&pt.pos){
-      sdoc.pos=pt.pos;sdoc.from=null;sdoc.arrived=pt.at||utcNow();sdoc.trip=null;sdoc.res=[];
+    }else if((pt.type==='release'||pt.type==='relocateSeeker')&&pt.pos){
+      sdoc.pos=pt.pos;sdoc.from=null;sdoc.walkFrom=null;sdoc.arrived=pt.at||utcNow();sdoc.trip=null;sdoc.res=[];
     }
   }
   return changed;
@@ -343,8 +390,8 @@ function applyPendingPatchesPreview(sSnap,appliedSet,patches){
       out.trip.path=[...out.trip.lead,...pt.anchors];
     }else if(pt.type==='pauseCut'){
       prepareSeekerTripForPause(out,pt.at||utcNow());
-    }else if(pt.type==='release'&&pt.pos){
-      out.pos=pt.pos;out.from=null;out.arrived=pt.at||utcNow();out.trip=null;out.res=[];
+    }else if((pt.type==='release'||pt.type==='relocateSeeker')&&pt.pos){
+      out.pos=pt.pos;out.from=null;out.walkFrom=null;out.arrived=pt.at||utcNow();out.trip=null;out.res=[];
     }
   }
   return out;
@@ -367,7 +414,12 @@ function onCloudHider(doc){
   const shouldAdopt=!G||doc.gid!==curGid||(doc.rev||0)>(G.rev||0)||((doc.rev||0)===(G.rev||0)&&(doc.updatedAt||0)>(G.updatedAt||0));
   if(!shouldAdopt)return;
   const prevPhotos=G?.gid===doc.gid?(G.photos||[]):PHOTOS;
-  const prevS=G?.gid===doc.gid?G.p?.S:{pos:S.KGX.ll,trip:null,res:[]};
+  const docS=doc.pS||(doc.seekerSnap?.pos?{pos:doc.seekerSnap.pos,from:doc.seekerSnap.from||null,arrived:doc.seekerSnap.arrived||0,trip:doc.seekerSnap.trip||null,res:doc.seekerSnap.res||[]}:null);
+  const st0Fallback=(doc.mode==='CH'?(CH_HUBS[doc.startCode]||CH_HUBS.LZ):S.KGX).ll;
+  const sameG=G?.gid===doc.gid;
+  const prevS=(sameG&&G.p?.S&&(!docS||(G.seekerRev||0)>=(doc.seekerRev||0)))?G.p.S:(docS||{pos:st0Fallback,trip:null,res:[]});
+  const keepSnap=(sameG&&G.seekerSnap&&(G.seekerRev||0)>(doc.seekerRev||0))?G.seekerSnap:(doc.seekerSnap||null);
+  const keepSRev=Math.max(sameG?(G.seekerRev||0):0,doc.seekerRev||0,keepSnap?.rev||0);
   G={
     mode:doc.mode||'GB',
     startCode:doc.startCode||'',
@@ -418,10 +470,10 @@ function onCloudHider(doc){
     sprungTrapIds:doc.sprungTrapIds||[],
     trapMins:doc.trapMins||0,
     curseMins:doc.curseMins||0,
-    jam:G?.gid===doc.gid?(G.jam||0):0,
+    jam:sameG?(G.jam||doc.jam||0):(doc.jam||0),
     draw:doc.draw||null,
     drawQueue:doc.drawQueue||[],
-    therm:G?.gid===doc.gid?(G.therm||null):null,
+    therm:sameG?(G.therm||doc.therm||null):(doc.therm||null),
     photos:prevPhotos||[],
     clues:doc.clues||[],
     log:doc.log||[],
@@ -443,6 +495,8 @@ function onCloudHider(doc){
     last:doc.last||null,
     seekerKey:doc.seekerKey||null,
     seekerResetAt:doc.seekerResetAt||0,
+    seekerRev:keepSRev,
+    seekerSnap:keepSnap,
     patches:doc.patches||[]
   };
   const migratedCurses=typeof migrateLegacyCurses==='function'&&migrateLegacyCurses(G);
@@ -495,24 +549,33 @@ function onCloudPub(doc){
       pendingSeekerAuth=null;seekerLocked=false;seekerClaimed=false;seekerPinErr='';updatePinBtn();
     }
   }
+  // Mirror Seeker's encrypted auth bundle from PUB if MQTT evicted the `seeker` retained slot during a long pause
+  if(!pendingSeekerAuth&&PUB.seekerSnap?.sAuth?.pubJwk&&(!PUB.seekerResetAt||(PUB.seekerSnap.sAuth.createdAt||0)>=PUB.seekerResetAt)){
+    pendingSeekerAuth=PUB.seekerSnap.sAuth;
+  }
   // If Hider already anchored a Seeker public key and this device doesn't hold its private key, lock immediately!
   if(PUB.seekerPubJwk&&hasWebCrypto&&(!seekerClaimed||!samePubJwk(seekerPubJwk,PUB.seekerPubJwk))){
     seekerClaimed=false;seekerPrivKey=null;seekerLocked=true;
     updatePinBtn();
-    if(pendingSeekerAuth&&samePubJwk(pendingSeekerAuth.pubJwk,PUB.seekerPubJwk)){
-      if(SEEKER_PIN){unlockSeekerWithPin(SEEKER_PIN,pendingSeekerAuth,{silent:true});return}
-      if(MASTER_KEY&&pendingSeekerAuth.rec&&!isManualLocked()){unlockSeekerWithPin(MASTER_KEY,pendingSeekerAuth,{silent:true});return}
+    const useAuth=(pendingSeekerAuth&&samePubJwk(pendingSeekerAuth.pubJwk,PUB.seekerPubJwk))?pendingSeekerAuth:((PUB.seekerSnap?.sAuth&&samePubJwk(PUB.seekerSnap.sAuth.pubJwk,PUB.seekerPubJwk))?PUB.seekerSnap.sAuth:null);
+    if(useAuth){
+      pendingSeekerAuth=useAuth;
+      if(SEEKER_PIN){unlockSeekerWithPin(SEEKER_PIN,useAuth,{silent:true});return}
+      if(MASTER_KEY&&useAuth.rec&&!isManualLocked()){unlockSeekerWithPin(MASTER_KEY,useAuth,{silent:true});return}
     }
     G=buildSeekerG();
     render(true);
     return;
   }
   let sChanged=false;
-  if(!SDOC||SDOC.gid!==PUB.gid){
-    SDOC=makeSeekerDoc(PUB.gid);
-    if(seekerClaimed&&!seekerLocked)sChanged=true;
-  }
   if(seekerClaimed&&!seekerLocked){
+    if(!SDOC||SDOC.gid!==PUB.gid){
+      SDOC=makeSeekerDoc(PUB.gid);
+      sChanged=true;
+    }else if(PUB.seekerSnap?.pos&&(PUB.seekerSnap.rev||0)>(SDOC.rev||0)){
+      adoptSeekerSnap(SDOC,PUB.seekerSnap);
+      sChanged=true;
+    }
     if(applyPatchesToSeekerDoc(SDOC,PUB.patches))sChanged=true;
     if(SDOC.pendingReq&&(PUB.handledReqs||[]).includes(SDOC.pendingReq.reqId)){
       SDOC.pendingReq=null;sChanged=true;
@@ -607,15 +670,35 @@ function onCloudReady(force){
 // Hider merges Seeker's authoritative state into G (handles offline Seeker rides, questions, traps, curses, pause)
 function mergeSeekerIntoHider(sdoc){
   if(ROLE!=='H'||!G||!sdoc||sdoc.gid!==(G.gid||G.hideStart))return;
+  const st0LL=startStation().ll;
+  const sRev=sdoc.rev||0;
+  // Reject stale lower-revision Seeker docs (e.g. from an old device after a 4-day pause when MQTT dropped `seeker`)
+  // and immediately re-publish `pub` with `seekerSnap` so the stale Seeker device catches up!
+  if((G.seekerRev||0)>0&&sRev<(G.seekerRev||0)){
+    cloudPushHider(G,true);
+    return;
+  }
+  // Guard pre-v47 games where G.seekerRev wasn't saved yet: block a blank rev<=2 King's Cross doc from clobbering an active Seeker away from start
+  if(!(G.seekerRev||0)&&G.phase==='seek'&&G.p?.S?.pos&&km(G.p.S.pos,st0LL)>1&&sRev<=2&&!(sdoc.trains>0)&&!sdoc.trip&&sdoc.pos&&km(sdoc.pos,st0LL)<0.2){
+    if(!G.seekerSnap)G.seekerSnap=buildSeekerSnap(G);
+    save(true);
+    return;
+  }
   let hChanged=false;
+  if(sRev>(G.seekerRev||0)){G.seekerRev=sRev;hChanged=true}
   if(sdoc.sAuth?.pubJwk&&!G.seekerKey&&(sdoc.sAuth.createdAt||0)>=(G.seekerResetAt||0)){
     G.seekerKey={pubJwk:minimalPubJwk(sdoc.sAuth.pubJwk)};
     hChanged=true;
   }
+  const nextSnap=snapshotFromSeekerDoc(sdoc);
+  if(nextSnap&&(!G.seekerSnap||nextSnap.rev>=(G.seekerSnap.rev||0))){
+    const prevPos=G.seekerSnap?.pos;
+    if(!prevPos||prevPos[0]!==nextSnap.pos[0]||prevPos[1]!==nextSnap.pos[1]||nextSnap.rev>(G.seekerSnap?.rev||0))hChanged=true;
+    G.seekerSnap=nextSnap;
+  }
   const appliedSet=new Set(sdoc.appliedPatches||[]);
   const view=applyPendingPatchesPreview(sdoc,appliedSet,G.patches||[]);
 
-  const st0LL=startStation().ll;
   G.p.S={pos:view.pos||st0LL,from:view.from||null,arrived:view.arrived||0,trip:view.trip||null,res:view.res||[]};
   G.trains=Math.max(G.trains||0,view.trains||0);
   G.jam=view.jam||0;
@@ -794,7 +877,7 @@ function start(){
     p:{H:p(),S:p()},pending:null,handledReqs:[],checkedTrapTrips:[],count:{},penalty:0,
     hand:[],deck:newDeck(),discard:[],max:6,curses:[],banned:[],vetoed:[],traps:[],sprungTrapIds:[],
     trapMins:0,curseMins:0,jam:0,draw:null,drawQueue:[],therm:null,photos:[],clues:[],
-    moveReveals:[],log:[],asked:0,trains:0,bonus:0,curse:0,over:0,seekerKey:null,seekerResetAt:0,patches:[]
+    moveReveals:[],log:[],asked:0,trains:0,bonus:0,curse:0,over:0,seekerKey:null,seekerResetAt:0,seekerRev:0,seekerSnap:null,patches:[]
   };
   board=sel=peek=boardAt=null;marks.clearLayers();drawn=0;
   if(typeof syncMapMode==='function')syncMapMode(true);
@@ -2726,9 +2809,10 @@ function finishPause(atMs){
     else if(c.retryAt&&atMs>=c.retryAt)c.retryAt=0;
   }
   G.paused=atMs;G.pausing=0;G.pauseReq=null;G.hPauseIntent=null;
+  if(!G.seekerSnap&&G.p?.S?.pos)G.seekerSnap=buildSeekerSnap(G);
   sel=board=null;map.closePopup();highlight();preview.clearLayers();
   log(`Game paused (${uk(atMs)}). All clocks and timers are frozen.`);
-  save();syncLobby();render();
+  save(true);syncLobby();render();
 }
 function doPause(now,fromSeekerAgree){
   if(ROLE!=='H'||!G||G.over||G.paused||G.pausing)return;
@@ -2739,7 +2823,14 @@ function doPause(now,fromSeekerAgree){
   if(nsH)waiting.push({who:'H',stop:nsH});
   const sTr=G.p.S?.trip;
   if(sTr&&!sTr.walk){
-    if(!fromSeekerAgree)(G.patches||=[]).push({pid:'pc'+now.toString(36),type:'pauseCut',at:now});
+    const pcPid='pc'+now.toString(36);
+    if(!fromSeekerAgree){
+      (G.patches||=[]).push({pid:pcPid,type:'pauseCut',at:now});
+      if(G.seekerSnap){
+        prepareSeekerTripForPause(G.seekerSnap,now);
+        G.seekerSnap.appliedPatches=[...(G.seekerSnap.appliedPatches||[]),pcPid].slice(-30);
+      }
+    }
     const nsS=prepareTransitForPause('S',now);
     if(nsS)waiting.push({who:'S',stop:nsS});
   }
@@ -2789,10 +2880,17 @@ function doResume(now){
       });
     }
   }
-  (G.patches||=[]).push({pid:'sh'+now.toString(36),type:'shift',dt,now});
+  const shPatch={pid:'sh'+now.toString(36),type:'shift',dt,now};
+  (G.patches||=[]).push(shPatch);
+  if(G.seekerSnap){
+    applyPatchesToSeekerDoc(G.seekerSnap,[shPatch]);
+  }else if(G.p?.S?.pos){
+    G.seekerSnap=buildSeekerSnap(G);
+    if(G.seekerSnap)G.seekerSnap.appliedPatches=[shPatch.pid];
+  }
   board=sel=boardAt=null;
   log(`Game resumed by mutual agreement after ${durText(dt)}.`);
-  save();syncLobby();render();
+  save(true);syncLobby();render();
 }
 function sendPauseIntent(kind){
   if(!G||G.over||G.pausing)return;
@@ -3707,6 +3805,7 @@ if(ROLE==='H'){
         if(!G.drawQueue)G.drawQueue=[];
         if(!G.patches)G.patches=[];
         if(!G.moveReveals)G.moveReveals=[];
+        if(!G.seekerSnap&&G.p?.S?.pos)G.seekerSnap=buildSeekerSnap(G);
         if(!HIDER_PIN&&hasWebCrypto)ensureHiderPin(true);
         const migratedLocal=typeof migrateLegacyCurses==='function'&&migrateLegacyCurses(G);
         repairHidingZone();

@@ -477,9 +477,10 @@ async function claimSeekerWithPin(pinInput,opts={}){
   }
   if(PUB&&(!SDOC||SDOC.gid!==PUB.gid))SDOC=makeSeekerDoc(PUB.gid);
   if(SDOC){
+    if(PUB?.seekerSnap?.pos&&(PUB.seekerSnap.rev||0)>(SDOC.rev||0)&&typeof adoptSeekerSnap==='function')adoptSeekerSnap(SDOC,PUB.seekerSnap);
     if(seekerAuth)SDOC.sAuth=seekerAuth;
     if(PUB&&typeof applyPatchesToSeekerDoc==='function')applyPatchesToSeekerDoc(SDOC,PUB.patches);
-    SDOC.rev=(SDOC.rev||0)+1;
+    SDOC.rev=Math.max(SDOC.rev||0,PUB?.seekerRev||0,PUB?.seekerSnap?.rev||0)+1;
     SDOC.updatedAt=utcNow();
     if(typeof persistSeekerCache==='function')persistSeekerCache();
     G=typeof buildSeekerG==='function'?buildSeekerG():G;
@@ -509,7 +510,7 @@ async function unlockSeekerWithPin(pinInput,authOverride,opts={}){
     if(!opts.silent){seekerPinErr='Enter your Seeker PIN, Master Recovery Key, or HSREC code.';if(typeof render==='function')render(true)}
     return false;
   }
-  const auth=authOverride||pendingSeekerAuth||SDOC?.sAuth||null;
+  const auth=authOverride||pendingSeekerAuth||SDOC?.sAuth||PUB?.seekerSnap?.sAuth||null;
   if(!auth){
     if(!parsedRec&&rawIn.length>32){
       saveMasterKey(rawIn);
@@ -566,10 +567,12 @@ async function unlockSeekerWithPin(pinInput,authOverride,opts={}){
       SDOC=makeSeekerDoc(PUB.gid);
     }
     if(SDOC){
+      if(PUB?.seekerSnap?.pos&&(PUB.seekerSnap.rev||0)>(SDOC.rev||0)&&typeof adoptSeekerSnap==='function')adoptSeekerSnap(SDOC,PUB.seekerSnap);
       SDOC.sAuth=auth;
       if(PUB&&typeof applyPatchesToSeekerDoc==='function')applyPatchesToSeekerDoc(SDOC,PUB.patches);
       if(typeof persistSeekerCache==='function')persistSeekerCache();
       G=typeof buildSeekerG==='function'?buildSeekerG():G;
+      if(!adopt&&PUB?.seekerSnap)cloudPushSeeker(SDOC,true);
       if(MASTER_KEY&&!auth.rec)rewrapSeekerAuthMaster();
     }
     updatePinBtn();
@@ -700,10 +703,12 @@ async function handleIncomingSeekerSlot(sdoc){
 function checkSeekerCloudUpgrade(){
   if(ROLE!=='S'||!PUB||PUB.cleared||!cloudChecked)return;
   if(seekerClaimed||seekerLocked)return;
-  if(PUB.seekerPubJwk||pendingSeekerAuth){
+  const knownAuth=pendingSeekerAuth||PUB.seekerSnap?.sAuth||null;
+  if(PUB.seekerPubJwk||knownAuth){
+    if(knownAuth&&!pendingSeekerAuth)pendingSeekerAuth=knownAuth;
     seekerLocked=true;
-    if(SEEKER_PIN&&pendingSeekerAuth)unlockSeekerWithPin(SEEKER_PIN,pendingSeekerAuth,{silent:true});
-    else if(MASTER_KEY&&pendingSeekerAuth?.rec&&!isManualLocked())unlockSeekerWithPin(MASTER_KEY,pendingSeekerAuth,{silent:true});
+    if(SEEKER_PIN&&knownAuth)unlockSeekerWithPin(SEEKER_PIN,knownAuth,{silent:true});
+    else if(MASTER_KEY&&knownAuth?.rec&&!isManualLocked())unlockSeekerWithPin(MASTER_KEY,knownAuth,{silent:true});
     else{updatePinBtn();if(typeof render==='function')render(true)}
     return;
   }
@@ -856,6 +861,44 @@ function resetSeekerLockByHider(){
   save(true);
   if(typeof render==='function')render(true);
 }
+function restoreSeekerPositionByHider(){
+  if(ROLE!=='H'||!G||G.over)return;
+  const raw=(window.prompt('Restore Seeker location after a pause/sync glitch.\nEnter a station/port name or code (e.g. MAN, Edinburgh, Zürich HB) or lat, lon:')||'').trim();
+  if(!raw)return;
+  let pos=null, label='';
+  const llMatch=raw.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
+  if(llMatch){
+    const lat=+llMatch[1], lon=+llMatch[2];
+    if(Number.isFinite(lat)&&Number.isFinite(lon)&&Math.abs(lat)<=90&&Math.abs(lon)<=180){
+      pos=[+lat.toFixed(5),+lon.toFixed(5)];
+      label=`${pos[0].toFixed(4)}, ${pos[1].toFixed(4)}`;
+    }
+  }
+  if(!pos){
+    const q=raw.toLowerCase();
+    const sts=typeof activeStations==='function'?activeStations():[];
+    const pts=typeof activePorts==='function'?activePorts():[];
+    const hubs=typeof TRANSIT_HUBS!=='undefined'&&!(typeof isCH==='function'&&isCH())?TRANSIT_HUBS:[];
+    const all=[...sts,...pts,...hubs];
+    const hit=all.find(x=>x.c&&x.c.toLowerCase()===q)||all.find(x=>x.n&&x.n.toLowerCase()===q)||all.find(x=>x.n&&x.n.toLowerCase().includes(q));
+    if(hit?.ll){pos=roundLL(hit.ll);label=hit.n}
+  }
+  if(!pos){window.alert('No matching station, port, or coordinates found for “'+raw+'”.');return}
+  if(!window.confirm(`Move Seeker back to ${label} (${pos[0]}, ${pos[1]})? This will be logged publicly for both players.`))return;
+  const now=utcNow(), pid='rs'+now.toString(36);
+  G.p.S={pos,from:null,arrived:now,trip:null,res:[]};
+  const snap=buildSeekerSnap(G)||{rev:G.seekerRev||1,appliedPatches:[]};
+  snap.pos=pos;snap.from=null;snap.walkFrom=null;snap.arrived=now;snap.trip=null;snap.res=[];
+  snap.appliedPatches=[...(snap.appliedPatches||[]),pid].slice(-30);
+  snap.rev=Math.max(snap.rev||1,G.seekerRev||1)+1;
+  snap.updatedAt=now;
+  G.seekerRev=snap.rev;
+  G.seekerSnap=snap;
+  (G.patches||=[]).push({pid,type:'relocateSeeker',pos,name:label,at:now});
+  log(`Hider restored Seeker location to ${label} (sync recovery).`,false);
+  save(true);
+  if(typeof render==='function')render(true);
+}
 function forceResetLockedRoom(){
   if(ROLE!=='H'||!ROOM)return;
   if(!window.confirm(`Emergency reset room ${ROOM}? This PERMANENTLY erases the old encrypted game in room ${ROOM} so you can host a fresh game with a new PIN.`))return;
@@ -946,6 +989,7 @@ function openPinDialog(){
       <div class="dice-act">
         <button id="saveNewPin" class="btn-s">Save new PIN</button>
         ${isH&&G&&G.seekerKey?'<button id="resetSeekerPinBtn">Reset Seeker PIN lock</button>':''}
+        ${isH&&G&&!G.over?'<button id="restoreSeekerPosBtn">Restore Seeker location</button>':''}
         ${G?'<button id="lockDevBtn">Lock this device</button>':''}
         <button id="pinClose">Close</button>
       </div>
@@ -976,6 +1020,7 @@ function openPinDialog(){
       setTimeout(()=>{if(d.open)drawDlg()},700);
     };
     if($('resetSeekerPinBtn'))$('resetSeekerPinBtn').onclick=()=>{resetSeekerLockByHider();if(d.open)drawDlg()};
+    if($('restoreSeekerPosBtn'))$('restoreSeekerPosBtn').onclick=()=>{d.close();restoreSeekerPositionByHider()};
     $('saveNewPin').onclick=async()=>{
       const np=cleanPin($('newPinInput').value);
       if(np.length<4){$('pinDlgMsg').textContent='PIN must be at least 4 characters.';return}
@@ -1114,6 +1159,55 @@ function compactRes(list){
   });
 }
 
+// Compact Seeker state backup mirrored in both `pub` and `hider` so long multi-day pauses
+// (when public MQTT brokers expire retained `seeker` topics) NEVER reset Seeker to King's Cross!
+function buildSeekerSnap(g){
+  if(!g)return null;
+  const s=g.seekerSnap;
+  if(s&&Array.isArray(s.pos)){
+    return{
+      rev:Math.max(s.rev||1,g.seekerRev||0),
+      updatedAt:s.updatedAt||g.updatedAt||utcNow(),
+      pos:roundLL(s.pos),
+      from:roundLL(s.from)||null,
+      walkFrom:roundLL(s.walkFrom)||null,
+      arrived:s.arrived||0,
+      trip:compactTrip(s.trip),
+      res:compactRes(s.res),
+      trains:s.trains||g.trains||0,
+      jam:s.jam||0,
+      therm:s.therm?{...s.therm,start:roundLL(s.therm.start)}:null,
+      curseOps:s.curseOps||{},
+      completedRails:(s.completedRails||[]).slice(-10),
+      sprungTraps:(s.sprungTraps||[]).slice(-15),
+      recentWalks:(s.recentWalks||[]).slice(-10),
+      appliedPatches:(s.appliedPatches||[]).slice(-30),
+      sAuth:s.sAuth||null
+    };
+  }
+  const pS=g.p?.S;
+  if(!pS||!Array.isArray(pS.pos))return null;
+  return{
+    rev:Math.max(1,g.seekerRev||0),
+    updatedAt:g.updatedAt||utcNow(),
+    pos:roundLL(pS.pos),
+    from:roundLL(pS.from)||null,
+    walkFrom:roundLL(pS.walkFrom)||null,
+    arrived:pS.arrived||0,
+    trip:compactTrip(pS.trip),
+    res:compactRes(pS.res),
+    trains:g.trains||0,
+    jam:g.jam||0,
+    therm:g.therm?{...g.therm,start:roundLL(g.therm.start)}:null,
+    curseOps:{},
+    completedRails:[],
+    sprungTraps:[],
+    recentWalks:[],
+    appliedPatches:[],
+    sAuth:null
+  };
+}
+
 // Build public view (NO Hider secrets, NO base64 photos)
 function buildPubDoc(g){
   if(!g)return{cleared:true,ts:utcNow(),by:CLIENT_ID};
@@ -1189,6 +1283,8 @@ function buildPubDoc(g){
     over:g.over||0,
     seekerPubJwk:g.seekerKey?.pubJwk||null,
     seekerResetAt:g.seekerResetAt||0,
+    seekerRev:g.seekerRev||g.seekerSnap?.rev||0,
+    seekerSnap:buildSeekerSnap(g),
     photoCount:(g.photos||[]).length
   };
 }
@@ -1276,8 +1372,13 @@ function buildHiderDoc(g){
     free:!!g.free,
     pay:g.pay||null,
     last:roundLL(g.last)||null,
+    pS:g.p?.S?{pos:roundLL(g.p.S.pos),from:roundLL(g.p.S.from)||null,arrived:g.p.S.arrived||0,trip:compactTrip(g.p.S.trip),res:compactRes(g.p.S.res)}:null,
+    jam:g.jam||0,
+    therm:g.therm?{...g.therm,start:roundLL(g.therm.start)}:null,
     seekerKey:g.seekerKey||null,
     seekerResetAt:g.seekerResetAt||0,
+    seekerRev:g.seekerRev||g.seekerSnap?.rev||0,
+    seekerSnap:buildSeekerSnap(g),
     patches:(g.patches||[]).slice(-20)
   };
 }
