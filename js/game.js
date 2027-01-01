@@ -3435,8 +3435,7 @@ function render(forceDom){
   }
   const hider=ROLE==='H', p=me, mine=!G.paused&&!G.pausing&&ROLE===active(), q=G.pending, off=G.paused||G.pausing||q||p.trip?'disabled':'';
   const pinBox=pinBanner?`<div class="pin-banner"><p style="margin:0 0 6px">${pinBanner}</p><div class="q" style="margin:0"><button data-do="copypin">Copy PIN</button><button data-do="dismisspin">Dismiss</button></div></div>`:'';
-  const jpStTag=isJP()&&typeof JP_STATIONS!=='undefined'?` · <span class="mono">${JP_STATIONS.length>=3000?JP_STATIONS.length.toLocaleString()+' JP stations':(typeof jpStationsLoading!=='undefined'&&jpStationsLoading?'Loading ~9,000 JP stations…':JP_STATIONS.length+' JP stations')}</span>`:'';
-  let h=`<p class="mut">${isJP()?'Japan time':isCH()?'Swiss time':'UTC time'} <span id="ukTime" class="mono"></span><span id="utcSync"></span>${jpStTag}${G.pausedTotal?` · Total paused ${durText(G.pausedTotal)}`:''}</p>`+pinBox+pauseBanner()+`<h2>${hider?'Hider':'Seeker'}</h2>`;
+  let h=`<p class="mut">${isJP()?'Japan time':isCH()?'Swiss time':'UTC time'} <span id="ukTime" class="mono"></span><span id="utcSync"></span>${G.pausedTotal?` · Total paused ${durText(G.pausedTotal)}`:''}</p>`+pinBox+pauseBanner()+`<h2>${hider?'Hider':'Seeker'}</h2>`;
   if(G.over){
     const nextR=(G.round||1)+1, newRole=hider?'Seeker':'Hider';
     const pSw=hider?G.partnerRematch:G.rematch;

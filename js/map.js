@@ -230,13 +230,11 @@ function showStations(){
     renderJpViewportStations();
     if(z>=6.5)jpShinkansenStationsLayer.addTo(map);else jpShinkansenStationsLayer.remove();
     if(z>=10&&typeof ensureJpStationsNear==='function'){const c=map.getCenter();ensureJpStationsNear([c.lat,c.lng])}
-  }else{
-    jpShinkansenStationsLayer.remove();
   }else if(ch){
-    gbAllStations.remove();jpAllStations.remove();
+    gbAllStations.remove();jpAllStations.remove();jpShinkansenStationsLayer.remove();
     if(z>=9)chAllStations.addTo(map);else chAllStations.remove();
   }else{
-    chAllStations.remove();jpAllStations.remove();
+    chAllStations.remove();jpAllStations.remove();jpShinkansenStationsLayer.remove();
     if(z>=9)gbAllStations.addTo(map);else gbAllStations.remove();
   }
 }
@@ -247,12 +245,13 @@ function syncMapMode(forceCenter){
   gbHubsLayer.remove();gbPortsLayer.remove();
   chHubsLayer.remove();chPortsLayer.remove();
   jpHubsLayer.remove();jpPortsLayer.remove();jpShinkansenLayer.remove();jpShinkansenStationsLayer.remove();
+  if(m!=='JP'&&jpShkLegendAdded){
+    jpShkLegendCtl.remove();jpShkLegendAdded=false;
+  }
   if(m==='JP'){
     jpShinkansenLayer.addTo(map);jpShinkansenStationsLayer.addTo(map);jpHubsLayer.addTo(map);jpPortsLayer.addTo(allPorts);
     if(!jpShkLegendAdded){jpShkLegendCtl.addTo(map);jpShkLegendAdded=true}
     if(typeof ensureAllJpStations==='function')ensureAllJpStations();
-  }else if(jpShkLegendAdded){
-    jpShkLegendCtl.remove();jpShkLegendAdded=false;
   }else if(m==='CH'){
     chHubsLayer.addTo(map);chPortsLayer.addTo(allPorts);
     if(typeof ensureAllChStations==='function')ensureAllChStations();
