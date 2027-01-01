@@ -1307,6 +1307,7 @@ async function departuresAt(ll,kind,at){
     }
     list=[...new Map(list.map(t=>[t.tripId,t])).values()].sort((a,b)=>Date.parse(a.place.departure)-Date.parse(b.place.departure));
   }
+  if(isJP()&&typeof jpEnglishizeTrip==='function')list.forEach(jpEnglishizeTrip);
   if(kind==='tube')for(const t of list)if(t.place)addMetro(metroCache,[t.place.lat,t.place.lon],t.place.name);
   if(kind==='ferry')for(const t of list)if(t.place)addPort(portCache,[t.place.lat,t.place.lon],t.place.name);
   return list.slice(0,18);
@@ -1553,7 +1554,7 @@ function timed(geom,anchors){
   return out;
 }
 const trip=async id=>/^(osm|pub):/.test(String(id||''))?[]:(await json(`${activeApi()}/trip?tripId=${encodeURIComponent(id)}`)).legs;
-const anchor=(s,t)=>({ll:[s.lat,s.lon],t:Date.parse(t),name:s.name});
+const anchor=(s,t)=>({ll:[s.lat,s.lon],t:Date.parse(t),name:isJP()&&typeof jpTranslateStation==='function'?jpTranslateStation(s.name,[s.lat,s.lon]):s.name,rawName:s.rawName||s.name});
 async function ride(i){
   const who=ROLE, p=G.p[who], game=G, {t,dep,stops,kind}=sel;
   if(!p||p.trip||dep<utcNow())return;
@@ -1612,7 +1613,7 @@ async function refresh(tr,who){
     const legs=await trip(tr.id);
     if(!tr.geom?.length)tr.geom=legs.flatMap(l=>decode(l.legGeometry));
     const now=legs.flatMap(l=>[l.from,...(l.intermediateStops||[]),l.to]);
-    tr.anchors.forEach((a,i)=>{const s=now.find(c=>c.name===a.name), t=s&&Date.parse(i?s.arrival:s.departure);if(t)a.t=t});
+    tr.anchors.forEach((a,i)=>{const s=now.find(c=>c.name===a.name||(a.rawName&&c.name===a.rawName)||(c.lat!=null&&a.ll&&km([c.lat,c.lon],a.ll)<=0.4)), t=s&&Date.parse(i?s.arrival:s.departure);if(t)a.t=t});
     if(tr.anchors[0]?.t)tr.dep=tr.anchors[0].t;
     tr.path=tr.geom?.length?[...tr.lead,...timed(tr.geom,tr.anchors)]:[...tr.lead,...tr.anchors];
     if(who==='S'&&ROLE==='S')seekerMutate(null,null,{noRender:true});
@@ -2119,7 +2120,7 @@ async function offer(to,dest){
       };
     }
     for(const{t,stop}of ferries){
-      const op=t.routeShortName||t.agencyName||'Ferry';
+      const op=isJP()&&typeof jpTranslateService==='function'?(jpTranslateService(t.routeShortName||'')||jpTranslateAgency(t.agencyName||'')||'Ferry'):(t.routeShortName||t.agencyName||'Ferry');
       addRow(`Ferry (${op})`,`${hm(Date.parse(t.place.departure))}–${hm(Date.parse(stop.arrival))}`,()=>{
         if(!G||G.p[who].trip||!canAct(who))return;choose(t,'ferry');const i=sel.stops.findIndex(x=>x.name===stop.name);map.closePopup();if(i>=0)ride(i);
       });
@@ -2151,7 +2152,7 @@ async function offer(to,dest){
     }
     for(const it of ok){
       const hasFerry=it.legs.some(l=>l.mode==='FERRY');
-      const modes=it.legs.filter(l=>l.mode==='BUS'||l.mode==='FERRY').map(l=>(l.mode==='FERRY'?'Ferry':'Bus')+(l.routeShortName?' '+l.routeShortName:'')).join(' → ');
+      const modes=it.legs.filter(l=>l.mode==='BUS'||l.mode==='FERRY').map(l=>{const rn=isJP()&&typeof jpTranslateService==='function'?jpTranslateService(l.routeShortName||''):(l.routeShortName||'');return(l.mode==='FERRY'?'Ferry':'Bus')+(rn?' '+rn:'')}).join(' → ');
       addRow(modes||(hasFerry?'Ferry':'Bus'),`${hm(Date.parse(it.startTime))}–${hm(Date.parse(it.endTime))}`,async()=>{
         if(!G||G.p[who].trip||!canAct(who)||Date.parse(it.endTime)<utcNow())return;
         if(who==='S'&&!(await checkJammedDoor(modes||'transit'))){map.closePopup();return}

@@ -596,57 +596,359 @@ function jpShinkansenLinesForStation(st){
   const near=st.ll?jpShinkansenStationAt(st.ll):null;
   return near?near.lines:[];
 }
-// Universal Shinkansen detector for departure boards, popups, active rides & bookings
-// Works for Published JP, Transitous/MOTIS (HIGHSPEED_RAIL), and ODPT!
-const JP_SHINKANSEN_SERVICES=[
-  [/\bnozomi\b|\bhikari\b|\bkodama\b|tokaido/i,'tokaido'],
-  [/\bmizuho\b|\bsakura\b|sanyo/i,'sanyo'],
-  [/\btsubame\b|kyushu(?!.*nishi)/i,'kyushu'],
-  [/\bkamome\b|nishi[-\s]?kyushu/i,'nishikyushu'],
-  [/\bhayabusa\b|\bhayate\b|\byamabiko\b|\bnasuno\b|tohoku/i,'tohoku'],
-  [/hokkaido\s+shinkansen/i,'hokkaido'],
-  [/\btoki\b|\btanigawa\b|joetsu|gala/i,'joetsu'],
-  [/\bkagayaki\b|\bhakutaka\b|\basama\b|\btsurugi\b|hokuriku/i,'hokuriku'],
-  [/\btsubasa\b|yamagata/i,'yamagata'],
-  [/\bkomachi\b|akita/i,'akita'],
-  [/hakata[-\s]?minami/i,'hakataminami']
+// =========================================================================
+// Japanese -> English Transit Name & Station Translator (0-latency, 9,000+ stations)
+// =========================================================================
+const HAS_JP_RE=/[\u3040-\u30ff\u4e00-\u9faf]/;
+const JP_KANJI_TO_EN={
+  // All 120 Shinkansen stations + major national rail/metro termini
+  '東京':'Tokyo','品川':'Shinagawa','新横浜':'Shin-Yokohama','小田原':'Odawara','熱海':'Atami','三島':'Mishima',
+  '新富士':'Shin-Fuji','静岡':'Shizuoka','掛川':'Kakegawa','浜松':'Hamamatsu','豊橋':'Toyohashi','三河安城':'Mikawa-Anjo',
+  '名古屋':'Nagoya','岐阜羽島':'Gifu-Hashima','米原':'Maibara','京都':'Kyoto','新大阪':'Shin-Osaka',
+  '新神戸':'Shin-Kobe','西明石':'Nishi-Akashi','姫路':'Himeji','相生':'Aioi','岡山':'Okayama','新倉敷':'Shin-Kurashiki',
+  '福山':'Fukuyama','新尾道':'Shin-Onomichi','三原':'Mihara','東広島':'Higashi-Hiroshima','広島':'Hiroshima',
+  '新岩国':'Shin-Iwakuni','徳山':'Tokuyama','新山口':'Shin-Yamaguchi','厚狭':'Asa','新下関':'Shin-Shimonoseki',
+  '小倉':'Kokura','博多':'Hakata','博多南':'Hakata-Minami',
+  '新鳥栖':'Shin-Tosu','久留米':'Kurume','筑後船小屋':'Chikugo-Funagoya','新大牟田':'Shin-Omuta','新玉名':'Shin-Tamana',
+  '熊本':'Kumamoto','新八代':'Shin-Yatsushiro','新水俣':'Shin-Minamata','出水':'Izumi','川内':'Sendai (Kagoshima)','鹿児島中央':'Kagoshima-Chuo',
+  '武雄温泉':'Takeo-Onsen','嬉野温泉':'Ureshino-Onsen','新大村':'Shin-Omura','諫早':'Isahaya','長崎':'Nagasaki',
+  '上野':'Ueno','大宮':'Omiya','小山':'Oyama','宇都宮':'Utsunomiya','那須塩原':'Nasushiobara','新白河':'Shin-Shirakawa',
+  '郡山':'Koriyama','福島':'Fukushima','白石蔵王':'Shiroishi-Zao','仙台':'Sendai','古川':'Furukawa','くりこま高原':'Kurikoma-Kogen',
+  '一ノ関':'Ichinoseki','水沢江刺':'Mizusawa-Esashi','北上':'Kitakami','新花巻':'Shin-Hanamaki','盛岡':'Morioka',
+  'いわて沼宮内':'Iwate-Numakunai','二戸':'Ninohe','八戸':'Hachinohe','七戸十和田':'Shichinohe-Towada','新青森':'Shin-Aomori',
+  '奥津軽いまべつ':'Okutsugaru-Imabetsu','木古内':'Kikonai','新函館北斗':'Shin-Hakodate-Hokuto',
+  '熊谷':'Kumagaya','本庄早稲田':'Honjo-Waseda','高崎':'Takasaki','上毛高原':'Jomo-Kogen','越後湯沢':'Echigo-Yuzawa',
+  'ガーラ湯沢':'Gala-Yuzawa','浦佐':'Urasa','長岡':'Nagaoka','燕三条':'Tsubame-Sanjo','新潟':'Niigata',
+  '安中榛名':'Annaka-Haruna','軽井沢':'Karuizawa','佐久平':'Sakudaira','上田':'Ueda','長野':'Nagano','飯山':'Iiyama',
+  '上越妙高':'Joetsumyoko','糸魚川':'Itoigawa','黒部宇奈月温泉':'Kurobe-Unazukionsen','富山':'Toyama','新高岡':'Shin-Takaoka',
+  '金沢':'Kanazawa','小松':'Komatsu','加賀温泉':'Kagaonsen','芦原温泉':'Awaraonsen','福井':'Fukui','越前たけふ':'Echizen-Takefu','敦賀':'Tsuruga',
+  '米沢':'Yonezawa','高畠':'Takahata','赤湯':'Akayu','かみのやま温泉':'Kaminoyama-Onsen','山形':'Yamagata','天童':'Tendo',
+  'さくらんぼ東根':'Sakuranbo-Higashine','村山':'Murayama','大石田':'Oishida','新庄':'Shinjo',
+  '雫石':'Shizukuishi','田沢湖':'Tazawako','角館':'Kakunodate','大曲':'Omagari','秋田':'Akita',
+  // Major Kansai, Kanto, Chubu, Kyushu, Hokkaido & regional stations/termini
+  '大阪':'Osaka','梅田':'Umeda','大阪梅田':'Osaka-Umeda','東梅田':'Higashi-Umeda','西梅田':'Nishi-Umeda',
+  '難波':'Namba','なんば':'Namba','大阪難波':'Osaka-Namba','天王寺':'Tennoji','京橋':'Kyobashi','鶴橋':'Tsuruhashi',
+  '網干':'Aboshi','野洲':'Yasu','高槻':'Takatsuki','新三田':'Shin-Sanda','三田':'Sanda','宝塚':'Takarazuka','尼崎':'Amagasaki',
+  '西宮':'Nishinomiya','芦屋':'Ashiya','三ノ宮':'Sannomiya','三宮':'Sannomiya','神戸':'Kobe','元町':'Motomachi',
+  '明石':'Akashi','加古川':'Kakogawa','草津':'Kusatsu','大津':'Otsu','彦根':'Hikone','近江今津':'Omi-Imazu','近江塩津':'Omi-Shiotsu',
+  '長浜':'Nagahama','敦賀':'Tsuruga','奈良':'Nara','王寺':'Oji','加茂':'Kamo','木津':'Kizu','宇治':'Uji','和歌山':'Wakayama',
+  '日根野':'Hineno','鳳':'Otori','堺市':'Sakaishi','堺':'Sakai','関西空港':'Kansai Airport','箕面萱野':'Minoh-Kayano',
+  '千里中央':'Senri-Chuo','江坂':'Esaka','なかもず':'Nakamozu','中百舌鳥':'Nakamozu','あびこ':'Abiko','新金岡':'Shinkanaoka',
+  '心斎橋':'Shinsaibashi','本町':'Hommachi','淀屋橋':'Yodoyabashi','動物園前':'Dobutsuen-mae','大国町':'Daikokucho',
+  '西中島南方':'Nishinakajima-Minamigata','東三国':'Higashi-Mikuni','中津':'Nakatsu','昭和町':'Showacho','長居':'Nagai',
+  '大日':'Dainichi','八尾南':'Yaominami','コスモスクエア':'Cosmosquare','長田':'Nagata','住之江公園':'Suminoekoen',
+  '天下茶屋':'Tengachaya','北千里':'Kita-Senri','河原町':'Kawaramachi','京都河原町':'Kyoto-Kawaramachi','嵐山':'Arashiyama',
+  '福知山':'Fukuchiyama','東舞鶴':'Higashi-Maizuru','城崎温泉':'Kinosakionsen','天橋立':'Amanohashidate','白浜':'Shirahama','新宮':'Shingu','紀伊勝浦':'Kii-Katsuura',
+  '新宿':'Shinjuku','渋谷':'Shibuya','池袋':'Ikebukuro','秋葉原':'Akihabara','新橋':'Shimbashi','浜松町':'Hamamatsucho',
+  '浅草':'Asakusa','北千住':'Kita-Senju','大手町':'Otemachi','銀座':'Ginza','六本木':'Roppongi','日暮里':'Nippori',
+  '田端':'Tabata','赤羽':'Akabane','浦和':'Urawa','川口':'Kawaguchi','立川':'Tachikawa','八王子':'Hachioji','高尾':'Takao',
+  '町田':'Machida','吉祥寺':'Kichijoji','中野':'Nakano','荻窪':'Ogikubo','三鷹':'Mitaka','国分寺':'Kokubunji','青梅':'Ome',
+  '横浜':'Yokohama','川崎':'Kawasaki','大船':'Ofuna','藤沢':'Fujisawa','鎌倉':'Kamakura','逗子':'Zushi','横須賀':'Yokosuka',
+  '平塚':'Hiratsuka','国府津':'Kozu','茅ヶ崎':'Chigasaki','千葉':'Chiba','船橋':'Funabashi','津田沼':'Tsudanuma','柏':'Kashiwa',
+  '松戸':'Matsudo','取手':'Toride','土浦':'Tsuchiura','水戸':'Mito','勝田':'Katsuta','いわき':'Iwaki','成田空港':'Narita Airport',
+  '羽田空港':'Haneda Airport','羽田空港第1・第2ターミナル':'Haneda Airport Terminal 1/2','羽田空港第3ターミナル':'Haneda Airport Terminal 3',
+  '前橋':'Maebashi','籠原':'Kagohara','古河':'Koga','日光':'Nikko','甲府':'Kofu','大月':'Otsuki','河口湖':'Kawaguchiko',
+  '松本':'Matsumoto','岐阜':'Gifu','金山':'Kanayama','大垣':'Ogaki','岡崎':'Okazaki','中部国際空港':'Chubu Centrair Airport',
+  '津':'Tsu','四日市':'Yokkaichi','伊勢市':'Iseshi','鳥羽':'Toba','賢島':'Kashikojima','高山':'Takayama',
+  '札幌':'Sapporo','新千歳空港':'New Chitose Airport','小樽':'Otaru','旭川':'Asahikawa','函館':'Hakodate','釧路':'Kushiro',
+  '帯広':'Obihiro','稚内':'Wakkanai','網走':'Abashiri','苫小牧':'Tomakomai','室蘭':'Muroran','手稲':'Teine','千歳':'Chitose',
+  '青森':'Aomori','弘前':'Hirosaki','石巻':'Ishinomaki','会津若松':'Aizu-Wakamatsu','酒田':'Sakata','鶴岡':'Tsuruoka',
+  '鳥取':'Tottori','米子':'Yonago','松江':'Matsue','出雲市':'Izumoshi','倉敷':'Kurashiki','下関':'Shimonoseki','岩国':'Iwakuni','宮島口':'Miyajimaguchi',
+  '高松':'Takamatsu','徳島':'Tokushima','松山':'Matsuyama','高知':'Kochi','坂出':'Sakaide','丸亀':'Marugame','今治':'Imabari','宇和島':'Uwajima',
+  '天神':'Tenjin','西鉄福岡':'Nishitetsu-Fukuoka','鳥栖':'Tosu','佐賀':'Saga','佐世保':'Sasebo','大分':'Oita','別府':'Beppu','由布院':'Yufuin',
+  '宮崎':'Miyazaki','延岡':'Nobeoka','鹿児島':'Kagoshima','指宿':'Ibusuki','門司港':'Mojiko','折尾':'Orio','直方':'Nogata',
+  '那覇空港':'Naha Airport','県庁前':'Kencho-mae','首里':'Shuri','てだこ浦西':'Tedako-Uranishi'
+};
+// Hepburn Hiragana/Katakana -> Romaji fallback for any remaining Kana-only station or train names
+const _JP_KANA_DIGRAPHS={
+  'きゃ':'kya','きゅ':'kyu','きょ':'kyo','しゃ':'sha','しゅ':'shu','しょ':'sho','ちゃ':'cha','ちゅ':'chu','ちょ':'cho',
+  'にゃ':'nya','にゅ':'nyu','にょ':'nyo','ひゃ':'hya','ひゅ':'hyu','ひょ':'hyo','みゃ':'mya','みゅ':'myu','みょ':'myo',
+  'りゃ':'rya','りゅ':'ryu','りょ':'ryo','ぎゃ':'gya','ぎゅ':'gyu','ぎょ':'gyo','じゃ':'ja','じゅ':'ju','じょ':'jo',
+  'びゃ':'bya','びゅ':'byu','びょ':'byo','ぴゃ':'pya','ぴゅ':'pyu','ぴょ':'pyo','ふぁ':'fa','ふぃ':'fi','ふぇ':'fe','ふぉ':'fo',
+  'てぃ':'ti','でぃ':'di','しぇ':'she','ちぇ':'che','じぇ':'je','うぃ':'wi','うぇ':'we','うぉ':'wo','ゔぁ':'va','ゔぃ':'vi','ゔぇ':'ve','ゔぉ':'vo'
+};
+const _JP_KANA_MONO={
+  'あ':'a','い':'i','う':'u','え':'e','お':'o','か':'ka','き':'ki','く':'ku','け':'ke','こ':'ko',
+  'さ':'sa','し':'shi','す':'su','せ':'se','そ':'so','た':'ta','ち':'chi','つ':'tsu','て':'te','と':'to',
+  'な':'na','に':'ni','ぬ':'nu','ね':'ne','の':'no','は':'ha','ひ':'hi','ふ':'fu','へ':'he','ほ':'ho',
+  'ま':'ma','み':'mi','む':'mu','め':'me','も':'mo','や':'ya','ゆ':'yu','よ':'yo',
+  'ら':'ra','り':'ri','る':'ru','れ':'re','ろ':'ro','わ':'wa','ゐ':'i','ゑ':'e','を':'o','ん':'n',
+  'が':'ga','ぎ':'gi','ぐ':'gu','げ':'ge','ご':'go','ざ':'za','じ':'ji','ず':'zu','ぜ':'ze','ぞ':'zo',
+  'だ':'da','ぢ':'ji','づ':'zu','で':'de','ど':'do','ば':'ba','び':'bi','ぶ':'bu','べ':'be','ぼ':'bo',
+  'ぱ':'pa','ぴ':'pi','ぷ':'pu','ぺ':'pe','ぽ':'po','ゔ':'v','ぁ':'a','ぃ':'i','ぅ':'u','ぇ':'e','ぉ':'o','ゃ':'ya','ゅ':'yu','ょ':'yo'
+};
+function jpKanaToRomaji(str){
+  if(!str)return'';
+  // Convert katakana to hiragana first
+  let h='';
+  for(let i=0;i<str.length;i++){
+    const code=str.charCodeAt(i);
+    h+=(code>=0x30A1&&code<=0x30F6)?String.fromCharCode(code-0x60):str[i];
+  }
+  let out='';
+  for(let i=0;i<h.length;i++){
+    const ch=h[i];
+    if(ch==='っ'){
+      const nxt=_JP_KANA_DIGRAPHS[h.slice(i+1,i+3)]||_JP_KANA_MONO[h[i+1]]||'';
+      if(nxt)out+=nxt[0]==='c'?'t':nxt[0];
+      continue;
+    }
+    if(ch==='ー'){
+      const prev=out.at(-1);
+      if(prev&&'aeiou'.includes(prev))out+=prev==='o'?'u':prev;
+      continue;
+    }
+    const dg=_JP_KANA_DIGRAPHS[h.slice(i,i+2)];
+    if(dg){out+=dg;i++;continue}
+    const mo=_JP_KANA_MONO[ch];
+    if(mo!==undefined){out+=mo;continue}
+    out+=ch;
+  }
+  return out.replace(/\b([a-z])/g,(_,c)=>c.toUpperCase());
+}
+const JP_SERVICE_REPL=[
+  // Shinkansen services
+  ['のぞみ','Nozomi '],['ひかり','Hikari '],['こだま','Kodama '],['みずほ','Mizuho '],['さくら','Sakura '],
+  ['つばめ','Tsubame '],['リレーかもめ','Relay Kamome '],['かもめ','Kamome '],['はやぶさ','Hayabusa '],['はやて','Hayate '],
+  ['やまびこ','Yamabiko '],['なすの','Nasuno '],['つばさ','Tsubasa '],['こまち','Komachi '],['ときわ','Tokiwa '],
+  ['とき','Toki '],['たにがわ','Tanigawa '],['かがやき','Kagayaki '],['はくたか','Hakutaka '],['あさま','Asama '],['つるぎ','Tsurugi '],
+  // Major Limited Expresses & Rapid Services
+  ['サンダーバード','Thunderbird '],['はるか','Haruka '],['くろしお','Kuroshio '],['こうのとり','Kounotori '],
+  ['スーパーはくと','Super Hakuto '],['スーパーいなば','Super Inaba '],['スーパーまつかぜ','Super Matsukaze '],['スーパーおき','Super Oki '],
+  ['やくも','Yakumo '],['しおかぜ','Shiokaze '],['いしづち','Ishizuchi '],['南風','Nanpu '],['うずしお','Uzushio '],['あしずり','Ashizuri '],
+  ['ソニック','Sonic '],['みどり','Midori '],['ハウステンボス','Huis Ten Bosch '],['にちりん','Nichirin '],['ゆふいんの森','Yufuin no Mori '],
+  ['ひだ','Hida '],['しなの','Shinano '],['しらさぎ','Shirasagi '],['あずさ','Azusa '],['かいじ','Kaiji '],['富士回遊','Fuji Excursion '],
+  ['ひたち','Hitachi '],['サフィール踊り子','Saphir Odoriko '],['踊り子','Odoriko '],['成田エクスプレス','Narita Express '],
+  ['北斗','Hokuto '],['カムイ','Kamui '],['ライラック','Lilac '],['おおぞら','Ozora '],['とかち','Tokachi '],['宗谷','Soya '],['オホーツク','Okhotsk '],
+  ['いなほ','Inaho '],['しらゆき','Shirayuki '],['つがる','Tsugaru '],['ラピート','Rapi:t '],['サザン','Southern '],
+  ['ひのとり','Hinotori '],['しまかぜ','Shimakaze '],['アーバンライナー','Urban Liner '],['スペーシア','Spacia '],
+  ['スカイライナー','Skyliner '],['ロマンスカー','Romancecar '],['ミュースカイ','μ-SKY '],['はまかぜ','Hamakaze '],
+  ['きのさき','Kinosaki '],['まいづる','Maizuru '],['はしだて','Hashidate '],['らくラクびわこ','Rakuraku Biwako '],['らくラクはりま','Rakuraku Harima '],
+  ['マリンライナー','Marine Liner '],['サンライズ出雲','Sunrise Izumo '],['サンライズ瀬戸','Sunrise Seto '],
+  // Service classes & train types (longest first!)
+  ['大和路快速','Yamatoji Rapid '],['関空快速','Kansai Airport Rapid '],['紀州路快速','Kishuji Rapid '],
+  ['みやこ路快速','Miyakoji Rapid '],['丹波路快速','Tambaji Rapid '],['区間快速','Regional Rapid '],
+  ['直通快速','Direct Rapid '],['通勤快速','Commuter Rapid '],['特別快速','Special Rapid '],['新快速','Special Rapid '],
+  ['通勤特快','Commuter Special Rapid '],['中央特快','Chuo Special Rapid '],['青梅特快','Ome Special Rapid '],['特快','Special Rapid '],
+  ['快速急行','Rapid Express '],['区間急行','Semi-Express '],['通勤急行','Commuter Express '],['準特急','Semi-Ltd Express '],
+  ['快速特急','Limited Express '],['快特','Limited Express '],['特急','Limited Express '],['準急','Semi-Express '],
+  ['急行','Express '],['快速','Rapid '],['各駅停車','Local '],['各停','Local '],['普通','Local '],['ライナー','Liner '],
+  // Common line & mode words
+  ['東海道新幹線','Tokaido Shinkansen '],['山陽新幹線','Sanyo Shinkansen '],['九州新幹線','Kyushu Shinkansen '],
+  ['西九州新幹線','Nishi-Kyushu Shinkansen '],['東北新幹線','Tohoku Shinkansen '],['北海道新幹線','Hokkaido Shinkansen '],
+  ['上越新幹線','Joetsu Shinkansen '],['北陸新幹線','Hokuriku Shinkansen '],['山形新幹線','Yamagata Shinkansen '],['秋田新幹線','Akita Shinkansen '],
+  ['新幹線','Shinkansen '],['御堂筋線','Midosuji Line '],['谷町線','Tanimachi Line '],['四つ橋線','Yotsubashi Line '],
+  ['千日前線','Sennichimae Line '],['堺筋線','Sakaisuji Line '],['長堀鶴見緑地線','Nagahori Tsurumi-ryokuchi Line '],
+  ['今里筋線','Imazatosuji Line '],['大阪環状線','Osaka Loop Line '],['山手線','Yamanote Line '],['中央線','Chuo Line '],
+  ['東海道線','Tokaido Line '],['山陽線','Sanyo Line '],['京浜東北線','Keihin-Tohoku Line '],['総武線','Sobu Line '],
+  ['常磐線','Joban Line '],['横須賀線','Yokosuka Line '],['湘南新宿ライン','Shonan-Shinjuku Line '],['上野東京ライン','Ueno-Tokyo Line '],
+  ['京都線','Kyoto Line '],['神戸線','Kobe Line '],['宝塚線','Takarazuka Line '],['阪和線','Hanwa Line '],['東西線','Tozai Line '],
+  ['銀座線','Ginza Line '],['丸ノ内線','Marunouchi Line '],['日比谷線','Hibiya Line '],['千代田線','Chiyoda Line '],
+  ['有楽町線','Yurakucho Line '],['半蔵門線','Hanzomon Line '],['南北線','Namboku Line '],['副都心線','Fukutoshin Line '],
+  ['浅草線','Asakusa Line '],['三田線','Mita Line '],['新宿線','Shinjuku Line '],['大江戸線','Oedo Line '],
+  ['空港線','Airport Line '],['地下鉄','Subway '],['モノレール','Monorail '],['フェリー','Ferry ']
 ];
+const JP_AGENCY_REPL=[
+  ['西日本旅客鉄道','JR West'],['JR西日本','JR West'],['東海旅客鉄道','JR Central'],['JR東海','JR Central'],
+  ['東日本旅客鉄道','JR East'],['JR東日本','JR East'],['九州旅客鉄道','JR Kyushu'],['JR九州','JR Kyushu'],
+  ['四国旅客鉄道','JR Shikoku'],['JR四国','JR Shikoku'],['北海道旅客鉄道','JR Hokkaido'],['JR北海道','JR Hokkaido'],
+  ['大阪市高速電気軌道','Osaka Metro'],['大阪メトロ','Osaka Metro'],['北大阪急行電鉄','Kita-Osaka Kyuko'],
+  ['東京地下鉄','Tokyo Metro'],['東京メトロ','Tokyo Metro'],['東京都交通局','Toei'],
+  ['京都市交通局','Kyoto Municipal'],['名古屋市交通局','Nagoya Municipal'],['横浜市交通局','Yokohama Municipal'],
+  ['札幌市交通局','Sapporo Municipal'],['福岡市交通局','Fukuoka Subway'],['仙台市交通局','Sendai Subway'],
+  ['近畿日本鉄道','Kintetsu'],['阪急電鉄','Hankyu'],['阪神電気鉄道','Hanshin'],['南海電気鉄道','Nankai'],
+  ['京阪電気鉄道','Keihan'],['名古屋鉄道','Meitetsu'],['小田急電鉄','Odakyu'],['京王電鉄','Keio'],
+  ['東急電鉄','Tokyu'],['東武鉄道','Tobu'],['西武鉄道','Seibu'],['京成電鉄','Keisei'],
+  ['京浜急行電鉄','Keikyu'],['相模鉄道','Sotetsu'],['西日本鉄道','Nishitetsu'],['首都圏新都市鉄道','Tsukuba Express']
+];
+function jpTranslateStation(name,ll){
+  if(!name)return'';
+  const raw=String(name).trim();
+  if(!HAS_JP_RE.test(raw))return raw;
+  const clean=raw.replace(/(?:鉄道|地下鉄|JR)?駅$/,'').replace(/^JR(?=[一-龥ぁ-んァ-ン])/,'').trim();
+  if(JP_KANJI_TO_EN[raw])return JP_KANJI_TO_EN[raw];
+  if(JP_KANJI_TO_EN[clean])return JP_KANJI_TO_EN[clean];
+  // Coordinate lookup against all 9,300+ English/Romaji stations & ports
+  if(ll&&Number.isFinite(ll[0])&&Number.isFinite(ll[1])){
+    if(typeof jpStation==='function'){
+      const st=jpStation(ll);
+      if(st&&!HAS_JP_RE.test(st.n)&&km(ll,st.ll)<=0.45)return st.n;
+    }
+    if(typeof jpPort==='function'){
+      const pt=jpPort(ll);
+      if(pt&&!HAS_JP_RE.test(pt.n)&&km(ll,pt.ll)<=0.6)return pt.n;
+    }
+  }
+  // Handle parenthetical or middot station names e.g. 福岡（天神）
+  const baseOnly=clean.replace(/[（(][^）)]*[）)]/g,'').trim();
+  if(baseOnly&&JP_KANJI_TO_EN[baseOnly])return JP_KANJI_TO_EN[baseOnly];
+  // Pure Hiragana/Katakana fallback (e.g. なかもず -> Nakamozu)
+  if(!/[\u4e00-\u9faf]/.test(clean))return jpKanaToRomaji(clean);
+  return raw;
+}
+function jpTranslateService(name){
+  if(!name)return'';
+  let s=String(name).trim();
+  if(!HAS_JP_RE.test(s))return s;
+  for(const[jp,en]of JP_SERVICE_REPL)if(s.includes(jp))s=s.split(jp).join(' '+en);
+  // Strip trailing 号 after train numbers (e.g. Nozomi 59号 -> Nozomi 59)
+  s=s.replace(/(\d+)\s*号/g,'$1').replace(/号$/,'');
+  // Replace remaining station kanji inside line/service names
+  if(HAS_JP_RE.test(s)){
+    s=s.replace(/([A-Za-z])([A-Z])/g,'$1$2').replace(/線\b|線$/g,' Line');
+    if(JP_KANJI_TO_EN[s.trim()])s=JP_KANJI_TO_EN[s.trim()];
+    else if(!/[\u4e00-\u9faf]/.test(s))s=jpKanaToRomaji(s);
+  }
+  return s.replace(/\s{2,}/g,' ').replace(/([A-Za-z])(\d)/g,'$1 $2').replace(/\s+/g,' ').trim();
+}
+function jpTranslateAgency(name){
+  if(!name)return'';
+  let s=String(name).trim();
+  if(!HAS_JP_RE.test(s))return s;
+  for(const[jp,en]of JP_AGENCY_REPL)if(s.includes(jp))return en;
+  return s;
+}
+// Translates a Transitous/ODPT stopTime object to English in-place (preserving rawName for live refresh matching)
+function jpEnglishizeTrip(t){
+  if(!t||typeof t!=='object')return t;
+  if(t.displayName)t.displayName=jpTranslateService(t.displayName);
+  if(t.routeShortName)t.routeShortName=jpTranslateService(t.routeShortName);
+  if(t.tripShortName)t.tripShortName=jpTranslateService(t.tripShortName);
+  if(t.agencyName)t.agencyName=jpTranslateAgency(t.agencyName);
+  if(t.place){
+    t.place.rawName=t.place.rawName||t.place.name;
+    t.place.name=jpTranslateStation(t.place.name,t.place.lat!=null?[t.place.lat,t.place.lon]:null);
+  }
+  if(Array.isArray(t.nextStops)){
+    for(const st of t.nextStops){
+      st.rawName=st.rawName||st.name;
+      st.name=jpTranslateStation(st.name,st.lat!=null?[st.lat,st.lon]:null);
+    }
+  }
+  if(t.headsign){
+    const lastStop=t.nextStops?.at(-1);
+    const sameAsLast=lastStop&&(t.headsign===lastStop.rawName||t.headsign===lastStop.name);
+    const hLL=sameAsLast&&lastStop.lat!=null?[lastStop.lat,lastStop.lon]:null;
+    const tr=jpTranslateStation(t.headsign,hLL);
+    t.headsign=HAS_JP_RE.test(tr)?jpTranslateService(tr):tr;
+  }
+  return t;
+}
+
+// Universal Shinkansen detector & exact line classifier for departure boards, popups, active rides & bookings.
+// Inspects actual route stops so Sanyo trains departing Shin-Osaka show SANYO (not Tokaido!),
+// Tokaido trains show TOKAIDO, and through-trains show TOKAIDO·SANYO / SANYO·KYUSHU / TOHOKU·HOKKAIDO!
+const JP_SHK_DIRECT_PATTERNS=[
+  [/\btsubame\b|つばめ|kyushu\s+shinkansen|九州新幹線/i,'kyushu'],
+  [/\bkamome\b|かもめ|nishi[-\s]?kyushu|西九州新幹線/i,'nishikyushu'],
+  [/\btsubasa\b|つばさ|yamagata|山形新幹線/i,'yamagata'],
+  [/\bkomachi\b|こまち|akita|秋田新幹線/i,'akita'],
+  [/\btoki\b(?!wa)|\btanigawa\b|とき(?!わ)|たにがわ|joetsu|上越新幹線|gala|ガーラ/i,'joetsu'],
+  [/\bkagayaki\b|\bhakutaka\b|\basama\b|\btsurugi\b|かがやき|はくたか|あさま|つるぎ|hokuriku|北陸新幹線/i,'hokuriku'],
+  [/hakata[-\s]?minami|博多南/i,'hakataminami']
+];
+const JP_SHK_ANY_RE=/shinkansen|新幹線|nozomi|のぞみ|hikari|ひかり|kodama|こだま|mizuho|みずほ|sakura|さくら|tsubame|つばめ|kamome|かもめ|hayabusa|はやぶさ|hayate|はやて|yamabiko|やまびこ|nasuno|なすの|tsubasa|つばさ|komachi|こまち|\btoki\b(?!wa)|とき(?!わ)|tanigawa|たにがわ|kagayaki|かがやき|hakutaka|はくたか|asama|あさま|tsurugi|つるぎ|hakata[-\s]?minami|博多南/i;
+
+// Exclusive interior station sets (excluding boundary junction hubs SOS, HKT, SAM) for unambiguous corridor detection
+const _SHK_EXCL={
+  tokaido:new Set(['TYO','SHG','SYK','ODW','ATM','MSH','SFJ','SZK','KGW','HMM','TYH','MKW','NGO','GHM','MBR','KYO']),
+  sanyo:new Set(['SKB','AKS','HMJ','AIO','OKY','SKR','FKY','SON','MHR','HHM','HIR','SIW','TKYM','SYG','ASA','SSM','KKR']),
+  kyushu:new Set(['STOS','KRM','CFNG','OMT','STMN','KMT','SYT','SMNM','IZMI','SND','KGC']),
+  nishikyushu:new Set(['TKO','URSH','SOMR','ISH','NGS']),
+  tohoku:new Set(['UEN','OMY','OYM','UTM','NSB','SSR','KRYM','FKS','SRZ','SDJ','FRK','KRKM','ICN','MZES','KTK','SHM2','MRK','IWNM','NNH','HCN','SCT']),
+  hokkaido:new Set(['OKIM','KIK','SHK']),
+  joetsu:new Set(['KMG','HNJW','TKSK','JMK','EYZ','GALA','URAS','NGK','TBSJ','NGT']),
+  hokuriku:new Set(['ANKH','KRZ','SKDR','UED','NGN','IYM','JEM','ITG','KURO','TYM','SHT','KNZ','KMT2','KGO','AWR','FKI','EZTK','TSR']),
+  yamagata:new Set(['YNZ','TKHT','AKYU','KMYM','YMG','TND','SKHG','MRYM','OISD','SHJ2']),
+  akita:new Set(['SZKS','TZW','KAK','OMG','AKT']),
+  hakataminami:new Set(['HKMN'])
+};
+function _shkLineObj(id){
+  const ln=JP_SHINKANSEN_LINE_MAP[id];
+  return ln?{line:ln.name,short:ln.short,color:ln.color,bg:ln.color,op:ln.op}:null;
+}
+function _shkDualObj(idA,idB){
+  const a=JP_SHINKANSEN_LINE_MAP[idA], b=JP_SHINKANSEN_LINE_MAP[idB];
+  if(!a||!b)return _shkLineObj(idA)||_shkLineObj(idB);
+  return{
+    line:`${a.name.replace(' Shinkansen','')}–${b.name}`,
+    short:`${a.short}·${b.short}`,
+    color:b.color,
+    bg:`linear-gradient(90deg,${a.color} 0%,${a.color} 48%,${b.color} 52%,${b.color} 100%)`,
+    op:a.op===b.op?a.op:`${a.op} / ${b.op}`
+  };
+}
+function _classifyShkByStops(pts){
+  if(!pts||pts.length<2)return null;
+  const hitExcl={};
+  for(const pt of pts){
+    const st=jpShinkansenStationAt(pt);
+    if(!st)continue;
+    for(const[lid,set]of Object.entries(_SHK_EXCL)){
+      if(set.has(st.c))hitExcl[lid]=(hitExcl[lid]||0)+1;
+    }
+  }
+  // Through-running Shinkansen combinations
+  if(hitExcl.tokaido&&hitExcl.sanyo)return _shkDualObj('tokaido','sanyo');
+  if(hitExcl.sanyo&&hitExcl.kyushu)return _shkDualObj('sanyo','kyushu');
+  if(hitExcl.tohoku&&hitExcl.hokkaido)return _shkDualObj('tohoku','hokkaido');
+  // Mini-Shinkansen / branch lines take priority over Tohoku trunk
+  if(hitExcl.yamagata)return _shkLineObj('yamagata');
+  if(hitExcl.akita)return _shkLineObj('akita');
+  if(hitExcl.hokuriku)return _shkLineObj('hokuriku');
+  if(hitExcl.joetsu)return _shkLineObj('joetsu');
+  if(hitExcl.hakataminami)return _shkLineObj('hakataminami');
+  if(hitExcl.nishikyushu)return _shkLineObj('nishikyushu');
+  if(hitExcl.kyushu)return _shkLineObj('kyushu');
+  if(hitExcl.sanyo)return _shkLineObj('sanyo');
+  if(hitExcl.tokaido)return _shkLineObj('tokaido');
+  if(hitExcl.hokkaido)return _shkLineObj('hokkaido');
+  if(hitExcl.tohoku)return _shkLineObj('tohoku');
+  // Fallback: check midpoint of origin -> destination against polylines (handles 2-stop SOS<->HKT express!)
+  const a=pts[0], b=pts.at(-1), mid=[(a[0]+b[0])/2,(a[1]+b[1])/2];
+  const nearLn=JP_SHINKANSEN_LINES.find(ln=>ln.name===jpNearestShinkansen(mid).name);
+  return nearLn?_shkLineObj(nearLn.id):null;
+}
 function shinkansenMeta(tOrStr,tripId){
   if(typeof tOrStr==='string'){
     const raw=tOrStr, tid=String(tripId||'');
+    if(/relay\s*kamome|リレーかもめ/i.test(raw))return null;
     if(tid.startsWith('pub:JP:')){
       const cid=tid.split(':')[2]||'';
       const cor=typeof JP_RAIL_CORRIDORS!=='undefined'&&JP_RAIL_CORRIDORS.find(x=>x.id===cid);
-      if(cor?.shkLine&&JP_SHINKANSEN_LINE_MAP[cor.shkLine]){
-        const ln=JP_SHINKANSEN_LINE_MAP[cor.shkLine];
-        return{line:ln.name,short:ln.short,color:ln.color,op:ln.op};
-      }
+      if(cor?.shkLine)return _shkLineObj(cor.shkLine);
     }
-    if(!/shinkansen|nozomi|hikari|kodama|mizuho|sakura|tsubame|kamome|hayabusa|hayate|yamabiko|nasuno|tsubasa|komachi|toki|tanigawa|kagayaki|hakutaka|asama|tsurugi|hakata[-\s]?minami/i.test(raw))return null;
-    for(const[re,lid]of JP_SHINKANSEN_SERVICES){
-      if(re.test(raw)){const ln=JP_SHINKANSEN_LINE_MAP[lid];return{line:ln.name,short:ln.short,color:ln.color,op:ln.op}}
-    }
-    return{line:'Shinkansen',short:'SHINKANSEN',color:'#005BAC',op:'JR'};
+    if(!JP_SHK_ANY_RE.test(raw))return null;
+    for(const[re,lid]of JP_SHK_DIRECT_PATTERNS)if(re.test(raw))return _shkLineObj(lid);
+    if(/sanyo|山陽|mizuho|みずほ|sakura|さくら/i.test(raw))return _shkLineObj('sanyo');
+    if(/tokaido|東海道|nozomi|のぞみ|hikari|ひかり|kodama|こだま/i.test(raw))return _shkLineObj('tokaido');
+    if(/hokkaido|北海道/i.test(raw))return _shkLineObj('hokkaido');
+    if(/tohoku|東北|hayabusa|はやぶさ|hayate|はやて|yamabiko|やまびこ|nasuno|なすの/i.test(raw))return _shkLineObj('tohoku');
+    return{line:'Shinkansen',short:'SHINKANSEN',color:'#005BAC',bg:'#005BAC',op:'JR'};
   }
   if(!tOrStr||typeof tOrStr!=='object')return null;
-  if(tOrStr.shkLine&&JP_SHINKANSEN_LINE_MAP[tOrStr.shkLine]){
-    const ln=JP_SHINKANSEN_LINE_MAP[tOrStr.shkLine];
-    return{line:ln.name,short:ln.short,color:ln.color,op:ln.op};
-  }
   const combined=[tOrStr.displayName,tOrStr.routeShortName,tOrStr.tripShortName,tOrStr.headsign,tOrStr.agencyName].filter(Boolean).join(' ');
-  const hit=shinkansenMeta(combined,tOrStr.tripId||tOrStr.id||'');
-  if(hit)return hit;
-  if(tOrStr.mode==='HIGHSPEED_RAIL'||tOrStr.routeType===101){
-    const nearLn=tOrStr.place?.lat!=null?JP_SHINKANSEN_LINES.find(ln=>ln.name===jpNearestShinkansen([tOrStr.place.lat,tOrStr.place.lon]).name):null;
-    const ln=nearLn||JP_SHINKANSEN_LINES[0];
-    return{line:ln.name,short:ln.short,color:ln.color,op:ln.op};
-  }
-  return null;
+  if(/relay\s*kamome|リレーかもめ/i.test(combined))return null;
+  const isShk=!!tOrStr.shkLine||tOrStr.mode==='HIGHSPEED_RAIL'||tOrStr.routeType===101||JP_SHK_ANY_RE.test(combined);
+  if(!isShk)return null;
+  // 1. Check unambiguous branch/mini-Shinkansen service names first
+  for(const[re,lid]of JP_SHK_DIRECT_PATTERNS)if(re.test(combined))return _shkLineObj(lid);
+  // 2. Use actual remaining stops (origin + nextStops or anchors) to distinguish Tokaido vs Sanyo vs Kyushu vs Tohoku vs Hokkaido!
+  const pts=[];
+  if(tOrStr.place?.lat!=null)pts.push([tOrStr.place.lat,tOrStr.place.lon]);
+  if(Array.isArray(tOrStr.nextStops))for(const st of tOrStr.nextStops)if(st?.lat!=null)pts.push([st.lat,st.lon]);
+  if(!pts.length&&Array.isArray(tOrStr.anchors))for(const a of tOrStr.anchors)if(a?.ll)pts.push(a.ll);
+  const byStops=_classifyShkByStops(pts);
+  if(byStops)return byStops;
+  // 3. Fallback to corridor tag or string pattern
+  if(tOrStr.shkLine)return _shkLineObj(tOrStr.shkLine);
+  return shinkansenMeta(combined,tOrStr.tripId||tOrStr.id||'');
 }
 function shinkansenBadgeHtml(meta,compact){
   if(!meta)return'';
   const lbl=compact?`🚅 ${meta.short}`:`🚅 SHINKANSEN · ${meta.short}`;
-  return`<span class="shk-badge" style="background:${meta.color}">${esc(lbl)}</span>`;
+  const bg=meta.bg||meta.color||'#005BAC';
+  return`<span class="shk-badge" style="background:${bg}">${esc(lbl)}</span>`;
 }
 const JP_ALL_SHINKANSEN_POLYS=JP_SHINKANSEN_LINES.map(x=>x.pts);
 function jpNearestShinkansen(ll){
@@ -840,8 +1142,8 @@ async function jpPrefectureLastLetterAt(ll){
 // Fast spatial grid for ALL ~8,500–9,300 Japanese stations + O(N) dedup + IndexedDB/localStorage 30-day cache
 let jpStGrid=null, jpDedupGrid=null;
 let jpStationsLoaded=false, jpStationsLoading=false, jpStationLoadSource='Built-in seed';
-const JP_ST_CACHE_KEY='hideseek6_jp_stations_v2';
-const JP_ST_IDB_NAME='hsgb_jp_stations_db_v2';
+const JP_ST_CACHE_KEY='hideseek6_jp_stations_v3';
+const JP_ST_IDB_NAME='hsgb_jp_stations_db_v3';
 const JP_ST_CACHE_TTL=30*86400000;
 
 function rebuildJpStationGrid(){
@@ -965,9 +1267,9 @@ function parseSerializedJpStations(str){
   });
 }
 async function saveJpStationsCache(srcLabel){
-  const obj={ts:Date.now(),count:JP_STATIONS.length,src:srcLabel||jpStationLoadSource,data:serializeJpStations()};
+  const obj={ts:Date.now(),count:JP_STATIONS.length,src:srcLabel||jpStationLoadSource,data:serializeJpStations(),kmap:JP_KANJI_TO_EN};
   await writeJpIdb(obj);
-  try{localStorage.setItem(JP_ST_CACHE_KEY,JSON.stringify(obj))}catch{}
+  try{localStorage.setItem(JP_ST_CACHE_KEY,JSON.stringify({ts:obj.ts,count:obj.count,src:obj.src,data:obj.data}))}catch{}
 }
 (function restoreCachedJpStationsSync(){
   try{
@@ -975,6 +1277,7 @@ async function saveJpStationsCache(srcLabel){
     if(!raw)return;
     const obj=JSON.parse(raw);
     if(!obj||!obj.ts||Date.now()-obj.ts>JP_ST_CACHE_TTL||typeof obj.data!=='string')return;
+    if(obj.kmap&&typeof obj.kmap==='object')Object.assign(JP_KANJI_TO_EN,obj.kmap);
     const parsed=parseSerializedJpStations(obj.data);
     if(parsed.length>=5000){
       mergeJpStations(parsed);
@@ -993,7 +1296,8 @@ function extractStationsFromPiuccio(data){
     if(!Number.isFinite(lat)||!Number.isFinite(lon))return;
     const romaji=(s.name_romaji||s.romaji||s.en||'').trim();
     const kanji=(s.name_kanji||s.kanji||s.name||'').trim();
-    const name=romaji||kanji;
+    if(kanji&&romaji&&!JP_KANJI_TO_EN[kanji])JP_KANJI_TO_EN[kanji]=romaji;
+    const name=romaji||jpTranslateStation(kanji,[lat,lon]);
     if(!name)return;
     const pCode=Number(s.prefecture??prefFallback);
     const pref=(pCode>=1&&pCode<=47&&JP_PREF_CODE_EN[pCode])?JP_PREF_CODE_EN[pCode]:normalizeJpPrefName(s.prefecture||prefFallback)||jpPrefectureFast([lat,lon]);
@@ -1023,8 +1327,9 @@ function extractStationsFromMlit(data){
       }
     }
     if(!Number.isFinite(lat)||!Number.isFinite(lon))continue;
-    const name=String(props.name_en||props.romaji||props.name||props.N02_005||'').trim();
-    if(!name)continue;
+    const rawN=String(props.name_en||props.romaji||props.name||props.N02_005||'').trim();
+    if(!rawN)continue;
+    const name=jpTranslateStation(rawN,[lat,lon]);
     out.push({c:String(props.code||props.id||props.N02_005c||'').slice(0,12),n:name,ll:[lat,lon],k:jpPrefectureFast([lat,lon])});
   }
   return out;
@@ -1073,6 +1378,7 @@ async function ensureAllJpStations(){
   try{
     const idbObj=await readJpIdb();
     if(idbObj&&idbObj.ts&&Date.now()-idbObj.ts<=JP_ST_CACHE_TTL&&typeof idbObj.data==='string'){
+      if(idbObj.kmap&&typeof idbObj.kmap==='object')Object.assign(JP_KANJI_TO_EN,idbObj.kmap);
       const parsed=parseSerializedJpStations(idbObj.data);
       if(parsed.length>=5000){
         mergeJpStations(parsed);
