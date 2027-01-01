@@ -2775,7 +2775,7 @@ function hiderPanel(){
             :is1k
             ?`<span style="color:var(${turnsOk?'--teal':'--red'})"><b>${turnsOk?'✓':'✗'} Turns: <span class="mono">${traceBuild.turns}/5</span> min</b></span> · <span style="color:var(${distOk?'--teal':'--red'})"><b>${distOk?'✓':'✗'} Length: <span class="mono">${traceBuild.dist.toFixed(2)} km</span></b></span><br><span class="mut">Click along the grey mapped roads to choose your exact path &amp; turns (target 0.85–1.15 km, ≥ 5 turns, no doubling back).</span>`
             :`Selected: <b>${esc(traceBuild.streetName||'street')}</b> (<span class="mono">${traceBuild.dist<1?Math.round(traceBuild.dist*1000)+' m':traceBuild.dist.toFixed(2)+' km'}</span>)<br><span class="mut">Click any grey road on the map to switch streets.</span>`;
-          traceUi+=`<div style="margin:8px 0;padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--surf-2)">
+          traceUi+=`<div style="margin:8px 0;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg)">
             <p style="margin:0 0 6px">${info}</p>
             ${traceBuild.previewUrl?`<img src="${traceBuild.previewUrl}" alt="Trace preview" style="width:100%;max-width:260px;display:block;border:1px solid var(--line);border-radius:4px;margin:4px 0 8px">`:'<p class="mut">Click a road on the map to start tracing…</p>'}
             ${!st.ok&&traceBuild.previewUrl?`<p class="mut" style="color:var(--red);margin:0 0 6px">Cannot send yet: ${esc(st.why)}.</p>`:''}
