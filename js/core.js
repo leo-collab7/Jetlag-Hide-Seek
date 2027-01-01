@@ -145,7 +145,25 @@ const hms=ms=>{const s=Math.max(0,Math.floor(ms/1000));return[s/3600,s/60%60,s%6
 const HIDE=10*3600000, FOUND=.5, API='https://api.transitous.org/api/v6', SAVE='hideseek6';
 const activeApi=()=>(typeof isJP==='function'&&isJP()&&typeof getJpApi==='function'&&getJpApi())||API;
 const hideDurMs=()=>Math.min(HIDE,Math.max(1800000,Number(typeof G!=='undefined'&&G?.hideDur)||HIDE));
-const nowMs=()=>typeof G!=='undefined'&&G?.paused?G.paused:utcNow();
+function gameSpeed(g){
+  const x=g||(typeof G!=='undefined'?G:null);
+  return Math.max(1,Math.min(60,Math.round(Number(x?.speed)||1)));
+}
+function isTimetableOnly(g){
+  const x=g||(typeof G!=='undefined'?G:null);
+  return!!(x&&(x.timetableOnly||(Number(x.speed)||1)>1));
+}
+function gameNow(g){
+  const x=g||(typeof G!=='undefined'?G:null);
+  if(!x)return utcNow();
+  if(x.paused)return x.paused;
+  const spd=gameSpeed(x);
+  if(!x.timetableOnly&&spd===1)return utcNow();
+  const br=x.speedBaseReal||x.hideStart||x.carryStart||x.gid||utcNow();
+  const bg=x.speedBaseGame||br;
+  return Math.round(bg+Math.max(0,utcNow()-br)*spd);
+}
+const nowMs=()=>gameNow();
 const durText=ms=>{
   const s=Math.max(0,Math.floor(ms/1000));
   if(s<60)return s+'s';

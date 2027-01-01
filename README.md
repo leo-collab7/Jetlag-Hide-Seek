@@ -1,3 +1,8 @@
+## v59 — Mutual Speed-Up (1× Live or 2×–60× Timetable-Only)
+* **1× Live runs 100% as normal:** By default every match runs at `1× Live` with real-time departures, live delays, MTA Bus Time / GTFS-RT live feeds, and standard pause/resume.
+* **Mutual Speed-Up (up to 60×):** Either player can click **1× Live** in the top header to propose `2×`, `5×`, `10×`, `15×`, `30×`, `60×`, or any custom speed `1–60×`. Speed only changes once **both Hider and Seeker agree**.
+* **Timetable-Only Mode:** Enabling speed `>1×` switches the match strictly to scheduled timetables (disabling live delay polling and live vehicle feeds) on a drift-free virtual clock synced across devices, while keeping question reply timers on real wall-clock time.
+
 # Hide + Seek: Great Britain
 
 Plain HTML, CSS and JavaScript with no build step.

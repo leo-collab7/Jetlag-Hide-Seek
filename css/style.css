@@ -202,3 +202,13 @@ figure{margin:12px 0}figure img{max-width:100%}
 
 .nyc-bullet{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;font:800 11px/1 Overpass,system-ui,sans-serif;vertical-align:middle;flex:none}
 .nyc-pill{display:inline-block;padding:1px 5px;border-radius:3px;font:800 10px/1.35 "Overpass Mono",monospace;letter-spacing:.03em;vertical-align:middle;white-space:nowrap}
+
+.speed-btn{font-weight:700}
+.speed-fast{border-color:var(--teal);color:var(--teal);background:rgba(0,122,120,.10)}
+.speed-tt{border-color:#7b2cbf;color:#7b2cbf}
+.speed-card{border:1px solid var(--teal);border-left-width:6px;padding:10px;margin:10px 0;background:var(--bg)}
+.speed-card-ask{border-color:var(--amber)}
+.speed-presets{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:10px 0}
+.speed-presets button{padding:7px 4px;font-weight:700}
+.speed-presets button.on{background:var(--teal);border-color:var(--teal);color:#fff}
+.speed-badge{display:inline-block;padding:1px 6px;border-radius:4px;font-size:11px;font-weight:700;background:var(--teal);color:#fff;margin-left:4px;vertical-align:middle}

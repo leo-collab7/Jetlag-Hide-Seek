@@ -85,6 +85,7 @@ function makeSeekerDoc(gid){
     trains:0,jam:0,therm:null,pendingReq:null,voidedReqs:[],
     curseOps:{},completedRails:[],sprungTraps:[],recentWalks:[],appliedPatches:[],
     pauseIntent:null,pauseDeclineTs:0,agreedPauseAt:0,agreedPausing:0,
+    speedIntent:null,speedDeclineTs:0,
     releaseReq:null,rematch:null,
     logS:[]
   };
@@ -192,6 +193,16 @@ function computePauseReq(paused,hIntent,sIntent){
   if(hWants&&sWants)return(hIntent.ts||0)<=(sIntent.ts||0)?'H':'S';
   return null;
 }
+function computeSpeedReq(curSpeed,hIntent,sIntent){
+  const hSpd=hIntent?.speed&&hIntent.speed!==curSpeed?hIntent.speed:0;
+  const sSpd=sIntent?.speed&&sIntent.speed!==curSpeed?sIntent.speed:0;
+  if(!hSpd&&!sSpd)return null;
+  if(hSpd&&sSpd){
+    if(hSpd===sSpd)return{who:'BOTH',speed:hSpd};
+    return(hIntent.ts||0)>=(sIntent.ts||0)?{who:'H',speed:hSpd}:{who:'S',speed:sSpd};
+  }
+  return hSpd?{who:'H',speed:hSpd}:{who:'S',speed:sSpd};
+}
 
 const trapKey=t=>t?.id||`${t?.c}_${t?.at}`;
 function trapLogEntry(tk,stName,mins,hitAt){
@@ -298,9 +309,17 @@ function buildSeekerG(){
     hideStart:PUB.hideStart,
     hideDur:Math.min(HIDE,Math.max(1800000,Number(PUB.hideDur)||HIDE)),
     paused:effectivePaused,
+    pausedReal:PUB.pausedReal||0,
     pausing:effectivePausing,
     pauseReq,
     pausedTotal:PUB.pausedTotal||0,
+    speed:gameSpeed(PUB),
+    timetableOnly:!!PUB.timetableOnly,
+    speedBaseReal:PUB.speedBaseReal||0,
+    speedBaseGame:PUB.speedBaseGame||0,
+    hSpeedIntent:PUB.hSpeedIntent||null,
+    sSpeedIntent:s.speedIntent||null,
+    speedReq:computeSpeedReq(gameSpeed(PUB),PUB.hSpeedIntent,s.speedIntent),
     seekStart:PUB.seekStart||0,
     moveAt:PUB.moveAt||0,
     moveUntil:PUB.moveUntil||0,
@@ -369,8 +388,10 @@ function applyPatchesToSeekerDoc(sdoc,patches){
       sdoc.trip.path=sdoc.trip.geom?.length?[...sdoc.trip.lead,...timed(sdoc.trip.geom,pt.anchors)]:[...sdoc.trip.lead,...pt.anchors];
     }else if(pt.type==='pauseCut'){
       prepareSeekerTripForPause(sdoc,pt.at||utcNow());
+    }else if(pt.type==='resumeVirtual'){
+      sdoc.agreedPauseAt=0;sdoc.agreedPausing=0;sdoc.pauseIntent=null;
     }else if((pt.type==='release'||pt.type==='relocateSeeker')&&pt.pos){
-      sdoc.pos=pt.pos;sdoc.from=null;sdoc.walkFrom=null;sdoc.arrived=pt.at||utcNow();sdoc.trip=null;sdoc.res=[];
+      sdoc.pos=pt.pos;sdoc.from=null;sdoc.walkFrom=null;sdoc.arrived=pt.at||nowMs();sdoc.trip=null;sdoc.res=[];
     }
   }
   return changed;
@@ -390,8 +411,10 @@ function applyPendingPatchesPreview(sSnap,appliedSet,patches){
       out.trip.path=[...out.trip.lead,...pt.anchors];
     }else if(pt.type==='pauseCut'){
       prepareSeekerTripForPause(out,pt.at||utcNow());
+    }else if(pt.type==='resumeVirtual'){
+      out.agreedPauseAt=0;out.agreedPausing=0;out.pauseIntent=null;
     }else if((pt.type==='release'||pt.type==='relocateSeeker')&&pt.pos){
-      out.pos=pt.pos;out.from=null;out.walkFrom=null;out.arrived=pt.at||utcNow();out.trip=null;out.res=[];
+      out.pos=pt.pos;out.from=null;out.walkFrom=null;out.arrived=pt.at||nowMs();out.trip=null;out.res=[];
     }
   }
   return out;
@@ -438,11 +461,18 @@ function onCloudHider(doc){
     hideStart:doc.hideStart,
     hideDur:Math.min(HIDE,Math.max(1800000,Number(doc.hideDur)||HIDE)),
     paused:doc.paused||0,
+    pausedReal:doc.pausedReal||0,
     pausing:doc.pausing||0,
     pauseReq:doc.pauseReq||null,
     hPauseIntent:doc.hPauseIntent||null,
     pauseDeclineTs:doc.pauseDeclineTs||0,
     pausedTotal:doc.pausedTotal||0,
+    speed:gameSpeed(doc),
+    timetableOnly:!!doc.timetableOnly,
+    speedBaseReal:doc.speedBaseReal||0,
+    speedBaseGame:doc.speedBaseGame||0,
+    hSpeedIntent:doc.hSpeedIntent||null,
+    speedDeclineTs:doc.speedDeclineTs||0,
     seekStart:doc.seekStart||0,
     moveAt:doc.moveAt||0,
     moveUntil:doc.moveUntil||0,
@@ -533,7 +563,7 @@ function onCloudPub(doc){
   }
   const sameGame=PUB&&PUB.gid===doc.gid;
   if(sameGame&&((doc.rev||0)<(PUB.rev||0)||((doc.rev||0)===(PUB.rev||0)&&(doc.updatedAt||0)<=(PUB.updatedAt||0))))return;
-  const wasOver=!!G?.over, wasPaused=!!G?.paused, wasPausing=!!G?.pausing;
+  const wasOver=!!G?.over, wasPaused=!!G?.paused, wasPausing=!!G?.pausing, wasSpeed=gameSpeed(G), wasTT=isTimetableOnly(G);
   const prevGid=G?.gid||0;
   PUB=doc;
   if(!sameGame&&prevGid&&prevGid!==PUB.gid){
@@ -589,6 +619,9 @@ function onCloudPub(doc){
     if(PUB.pauseDeclineTs&&SDOC.pauseIntent&&PUB.pauseDeclineTs>(SDOC.pauseIntent.ts||0)){
       SDOC.pauseIntent=null;SDOC.agreedPauseAt=0;SDOC.agreedPausing=0;sChanged=true;
     }
+    if(SDOC.speedIntent&&(SDOC.speedIntent.speed===gameSpeed(PUB)||(PUB.speedDeclineTs&&PUB.speedDeclineTs>(SDOC.speedIntent.ts||0)))){
+      SDOC.speedIntent=null;sChanged=true;
+    }
     if(SDOC.sprungTraps?.length&&PUB.sprungTrapIds?.length){
       const pubSp=new Set(PUB.sprungTrapIds);
       const kept=SDOC.sprungTraps.filter(x=>!pubSp.has(x.tk));
@@ -607,7 +640,7 @@ function onCloudPub(doc){
     const d=$('dlg');if(d?.open&&!G.over)d.close();
   }
   if((G.paused&&!wasPaused)||(G.pausing&&!wasPausing)){sel=board=null;map.closePopup();highlight();preview.clearLayers()}
-  if(!G.paused&&wasPaused){board=sel=boardAt=null}
+  if((!G.paused&&wasPaused)||gameSpeed(G)!==wasSpeed||isTimetableOnly(G)!==wasTT){board=sel=boardAt=null}
   if(seekerClaimed&&!seekerLocked){
     persistSeekerCache();
     if(sChanged){
@@ -720,7 +753,7 @@ function mergeSeekerIntoHider(sdoc){
     if(idx>=0){
       const [trap]=G.traps.splice(idx,1);
       const st=activeStations().find(x=>x.c===trap.c);
-      if(springHiderTrap(trap,spT.hitAt||utcNow(),st?.n||trap.c))hChanged=true;
+      if(springHiderTrap(trap,spT.hitAt||nowMs(),st?.n||trap.c))hChanged=true;
     }
   }
   // Check completed Seeker rail trips against Time Traps (safety net if Hider was offline during the ride)
@@ -732,7 +765,7 @@ function mergeSeekerIntoHider(sdoc){
   }
   // Also check live in-progress Seeker rail trip immediately
   if(G.p.S?.trip?.kind==='rail'&&G.traps?.length){
-    if(checkHiderTrapsOnPath(G.p.S.trip.path,G.p.S.trip.dep||0,G.p.S.trip.anchors,utcNow()))hChanged=true;
+    if(checkHiderTrapsOnPath(G.p.S.trip.path,G.p.S.trip.dep||0,G.p.S.trip.anchors,nowMs()))hChanged=true;
   }
 
   // Apply Seeker curse actions (offline-capable!)
@@ -787,9 +820,9 @@ function mergeSeekerIntoHider(sdoc){
         G.gilded=null;G.free=false;(G.vetoed||=[]).push(req.id);G.hand.push(...take(3));G.asked++;
         G.log.unshift(logEntry(`Gilded Inquiry: “${c.label}” is vetoed. The hider draws 3 cards.`,false));
       }else{
-        G.pending={id:req.id,reqId:req.reqId,from:req.from,to:req.to,r:req.r,at:req.at||utcNow(),ride:req.ride,rideStops:req.rideStops||null};
+        G.pending={id:req.id,reqId:req.reqId,from:req.from,to:req.to,r:req.r,at:req.at||nowMs(),realAt:req.realAt||utcNow(),ride:req.ride,rideStops:req.rideStops||null};
         G.asked++;G.count[req.id]=(G.count[req.id]||0)+1;
-        G.log.unshift(logEntry(`Seeker asks (${c.cat}): ${c.label}${req.to?', line fixed at '+second(req.at||utcNow()):''}`,false,req.at||utcNow()));
+        G.log.unshift(logEntry(`Seeker asks (${c.cat}): ${c.label}${req.to?', line fixed at '+second(req.at||nowMs()):''}`,false,req.at||nowMs()));
       }
       hChanged=true;
     }
@@ -803,7 +836,7 @@ function mergeSeekerIntoHider(sdoc){
         hChanged=true;
       }
       if(G.locked&&km(pt.ll,G.hide.ll)<=FOUND_KM){
-        G.over=pt.t||utcNow();G.bonus=bonusMinutes(G.over-G.seekStart);
+        G.over=pt.t||nowMs();G.bonus=bonusMinutes(G.over-G.seekStart);
         save();syncLobby();render();return summary();
       }
     }
@@ -823,11 +856,20 @@ function mergeSeekerIntoHider(sdoc){
       if(nextReq!==G.pauseReq){G.pauseReq=nextReq;hChanged=true}
     }else{
       if(G.hPauseIntent?.kind==='pause'&&sIntent?.kind==='pause'){
-        return doPause(sdoc.agreedPauseAt||utcNow(),true);
+        return doPause(sdoc.agreedPauseAt||nowMs(),true);
       }
       const nextReq=computePauseReq(false,G.hPauseIntent,sIntent);
       if(nextReq!==G.pauseReq){G.pauseReq=nextReq;hChanged=true}
     }
+  }
+
+  // Reconcile Mutual Speed intents (both Hider & Seeker must agree!)
+  if(sdoc.speedDeclineTs&&G.hSpeedIntent&&sdoc.speedDeclineTs>(G.hSpeedIntent.ts||0)){
+    G.hSpeedIntent=null;hChanged=true;
+  }
+  const sSpdIn=sdoc.speedIntent;
+  if(!G.over&&!G.paused&&!G.pausing&&sSpdIn?.speed&&G.hSpeedIntent?.speed===sSpdIn.speed&&sSpdIn.speed!==gameSpeed(G)){
+    return applySpeedChange(sSpdIn.speed,utcNow());
   }
 
   if(hChanged)save();
@@ -878,7 +920,8 @@ function start(){
     phase:useCarry?'carry':'hide',
     hideStart:useCarry?0:now,
     hideDur,
-    paused:0,pausing:0,pauseReq:null,hPauseIntent:null,pauseDeclineTs:0,pausedTotal:0,
+    paused:0,pausedReal:0,pausing:0,pauseReq:null,hPauseIntent:null,pauseDeclineTs:0,pausedTotal:0,
+    speed:1,timetableOnly:false,speedBaseReal:0,speedBaseGame:0,hSpeedIntent:null,speedDeclineTs:0,
     p:{H:p(),S:p()},pending:null,handledReqs:[],checkedTrapTrips:[],count:{},penalty:0,
     hand:[],deck:newDeck(mode),discard:[],max:6,curses:[],banned:[],vetoed:[],traps:[],sprungTrapIds:[],
     trapMins:0,curseMins:0,jam:0,draw:null,drawQueue:[],therm:null,photos:[],clues:[],
@@ -907,7 +950,7 @@ function releaseSeeker(){
   const hs=hideStationFor(hp,G.p.H), nearSt=activeStationOf(hp);
   const relName=hs?hs.name:(km(hp,nearSt.ll)<=1?nearSt.n+' station':'near '+nearSt.n);
   if(!window.confirm(`Let go of the Seeker at ${relName} and start your hiding clock now?`))return;
-  const at=utcNow();
+  const at=nowMs();
   sel=peek=boardAt=null;map.closePopup();highlight();
   G.releasedAt=at;G.phase='hide';G.hideStart=at;
   G.startSpot={ll:hp,name:relName};
@@ -988,9 +1031,10 @@ async function beginSeek(early){
   }
   if(!G||G.phase!=='hide'||!canHideHere(G.p.H.pos,G.p.H))return;
   const finalLL=G.p.H.pos;
-  G.seekStart=early?utcNow():Math.max(G.hideStart+hideDurMs(),G.p.H.arrived||0);
+  const nowT=nowMs();
+  G.seekStart=early?nowT:Math.max(G.hideStart+hideDurMs(),G.p.H.arrived||0);
   G.phase='seek';G.p.H.res=[];settleHideStation(finalLL);
-  sel=board=null;map.closePopup();log('Hiding is over. The seeker’s clock is running.',false,early?utcNow():G.seekStart);syncLobby();render();
+  sel=board=null;map.closePopup();log('Hiding is over. The seeker’s clock is running.',false,early?nowT:G.seekStart);syncLobby();render();
 }
 
 const RAIL='HIGHSPEED_RAIL,LONG_DISTANCE,NIGHT_RAIL,REGIONAL_FAST_RAIL,REGIONAL_RAIL,SUBURBAN'; // the API's "RAIL" also includes the Underground
@@ -1280,16 +1324,36 @@ function isTubeOrLocalTrip(t){
   return false;
 }
 
+function normalizeTimetableTrip(t){
+  if(!t)return t;
+  t.realTime=false;
+  if(t.place){
+    const sd=t.place.scheduledDeparture||t.place.departure;
+    if(sd){t.place.departure=sd;t.place.scheduledDeparture=sd}
+    const sa=t.place.scheduledArrival||t.place.arrival;
+    if(sa){t.place.arrival=sa;t.place.scheduledArrival=sa}
+  }
+  if(Array.isArray(t.nextStops)){
+    for(const ns of t.nextStops){
+      const sa=ns.scheduledArrival||ns.arrival;
+      if(sa){ns.arrival=sa;ns.scheduledArrival=sa}
+      const sd=ns.scheduledDeparture||ns.departure;
+      if(sd){ns.departure=sd;ns.scheduledDeparture=sd}
+    }
+  }
+  return t;
+}
 async function departuresAt(ll,kind,at){
   const[,mode,baseRadius,n]=TABS[kind];
   const baseApi=activeApi();
+  const ttOnly=isTimetableOnly(), curT=nowMs();
   const nearSt=station(ll), atUkRail=!isCH()&&!isJP()&&!isNYC()&&kind==='rail'&&km(ll,nearSt.ll)<=.5;
   const own=atUkRail?nearSt.c:null;
   const radius=kind==='ferry'?2500:((kind==='rail'&&!own)?800:(kind==='tube'&&(isJP()||isNYC())?650:baseRadius));
-  const fromMs=at&&at>utcNow()?at:utcNow();
-  const timeQ=at&&at>utcNow()?`&time=${encodeURIComponent(new Date(fromMs).toISOString())}`:'';
+  const fromMs=at&&at>curT?at:curT;
+  const timeQ=(ttOnly||(at&&at>curT))?`&time=${encodeURIComponent(new Date(fromMs).toISOString())}`:'';
   const query=`mode=${mode}&fetchStops=true&withAlerts=false${timeQ}`;
-  const keep=j=>(j?.stopTimes||[]).filter(t=>!t.cancelled&&!t.tripCancelled&&Date.parse(t.place.departure)>=fromMs&&t.nextStops?.length&&(!own||home(t)===own));
+  const keep=j=>(j?.stopTimes||[]).map(t=>ttOnly?normalizeTimetableTrip(t):t).filter(t=>!t.cancelled&&!t.tripCancelled&&Date.parse(t.place.departure)>=fromMs&&t.nextStops?.length&&(!own||home(t)===own));
   let list=[];
   try{
     if(kind==='tube'){
@@ -1332,7 +1396,7 @@ async function departuresAt(ll,kind,at){
   if(kind==='rail'&&!isNYC())list=list.filter(t=>!isTubeOrLocalTrip(t));
   // NYC multi-pipeline enrichment: MTA Bus Time API (buses), MTA GTFS-RT (Subway/SIR/LIRR/MNR) + published commuter rail fallback
   if(isNYC()){
-    if(kind==='bus'&&typeof fetchMtaBusDepartures==='function'){
+    if(!ttOnly&&kind==='bus'&&typeof fetchMtaBusDepartures==='function'){
       const mtaBuses=await fetchMtaBusDepartures(ll,fromMs).catch(()=>[]);
       for(const b of mtaBuses){
         const bDep=Date.parse(b.place.departure);
@@ -1340,7 +1404,7 @@ async function departuresAt(ll,kind,at){
         if(!dup)list.push(b);
       }
     }else if(kind==='tube'||kind==='rail'){
-      if(list.length<12&&typeof fetchMtaRailGtfsRt==='function'){
+      if(!ttOnly&&list.length<12&&typeof fetchMtaRailGtfsRt==='function'){
         const rtList=await fetchMtaRailGtfsRt(ll,kind,fromMs).catch(()=>[]);
         for(const t of rtList){
           const tDep=Date.parse(t.place.departure);
@@ -1408,8 +1472,9 @@ async function departuresAt(ll,kind,at){
   return list.slice(0,isJP()?30:22);
 }
 async function load(ll,kind,at){
-  const slot=at&&at>utcNow()?Math.floor(at/60000):'now';
-  const key=`${kind}|${ll}|${slot}`, b=board={key,at:utcNow(),list:board?.key===key?board.list:null};
+  const curT=nowMs();
+  const slot=at&&at>curT?Math.floor(at/60000):'now';
+  const key=`${kind}|${ll}|${slot}|${isTimetableOnly()?1:0}`, b=board={key,at:utcNow(),gameAt:curT,list:board?.key===key?board.list:null};
   try{b.list=await departuresAt(ll,kind,at);b.error=''}catch(e){b.error=`Couldn’t load departures (${e.message}). Retrying within a minute.`}
   if(b===board)render();
 }
@@ -1548,7 +1613,7 @@ function getOff(t){
       cur.anchors=cur.anchors.slice(0,cur.anchors.indexOf(a)+1);
       cur.path=[...cur.path.filter(x=>x.t<a.t),{ll:a.ll,t:a.t}];
       cur.label=a.name;
-      if(eggC){if(!s.curseOps)s.curseOps={};s.curseOps[eggC.cid||eggC.name]={...(s.curseOps[eggC.cid||eggC.name]||{}),frozenUntil:utcNow()+600000,updatedAt:utcNow()}}
+      if(eggC){if(!s.curseOps)s.curseOps={};s.curseOps[eggC.cid||eggC.name]={...(s.curseOps[eggC.cid||eggC.name]||{}),frozenUntil:nowMs()+600000,updatedAt:utcNow()}}
     },`Seeker getting off early at ${a.name}.${eggC?' (Egg Partner: 10 min freeze!)':''}`);
     return;
   }
@@ -1562,19 +1627,19 @@ function getOff(t){
 function cancelRide(){
   if(G?.paused||G?.pausing)return;
   if(ROLE==='S'){
-    const tr=SDOC?.trip;if(!tr?.dep||utcNow()>=tr.dep)return;
+    const tr=SDOC?.trip;if(!tr?.dep||nowMs()>=tr.dep)return;
     const eggC=curses().find(c=>c.egg&&!c.eggDropped);
     seekerMutate(s=>{
       const cur=s.trip;
-      if(utcNow()<cur.reach)s.trip={walk:true,path:cur.lead,label:'the station or stop'};
+      if(nowMs()<cur.reach)s.trip={walk:true,path:cur.lead,label:'the station or stop'};
       else{s.pos=cur.lead.at(-1).ll;s.trip=null}
       if(cur.kind!=='bus'&&cur.kind!=='ferry')s.trains=Math.max(0,(s.trains||0)-1);
-      if(eggC){if(!s.curseOps)s.curseOps={};s.curseOps[eggC.cid||eggC.name]={...(s.curseOps[eggC.cid||eggC.name]||{}),frozenUntil:utcNow()+600000,updatedAt:utcNow()}}
+      if(eggC){if(!s.curseOps)s.curseOps={};s.curseOps[eggC.cid||eggC.name]={...(s.curseOps[eggC.cid||eggC.name]||{}),frozenUntil:nowMs()+600000,updatedAt:utcNow()}}
     },'Seeker cancelled before departure.'+(eggC?' (Egg Partner: 10 min freeze!)':''));
     return;
   }
-  const p=G.p.H, tr=p?.trip;if(!tr?.dep||utcNow()>=tr.dep)return;
-  if(utcNow()<tr.reach)p.trip={walk:true,path:tr.lead,label:'the station or stop'};else{p.pos=tr.lead.at(-1).ll;p.trip=null}
+  const p=G.p.H, tr=p?.trip;if(!tr?.dep||nowMs()>=tr.dep)return;
+  if(nowMs()<tr.reach)p.trip={walk:true,path:tr.lead,label:'the station or stop'};else{p.pos=tr.lead.at(-1).ll;p.trip=null}
   log('Hider cancelled before departure.',G.phase!=='carry');render();
 }
 // hiding time does not end while the hider is still at the start
@@ -1657,13 +1722,13 @@ const trip=async id=>/^(osm|pub):/.test(String(id||''))?[]:(await json(`${active
 const anchor=(s,t)=>({ll:[s.lat,s.lon],t:Date.parse(t),name:isJP()&&typeof jpTranslateStation==='function'?jpTranslateStation(s.name,[s.lat,s.lon]):s.name,rawName:s.rawName||s.name});
 async function ride(i){
   const who=ROLE, p=G.p[who], game=G, {t,dep,stops,kind}=sel;
-  if(!p||p.trip||dep<utcNow())return;
+  if(!p||p.trip||dep<nowMs())return;
   if(who==='S'){
-    if(blocked('board')){window.alert((G.jam||0)>utcNow()?`Jammed Door: blocked from boarding until ${uk(G.jam)}.`:'Cursed: no boarding until the curse is cleared.');return}
+    if(blocked('board')){window.alert((G.jam||0)>nowMs()?`Jammed Door: blocked from boarding until ${uk(G.jam)}.`:'Cursed: no boarding until the curse is cleared.');return}
     const label=(kind==='bus'?'bus ':kind==='ferry'?'ferry ':'train ')+(number(t)||t.headsign||'');
     if(!(await checkJammedDoor(label))){sel=null;return}
     if(!G||(G.gid||G.hideStart)!==(game.gid||game.hideStart)||G.paused||G.pausing||SDOC?.trip)return;
-    if(dep<utcNow()){window.alert('That service has already departed.');sel=null;return render()}
+    if(dep<nowMs()){window.alert('That service has already departed.');sel=null;return render()}
   }
   sel=null;
   const curPos=who==='S'?SDOC.pos:G.p.H.pos;
@@ -1682,11 +1747,11 @@ async function ride(i){
       }
     }
   }
-  const start={ll:curPos,t:utcNow()}, at=anchors[0].ll, walk=km(curPos,at)/WALK*3600000, reach=start.t+(km(curPos,at)>.05?walk:0);
+  const start={ll:curPos,t:nowMs()}, at=anchors[0].ll, walk=km(curPos,at)/WALK*3600000, reach=start.t+(km(curPos,at)>.05?walk:0);
   if(reach>dep){window.alert('You can’t walk to that platform before it leaves.');return render()}
   const lead=[start,{ll:reach>start.t?at:curPos,t:reach}];
   const shkM=isJP()&&typeof shinkansenMeta==='function'?shinkansenMeta(t):null;
-  const tr={id:t.tripId,kind,anchors,geom:[],label:stops[i].name,checked:utcNow(),lead,dep,reach,shk:shkM||null};
+  const tr={id:t.tripId,kind,anchors,geom:[],label:stops[i].name,checked:nowMs(),lead,dep,reach,shk:shkM||null,shifted:isTimetableOnly()};
   tr.path=[...lead,...anchors];
   const msg=`${who==='S'?'Seeker boarding':(G.phase==='carry'?'Hider (carrying Seeker) boarding':'Boarding')} ${kind==='ferry'?'ferry':'the'} ${uk(dep)} to ${t.headsign}, getting off at ${tr.label}.`;
   if(who==='S'){
@@ -1707,8 +1772,8 @@ async function ride(i){
   }catch{}
 }
 async function refresh(tr,who){
-  if(tr.shifted||/^(osm|pub):/.test(String(tr.id||'')))return;
-  tr.checked=utcNow();
+  if(tr.shifted||isTimetableOnly()||/^(osm|pub):/.test(String(tr.id||'')))return;
+  tr.checked=nowMs();
   try{
     const legs=await trip(tr.id);
     if(!tr.geom?.length)tr.geom=legs.flatMap(l=>decode(l.legGeometry));
@@ -1731,7 +1796,7 @@ async function boardCustomFerry({id,fromLL,endLL,fromName,destName,operator,geom
   if(!G||G.over||G.paused||G.pausing||!canAct(ROLE))return;
   const who=ROLE, p=G.p[who], game=G;
   if(!p)return;
-  const now=utcNow();
+  const now=nowMs();
   if(hiding()&&arr>deadline()){window.alert('That crossing arrives after the hiding deadline.');return}
   if(G.phase==='seek'&&!G.moveUntil&&who==='H'&&(km(fromLL,G.zone.ll)>G.zoneR||km(endLL,G.zone.ll)>G.zoneR)){
     window.alert('That ferry goes outside your hiding zone.');return;
@@ -1753,7 +1818,7 @@ async function boardCustomFerry({id,fromLL,endLL,fromName,destName,operator,geom
     if(who==='S'){
       seekerMutate(s=>{
         const rl=s.res||(s.res=[]);rl.push(resObj);rl.sort((a,b)=>a.dep-b.dep);
-        tryAutoBoardSeeker(s,utcNow());
+        tryAutoBoardSeeker(s,nowMs());
       },msg);
     }else{
       list.push(resObj);list.sort((a,b)=>a.dep-b.dep);log(msg,true);render();
@@ -1762,7 +1827,7 @@ async function boardCustomFerry({id,fromLL,endLL,fromName,destName,operator,geom
   }
   if(p.trip)return;
   if(who==='S'){
-    if(blocked('board')){window.alert((G.jam||0)>utcNow()?`Jammed Door: blocked from boarding until ${uk(G.jam)}.`:'Cursed: no boarding until the curse is cleared.');return}
+    if(blocked('board')){window.alert((G.jam||0)>nowMs()?`Jammed Door: blocked from boarding until ${uk(G.jam)}.`:'Cursed: no boarding until the curse is cleared.');return}
     if(!(await checkJammedDoor('ferry '+(operator||destName))))return;
     if(!G||(G.gid||G.hideStart)!==(game.gid||game.hideStart)||G.paused||G.pausing||SDOC?.trip)return;
   }
@@ -1804,11 +1869,11 @@ function etaForStation(p,st){
   const list=p.res||[];
   for(let i=list.length-1;i>=0;i--){
     const end=list[i].anchors?.at(-1);
-    if(end&&km(end.ll,st.ll)<=1.5&&end.t>utcNow())return end.t;
+    if(end&&km(end.ll,st.ll)<=1.5&&end.t>nowMs())return end.t;
   }
   if(p.trip){
     const end=p.trip.path.at(-1);
-    if(end&&km(end.ll,st.ll)<=1.5&&end.t>utcNow())return end.t;
+    if(end&&km(end.ll,st.ll)<=1.5&&end.t>nowMs())return end.t;
   }
   return null;
 }
@@ -1818,7 +1883,7 @@ function nearResStation(pos,r){
 }
 async function reserve(i){
   const who=ROLE, p=G.p[who], game=G, {t,dep,stops,kind}=sel;
-  if(!p||!canAct(who)||dep<=utcNow())return;
+  if(!p||!canAct(who)||dep<=nowMs())return;
   const list=p.res||(p.res=[]);
   if(list.length>=MAX_RES){window.alert(`You can have up to ${MAX_RES} booked trains at a time.`);return}
   if(p.trip?.id===t.tripId||list.some(r=>r.id===t.tripId)){window.alert('You already booked this service.');return}
@@ -1845,7 +1910,7 @@ async function reserve(i){
   const r={
     rid:'r'+utcNow().toString(36)+Math.random().toString(36).slice(2,6),
     id:t.tripId,kind,fromName:fromSt?fromSt.n:(t.place.name||activeStationOf(anchors[0].ll).n),fromCode:fromSt?fromSt.c:null,fromLL:anchors[0].ll,
-    headsign:t.headsign||'',num:number(t),shk:(isJP()&&typeof shinkansenMeta==='function'?shinkansenMeta(t):null),dep,arr,bookedAt:utcNow(),label:stops[i].name,anchors,geom:[]
+    headsign:t.headsign||'',num:number(t),shk:(isJP()&&typeof shinkansenMeta==='function'?shinkansenMeta(t):null),dep,arr,bookedAt:nowMs(),label:stops[i].name,anchors,geom:[]
   };
   sel=null;
   const msg=`${who==='S'?'Seeker booked':'Booked'} ${uk(dep)} from ${r.fromName} to ${r.label} (arr ${hm(arr)}).`;
@@ -1853,7 +1918,7 @@ async function reserve(i){
     seekerMutate(s=>{
       const rl=s.res||(s.res=[]);
       rl.push(r);rl.sort((a,b)=>a.dep-b.dep);
-      tryAutoBoardSeeker(s,utcNow());
+      tryAutoBoardSeeker(s,nowMs());
     },msg);
   }else{
     list.push(r);list.sort((a,b)=>a.dep-b.dep);
@@ -1881,10 +1946,10 @@ function cancelRes(rid){
   const [r]=list.splice(idx,1);
   log(`Cancelled booked ${uk(r.dep)} from ${r.fromName} to ${r.label}.`,true);render();
 }
-function boardReservationFor(p,who,rid,atMs=utcNow(),opts={}){
+function boardReservationFor(p,who,rid,atMs=nowMs(),opts={}){
   const list=p?.res;if(!p||p.trip||!list?.length)return false;
   const idx=list.findIndex(r=>r.rid===rid);if(idx<0)return false;
-  const r=list[idx], liveNow=opts.liveNow??utcNow();
+  const r=list[idx], liveNow=opts.liveNow??nowMs();
   if(atMs>=r.dep||!nearResStation(p.pos,r))return false;
   const dist=km(p.pos,r.fromLL), walk=dist>.05?dist/WALK*3600000:0, reach=atMs+walk;
   if(reach>r.dep)return false;
@@ -2102,12 +2167,12 @@ async function rollAndBoardRes(rid){
   if(ROLE!=='S'||!G||G.over||G.paused||G.pausing||!SDOC)return;
   const r=(SDOC.res||[]).find(x=>x.rid===rid);
   if(!r||SDOC.trip||!canAct('S'))return;
-  if(utcNow()>=r.dep){window.alert('That reserved service has already departed.');return}
-  if(blocked('board')){window.alert((G.jam||0)>utcNow()?`Jammed Door: blocked from boarding until ${uk(G.jam)}.`:'Cursed: no boarding until the curse is cleared.');return}
+  if(nowMs()>=r.dep){window.alert('That reserved service has already departed.');return}
+  if(blocked('board')){window.alert((G.jam||0)>nowMs()?`Jammed Door: blocked from boarding until ${uk(G.jam)}.`:'Cursed: no boarding until the curse is cleared.');return}
   const label=(r.kind==='bus'?'bus ':r.kind==='ferry'?'ferry ':'train ')+(r.num||r.headsign||r.label);
   if(!(await checkJammedDoor(label)))return;
   if(!G||G.over||SDOC?.trip)return;
-  seekerMutate(s=>{boardReservationFor(s,'S',rid,utcNow())});
+  seekerMutate(s=>{boardReservationFor(s,'S',rid,nowMs())});
 }
 
 // Walking and short bus rides only, routed by Transitous along real roads and paths
@@ -2122,7 +2187,7 @@ function trimPath(pts,maxKm){
   return out;
 }
 const BUS_LIMIT=10/1.609344; // miles
-const hm=ms=>{const o={timeZone:displayTz()}, d=new Date(ms);return d.toLocaleDateString('en-GB',o)===new Date(utcNow()).toLocaleDateString('en-GB',o)?d.toLocaleTimeString('en-GB',{...o,hour:'2-digit',minute:'2-digit'}):uk(ms)};
+const hm=ms=>{const o={timeZone:displayTz()}, d=new Date(ms);return d.toLocaleDateString('en-GB',o)===new Date(nowMs()).toLocaleDateString('en-GB',o)?d.toLocaleTimeString('en-GB',{...o,hour:'2-digit',minute:'2-digit'}):uk(ms)};
 async function offer(to,dest){
   const who=ROLE, p=G.p[who], box=document.createElement('div');
   if(!p)return;
@@ -2137,7 +2202,9 @@ async function offer(to,dest){
   const from=where(p);
   const blackedOut=who==='S'&&curses().some(c=>c.blackout);
   try{
-    const j=blackedOut?{}:await json(`${activeApi()}/plan?fromPlace=${from}&toPlace=${to}&transitModes=BUS,FERRY&directModes=WALK&maxDirectTime=43200&pedestrianSpeed=1.25`).catch(()=>({}));
+    const planTimeQ=isTimetableOnly()?`&time=${encodeURIComponent(new Date(nowMs()).toISOString())}`:'';
+    const j=blackedOut?{}:await json(`${activeApi()}/plan?fromPlace=${from}&toPlace=${to}&transitModes=BUS,FERRY&directModes=WALK&maxDirectTime=43200&pedestrianSpeed=1.25${planTimeQ}`).catch(()=>({}));
+    if(isTimetableOnly()&&j.itineraries){for(const it of j.itineraries){for(const l of (it.legs||[])){l.realTime=false;if(l.scheduledStartTime)l.startTime=l.scheduledStartTime;if(l.scheduledEndTime)l.endTime=l.scheduledEndTime;for(const x of (l.intermediateStops||[])){if(x.scheduledArrival)x.arrival=x.scheduledArrival;if(x.scheduledDeparture)x.departure=x.scheduledDeparture}}if(it.legs?.length){it.startTime=it.legs[0].startTime;it.endTime=it.legs.at(-1).endTime}}}
     const noBoard=who==='S'&&(blocked('board')||blackedOut);
     const ok=noBoard?[]:[...(j.direct||[]),...(j.itineraries||[])].filter(it=>
       !p.trip&&it.legs.some(l=>l.mode==='BUS'||l.mode==='FERRY')&&it.legs.every(l=>l.mode==='WALK'||l.mode==='BUS'||l.mode==='FERRY')&&
@@ -2179,10 +2246,10 @@ async function offer(to,dest){
     const walkSpeed=threeLeg?2.25:(rtActive||slowCurse)?3.0:WALK;
     if(threeLeg)way=trimPath(way,0.5);
     if(fogC&&!fogC.fogAtJunction)way=trimWalkForFog(way);
-    const walkApproach=rtActive?(p.trip?.walk?(approachPoint(p.trip.path,utcNow())||p.walkFrom):(p.walkFrom||(p.from&&km(p.from,from)<=0.12?p.from:null))):null;
+    const walkApproach=rtActive?(p.trip?.walk?(approachPoint(p.trip.path,nowMs())||p.walkFrom):(p.walkFrom||(p.from&&km(p.from,from)<=0.12?p.from:null))):null;
     const leftTurn=rtActive?detectLeftTurn(way,walkApproach):null;
     const leftBlocked=!!leftTurn;
-    const length=way.reduce((n,x,i)=>i?n+km(way[i-1],x):0,0), eta=utcNow()+length/walkSpeed*3600000;
+    const length=way.reduce((n,x,i)=>i?n+km(way[i-1],x):0,0), eta=nowMs()+length/walkSpeed*3600000;
     if(who==='S'&&isFrozen()){
       const frzC=curses().find(c=>c.frozenUntil&&c.frozenUntil>nowMs());
       const m=list.appendChild(document.createElement('span'));m.className='mut';
@@ -2204,16 +2271,16 @@ async function offer(to,dest){
           line=trimPath([where(G.p[who]),...way.slice(1)],roll.total*.05);
           note=`Gambler’s Feet: rolled ${roll.total}, walking up to ${roll.total*50} m.`;
         }
-        let t=utcNow();
+        let t=nowMs();
         const tr={walk:true,fogStop:!!fogC,label:fogC?'next street junction':'your walking destination',path:line.map((x,i)=>({ll:x,t:i?t+=km(line[i-1],x)/walkSpeed*3600000:t}))};
         sel=null;map.closePopup();
-        if(who==='S')seekerMutate(s=>{if(s.trip?.walk)s.walkFrom=approachPoint(s.trip.path,utcNow())||s.walkFrom;s.trip=tr},note);
+        if(who==='S')seekerMutate(s=>{if(s.trip?.walk)s.walkFrom=approachPoint(s.trip.path,nowMs())||s.walkFrom;s.trip=tr},note);
         else{if(hideSt?.kind==='tube')rememberMetro(G.p.H,hideSt.ll,hideSt.name);else if(hideSt?.kind==='ferry')rememberPort(G.p.H,hideSt.ll,hideSt.name);G.p.H.trip=tr;log(G.phase==='carry'?'Hider (carrying Seeker) set off on foot.':note,G.phase!=='carry');render()}
       },hiding()&&eta>deadline());
     }
     if(noBoard){
       const m=list.appendChild(document.createElement('span'));m.className='mut';
-      m.textContent=blackedOut?'Blackout active: transit planner hidden for 20 min (blind walking allowed).':(G.jam||0)>utcNow()?`Transit blocked (Jammed Door) until ${hm(G.jam)}.`:'Transit blocked until curse is cleared.';
+      m.textContent=blackedOut?'Blackout active: transit planner hidden for 20 min (blind walking allowed).':(G.jam||0)>nowMs()?`Transit blocked (Jammed Door) until ${hm(G.jam)}.`:'Transit blocked until curse is cleared.';
     }
     for(const{t,kind:tKind,stop}of trains){
       const num=number(t), shk=isJP()&&typeof shinkansenMeta==='function'?shinkansenMeta(t):null;
@@ -2232,7 +2299,7 @@ async function offer(to,dest){
       });
     }
     if(!ferries.length&&!p.trip&&!noBoard&&(nearKnownPort(p.pos,5)||dest?.kind==='ferry')){
-      const pubHits=(isNYC()&&typeof publishedNycFerriesNear==='function'?publishedNycFerriesNear(p.pos,utcNow(),null):isJP()&&typeof publishedJpFerriesNear==='function'?publishedJpFerriesNear(p.pos,utcNow(),null):(isCH()?[]:publishedFerriesNear(p.pos,utcNow(),null))).filter(it=>km(it.endLL,to)<=6).slice(0,3);
+      const pubHits=(isNYC()&&typeof publishedNycFerriesNear==='function'?publishedNycFerriesNear(p.pos,nowMs(),null):isJP()&&typeof publishedJpFerriesNear==='function'?publishedJpFerriesNear(p.pos,nowMs(),null):(isCH()?[]:publishedFerriesNear(p.pos,nowMs(),null))).filter(it=>km(it.endLL,to)<=6).slice(0,3);
       for(const it of pubHits){
         addRow(`Ferry (${it.operator})`,`${hm(it.dep)}–${hm(it.arr)}`,()=>boardScheduledFerry(it,false),hiding()&&it.arr>deadline());
       }
@@ -2240,7 +2307,7 @@ async function offer(to,dest){
         const osmList=await loadOsmFerriesNear(p.pos).catch(()=>[]);
         const hit=osmList.find(r=>km(r.endLL,to)<=6);
         if(hit&&hit.durationMins>0&&!hit.footNo){
-          const slots=osmScheduledDepartures(hit,utcNow(),3);
+          const slots=osmScheduledDepartures(hit,nowMs(),3);
           for(const sl of slots){
             addRow(`OSM Ferry (${hit.operator||hit.destName})`,`${hm(sl.dep)}–${hm(sl.arr)}`,()=>boardScheduledFerry({
               id:`osm:${hit.osmId}:${sl.dep}`,fromLL:hit.startLL,endLL:hit.endLL,fromName:hit.fromName,destName:hit.destName,
@@ -2260,13 +2327,13 @@ async function offer(to,dest){
       const hasFerry=it.legs.some(l=>l.mode==='FERRY');
       const modes=it.legs.filter(l=>l.mode==='BUS'||l.mode==='FERRY').map(l=>{const rn=isJP()&&typeof jpTranslateService==='function'?jpTranslateService(l.routeShortName||''):(l.routeShortName||'');return(l.mode==='FERRY'?'Ferry':'Bus')+(rn?' '+rn:'')}).join(' → ');
       addRow(modes||(hasFerry?'Ferry':'Bus'),`${hm(Date.parse(it.startTime))}–${hm(Date.parse(it.endTime))}`,async()=>{
-        if(!G||G.p[who].trip||!canAct(who)||Date.parse(it.endTime)<utcNow())return;
+        if(!G||G.p[who].trip||!canAct(who)||Date.parse(it.endTime)<nowMs())return;
         if(who==='S'&&!(await checkJammedDoor(modes||'transit'))){map.closePopup();return}
-        if(!G||G.p[who].trip||!canAct(who)||Date.parse(it.endTime)<utcNow())return;
-        const curPos=who==='S'?SDOC.pos:G.p.H.pos;
-        const path=[{ll:curPos,t:utcNow()},...it.legs.flatMap(l=>timed(decode(l.legGeometry),[anchor(l.from,l.startTime),anchor(l.to,l.endTime)]))];
-        const n=it.legs.findIndex(l=>l.mode==='BUS'||l.mode==='FERRY'), leg0=it.legs[n], reach=n?Date.parse(it.legs[n-1].endTime):utcNow();
-        const lead=[{ll:curPos,t:utcNow()},...path.filter(x=>x.t<reach).slice(1),{ll:[leg0.from.lat,leg0.from.lon],t:reach}];
+        if(!G||G.p[who].trip||!canAct(who)||Date.parse(it.endTime)<nowMs())return;
+        const curPos=who==='S'?SDOC.pos:G.p.H.pos, t0=nowMs();
+        const path=[{ll:curPos,t:t0},...it.legs.flatMap(l=>timed(decode(l.legGeometry),[anchor(l.from,l.startTime),anchor(l.to,l.endTime)]))];
+        const n=it.legs.findIndex(l=>l.mode==='BUS'||l.mode==='FERRY'), leg0=it.legs[n], reach=n?Date.parse(it.legs[n-1].endTime):t0;
+        const lead=[{ll:curPos,t:t0},...path.filter(x=>x.t<reach).slice(1),{ll:[leg0.from.lat,leg0.from.lon],t:reach}];
         const anchors=[anchor(leg0.from,leg0.startTime),...it.legs.filter(l=>l.mode==='BUS'||l.mode==='FERRY').flatMap(l=>[...(l.intermediateStops||[]),l.to]).map(x=>anchor(x,x.arrival))];
         const tr={path,lead,reach,anchors,dep:Date.parse(leg0.startTime),kind:hasFerry?'ferry':'bus',label:hasFerry?'your ferry destination':'your bus destination'};
         const msg=`${who==='S'?'Seeker set off':'Set off'} via ${modes||'transit'}.`;
@@ -2327,7 +2394,7 @@ const ring=(c,mi,layer,color='#7b2cbf',fill=0)=>L.circle(c,{radius:mi*1000,color
 // where the seeker is heading (or last headed), as a point the given distance away
 function ahead(p,mi){
   const here=where(p), P=p.trip?.path;
-  let to=P&&(P.find((x,i)=>x.t>utcNow()&&miles(here,x.ll)>.05)||P.at(-1)).ll, from=here;
+  let to=P&&(P.find((x,i)=>x.t>nowMs()&&miles(here,x.ll)>.05)||P.at(-1)).ll, from=here;
   if(!to){if(!p.from)return;from=p.from;to=here}
   const d=km(from,to);if(d<.01)return;
   return[here[0]+(to[0]-from[0])*mi/d,here[1]+(to[1]-from[1])*mi/d];
@@ -2413,9 +2480,9 @@ async function send(id,extra){
   const c=lookupRule(useId);
   if(ROLE==='S'){
     preview.clearLayers();map.closePopup();
-    const now=utcNow(), reqId='q'+now.toString(36)+Math.random().toString(36).slice(2,5);
+    const now=nowMs(), realNow=utcNow(), reqId='q'+realNow.toString(36)+Math.random().toString(36).slice(2,5);
     const rideStops=(c.riding&&SDOC.trip?.anchors?.length)?SDOC.trip.anchors.map(a=>roundLL(a.ll)):null;
-    const req={reqId,id:useId,from:where(G.p.S),ride:SDOC.trip?.id,rideStops,at:now,...useExtra};
+    const req={reqId,id:useId,from:where(G.p.S),ride:SDOC.trip?.id,rideStops,at:now,realAt:realNow,...useExtra};
     const catKeys=Object.keys(activeCats());
     const nextSpotCat=spotC?catKeys[Math.random()*catKeys.length|0]:null;
     if(nextSpotCat)rollLogs.push(`Spotty Memory re-rolled: ${nextSpotCat} is now disabled.`);
@@ -2449,7 +2516,7 @@ async function send(id,extra){
     G.gilded=null;G.free=false;(G.vetoed||=[]).push(id);G.hand.push(...take(3));G.asked++;
     log(`Gilded Inquiry: “${c.label}” is vetoed. The hider draws 3 cards.`);return render();
   }
-  G.pending={id,from:where(G.p.S),at:utcNow(),ride:G.p.S.trip?.id,...extra};G.asked++;
+  G.pending={id,from:where(G.p.S),at:nowMs(),realAt:utcNow(),ride:G.p.S.trip?.id,...extra};G.asked++;
   G.count[id]=(G.count[id]||0)+1;preview.clearLayers();map.closePopup();
   log(`Seeker asks (${c.cat}): ${c.label}${G.pending.to?', line fixed at '+second(G.pending.at):''}`);render();
 }
@@ -2498,10 +2565,11 @@ function answer(label){
   const q=G.pending, c=lookupRule(q.id), catsObj=activeCats(), catMeta=catsObj[c.cat]||['',5,1,1];
   const mins=catMeta[1], draws=catMeta[2], keeps=catMeta[3], times=G.count[q.id]||1;
   label=label||q.label;if(!label)return;
-  G.penalty+=Math.max(0,utcNow()-q.at-mins*60000);
+  const ansElapsed=isTimetableOnly()?(utcNow()-(q.realAt||utcNow())):(nowMs()-q.at);
+  G.penalty+=Math.max(0,ansElapsed-mins*60000);
   const isPhotoQ=c.cat==='Photo'||c.isPhoto;
   if(!isPhotoQ&&!c.isRhyme&&label!=='Cannot be answered'){
-    const clObj={id:q.id,from:q.from,to:q.to,r:q.r,ride:q.ride,rideStops:q.rideStops||null,label,at:q.at||utcNow()};
+    const clObj={id:q.id,from:q.from,to:q.to,r:q.r,ride:q.ride,rideStops:q.rideStops||null,label,at:q.at||nowMs()};
     G.clues.push(clObj);
     if(G.hide?.ll){(G.clueHPos||(G.clueHPos={}))[clueKey(clObj)]=roundLL(G.hide.ll)}
   }
@@ -2959,7 +3027,7 @@ function finishPause(atMs){
     if(c.until&&atMs>=c.until){G.curses.splice(i,1);log(`Curse of the ${c.name} has expired.`)}
     else if(c.retryAt&&atMs>=c.retryAt)c.retryAt=0;
   }
-  G.paused=atMs;G.pausing=0;G.pauseReq=null;G.hPauseIntent=null;
+  G.paused=atMs;G.pausedReal=utcNow();G.pausing=0;G.pauseReq=null;G.hPauseIntent=null;
   if(!G.seekerSnap&&G.p?.S?.pos)G.seekerSnap=buildSeekerSnap(G);
   sel=board=null;map.closePopup();highlight();preview.clearLayers();
   log(`Game paused (${uk(atMs)}). All clocks and timers are frozen.`);
@@ -2999,9 +3067,23 @@ function doPause(now,fromSeekerAgree){
 }
 function doResume(now){
   if(ROLE!=='H'||!G||G.over||!G.paused)return;
-  const dt=Math.max(0,now-G.paused);
   if(!G.gid)G.gid=G.hideStart;
-  G.paused=0;G.pausing=0;G.pauseReq=null;G.hPauseIntent=null;G.pausedTotal=(G.pausedTotal||0)+dt;
+  if(isTimetableOnly(G)){
+    const realDt=Math.max(0,now-(G.pausedReal||now));
+    G.speedBaseReal=now;
+    G.speedBaseGame=G.paused;
+    G.paused=0;G.pausedReal=0;G.pausing=0;G.pauseReq=null;G.hPauseIntent=null;
+    G.pausedTotal=(G.pausedTotal||0)+realDt;
+    const rvPatch={pid:'rv'+now.toString(36),type:'resumeVirtual',at:now};
+    (G.patches||=[]).push(rvPatch);
+    if(G.seekerSnap)applyPatchesToSeekerDoc(G.seekerSnap,[rvPatch]);
+    board=sel=boardAt=null;
+    log(`Game resumed by mutual agreement after ${durText(realDt)} (${gameSpeed(G)}× Timetable-Only).`);
+    save(true);syncLobby();render();
+    return;
+  }
+  const dt=Math.max(0,now-G.paused);
+  G.paused=0;G.pausedReal=0;G.pausing=0;G.pauseReq=null;G.hPauseIntent=null;G.pausedTotal=(G.pausedTotal||0)+dt;
   if(G.hideStart)G.hideStart+=dt;
   if(G.carryStart)G.carryStart+=dt;
   if(G.seekStart)G.seekStart+=dt;
@@ -3046,22 +3128,22 @@ function doResume(now){
 }
 function sendPauseIntent(kind){
   if(!G||G.over||G.pausing)return;
-  const now=utcNow(), want=G.paused?'resume':'pause';
+  const realNow=utcNow(), gameT=nowMs(), want=G.paused?'resume':'pause';
   if(ROLE==='S'){
     const hWants=PUB?.hPauseIntent?.kind===want;
     if(kind==='req'){
       if(hWants&&want==='pause'){
         // Both agree to pause! Even if Hider is offline, cut Seeker's ride to next stop right now.
         seekerMutate(s=>{
-          s.pauseIntent={kind:'pause',ts:now};
-          const ns=prepareSeekerTripForPause(s,now);
-          if(ns){s.agreedPausing=now;s.agreedPauseAt=0}
-          else{s.agreedPausing=0;s.agreedPauseAt=now}
+          s.pauseIntent={kind:'pause',ts:realNow};
+          const ns=prepareSeekerTripForPause(s,gameT);
+          if(ns){s.agreedPausing=gameT;s.agreedPauseAt=0}
+          else{s.agreedPausing=0;s.agreedPauseAt=gameT}
         },'Seeker agreed to pause the game.');
       }else if(hWants&&want==='resume'){
-        seekerMutate(s=>{s.pauseIntent={kind:'resume',ts:now}},'Seeker agreed to resume — resuming as soon as Hider syncs.');
+        seekerMutate(s=>{s.pauseIntent={kind:'resume',ts:realNow}},'Seeker agreed to resume — resuming as soon as Hider syncs.');
       }else if(!SDOC.pauseIntent||SDOC.pauseIntent.kind!==want){
-        seekerMutate(s=>{s.pauseIntent={kind:want,ts:now}},`Seeker ${want==='resume'?'is ready to resume':'requested to pause'} the game.`);
+        seekerMutate(s=>{s.pauseIntent={kind:want,ts:realNow}},`Seeker ${want==='resume'?'is ready to resume':'requested to pause'} the game.`);
       }
     }else if(kind==='cancel'){
       if(SDOC.pauseIntent){
@@ -3069,7 +3151,7 @@ function sendPauseIntent(kind){
       }
     }else if(kind==='decline'){
       if(hWants){
-        seekerMutate(s=>{s.pauseDeclineTs=now;s.pauseIntent=null},`Seeker declined the ${want} request.`);
+        seekerMutate(s=>{s.pauseDeclineTs=realNow;s.pauseIntent=null},`Seeker declined the ${want} request.`);
       }
     }
     return;
@@ -3078,17 +3160,152 @@ function sendPauseIntent(kind){
   const sWants=latestSeekerDoc?.pauseIntent?.kind===want;
   if(kind==='req'){
     if(G.paused){
-      if(sWants)return doResume(now);
-      if(G.hPauseIntent?.kind!=='resume'){G.hPauseIntent={kind:'resume',ts:now};G.pauseReq='H';log('Hider is ready to resume the game.');render()}
+      if(sWants)return doResume(realNow);
+      if(G.hPauseIntent?.kind!=='resume'){G.hPauseIntent={kind:'resume',ts:realNow};G.pauseReq='H';log('Hider is ready to resume the game.');render()}
     }else{
-      if(sWants)return doPause(now,false);
-      if(G.hPauseIntent?.kind!=='pause'){G.hPauseIntent={kind:'pause',ts:now};G.pauseReq='H';log('Hider requested to pause the game.');render()}
+      if(sWants)return doPause(gameT,false);
+      if(G.hPauseIntent?.kind!=='pause'){G.hPauseIntent={kind:'pause',ts:realNow};G.pauseReq='H';log('Hider requested to pause the game.');render()}
     }
   }else if(kind==='cancel'){
     if(G.hPauseIntent){G.hPauseIntent=null;G.pauseReq=null;log(`Hider cancelled the ${want} request.`);render()}
   }else if(kind==='decline'){
-    if(sWants){G.pauseDeclineTs=now;G.pauseReq=null;G.hPauseIntent=null;log(`Hider declined the ${want} request.`);render()}
+    if(sWants){G.pauseDeclineTs=realNow;G.pauseReq=null;G.hPauseIntent=null;log(`Hider declined the ${want} request.`);render()}
   }
+}
+
+// =========================================================================
+// Mutual Speed-Up (1x Live as normal; 2x-60x Timetable-Only when both agree)
+// =========================================================================
+const SPEED_PRESETS=[1,2,5,10,15,30,60];
+function currentSpeedIntents(){
+  if(!G)return{h:null,s:null,req:null};
+  const h=ROLE==='H'?G.hSpeedIntent:PUB?.hSpeedIntent||null;
+  const s=ROLE==='H'?latestSeekerDoc?.speedIntent||null:SDOC?.speedIntent||null;
+  return{h,s,req:computeSpeedReq(gameSpeed(G),h,s)};
+}
+function applySpeedChange(targetSpd,realNow=utcNow()){
+  if(ROLE!=='H'||!G||G.over||G.paused||G.pausing)return;
+  const spd=Math.max(1,Math.min(60,Math.round(Number(targetSpd)||1)));
+  const curGame=nowMs();
+  const prevTT=!!G.timetableOnly;
+  G.speed=spd;
+  if(spd>1)G.timetableOnly=true;
+  if(G.timetableOnly){
+    G.speedBaseReal=realNow;
+    G.speedBaseGame=curGame;
+    // Freeze active rides to their current scheduled timetable anchors (no live delay shifts)
+    for(const k of ['H','S']){
+      if(G.p[k]?.trip&&!G.p[k].trip.walk)G.p[k].trip.shifted=true;
+    }
+  }
+  G.hSpeedIntent=null;
+  board=sel=boardAt=null;
+  const modeNote=spd>1
+    ?(!prevTT?'Timetable-Only mode activated — scheduled timetables only, no live delays':'Timetable-Only mode')
+    :(G.timetableOnly?'Timetable-Only mode':'Live real-time mode');
+  log(`Game speed set to ${spd}× by mutual agreement (${modeNote}).`,false,curGame);
+  save(true);render(true);
+}
+function sendSpeedIntent(kind,targetVal){
+  if(!G||G.over||G.paused||G.pausing)return;
+  const realNow=utcNow(), curSpd=gameSpeed(G);
+  const spd=Math.max(1,Math.min(60,Math.round(Number(targetVal)||1)));
+  if(ROLE==='S'){
+    const hSpd=PUB?.hSpeedIntent?.speed||0;
+    if(kind==='req'){
+      if(spd===curSpd)return;
+      if(hSpd===spd){
+        seekerMutate(s=>{s.speedIntent={speed:spd,ts:realNow}},`Seeker agreed to ${spd}× speed — activating as soon as Hider syncs.`);
+      }else{
+        seekerMutate(s=>{s.speedIntent={speed:spd,ts:realNow}},`Seeker proposed ${spd}× speed${spd>1?' (Timetable-Only mode)':''}.`);
+      }
+    }else if(kind==='cancel'){
+      if(SDOC?.speedIntent)seekerMutate(s=>{s.speedIntent=null},'Seeker cancelled the speed change request.');
+    }else if(kind==='decline'){
+      if(hSpd)seekerMutate(s=>{s.speedDeclineTs=realNow;s.speedIntent=null},`Seeker declined the ${hSpd}× speed request.`);
+    }
+    return;
+  }
+  // Hider side
+  const sSpd=latestSeekerDoc?.speedIntent?.speed||0;
+  if(kind==='req'){
+    if(spd===curSpd)return;
+    if(sSpd===spd)return applySpeedChange(spd,realNow);
+    G.hSpeedIntent={speed:spd,ts:realNow};
+    log(`Hider proposed ${spd}× speed${spd>1?' (Timetable-Only mode)':''}.`);
+    render(true);
+  }else if(kind==='cancel'){
+    if(G.hSpeedIntent){G.hSpeedIntent=null;log('Hider cancelled the speed change request.');render(true)}
+  }else if(kind==='decline'){
+    if(sSpd){G.speedDeclineTs=realNow;G.hSpeedIntent=null;log(`Hider declined the ${sSpd}× speed request.`);render(true)}
+  }
+}
+function updateSpeedBtn(){
+  const b=$('speedBtn');if(!b)return;
+  if(!G||G.over||(ROLE==='S'&&seekerBlocked())){b.hidden=true;return}
+  b.hidden=false;
+  b.disabled=!!(G.paused||G.pausing);
+  const spd=gameSpeed(G), tt=isTimetableOnly(G);
+  const {h,s}=currentSpeedIntents();
+  const myIn=ROLE==='H'?h:s, othIn=ROLE==='H'?s:h;
+  if(othIn&&othIn.speed!==spd&&(!myIn||myIn.speed!==othIn.speed)){
+    b.textContent=`Agree ${othIn.speed}×?`;b.className='speed-btn pause-alert';
+  }else if(myIn&&myIn.speed!==spd){
+    b.textContent=`Req ${myIn.speed}×…`;b.className='speed-btn pause-wait';
+  }else if(spd>1){
+    b.textContent=`${spd}× TT`;b.className='speed-btn speed-fast';
+  }else if(tt){
+    b.textContent='1× TT';b.className='speed-btn speed-tt';
+  }else{
+    b.textContent='1× Live';b.className='speed-btn';
+  }
+}
+function speedBanner(){
+  if(!G||G.over||G.paused||G.pausing)return'';
+  const other=ROLE==='H'?'Seeker':'Hider', spd=gameSpeed(G), tt=isTimetableOnly(G);
+  const {h,s}=currentSpeedIntents();
+  const myIn=ROLE==='H'?h:s, othIn=ROLE==='H'?s:h;
+  if(ROLE==='S'&&h?.speed&&s?.speed&&h.speed===s.speed&&h.speed!==spd){
+    return`<div class="speed-card"><b>Both players agreed to ${h.speed}× speed</b><p class="mut" style="margin:6px 0 0">Waiting for Hider’s screen to sync…</p></div>`;
+  }
+  if(othIn&&othIn.speed!==spd){
+    const switchWarn=!tt&&othIn.speed>1?' This will switch the game from <b>1× Live</b> to <b>Timetable-Only mode</b> (scheduled timetables only, no live delays).':' Uses scheduled timetables only (no live delays).';
+    return`<div class="speed-card speed-card-ask"><b>The ${other} proposed ${othIn.speed}× game speed.</b><p class="mut" style="margin:6px 0">Currently <b>${spd}× ${tt?'Timetable-Only':'Live'}</b>.${switchWarn} Both players must agree before speed changes.</p><div class="q" style="margin:6px 0 0"><button class="btn-fill-s" data-do="speedagree" data-v="${othIn.speed}">Agree &amp; Set ${othIn.speed}×</button><button data-do="speedopen">Counter-propose</button><button data-do="speeddecline">Decline</button></div></div>`;
+  }
+  if(myIn&&myIn.speed!==spd){
+    return`<div class="speed-card"><b>Requested ${myIn.speed}× speed</b> — waiting for the ${other} to agree.${!tt&&myIn.speed>1?' <span class="mut">(Switches to Timetable-Only mode once agreed.)</span>':''}<div class="q" style="margin:6px 0 0"><button data-do="speedopen">Change</button><button data-do="speedcancel">Cancel request</button></div></div>`;
+  }
+  return'';
+}
+function openSpeedDialog(){
+  const d=$('speedDlg');if(!d||!G||G.over||G.paused||G.pausing)return;
+  const curSpd=gameSpeed(G), tt=isTimetableOnly(G), other=ROLE==='H'?'Seeker':'Hider';
+  const {h,s}=currentSpeedIntents();
+  const othIn=ROLE==='H'?s:h;
+  let picked=othIn?.speed&&othIn.speed!==curSpd?othIn.speed:(curSpd===1?10:curSpd);
+  const draw=()=>{
+    const isSame=picked===curSpd, isAgree=!!(othIn&&othIn.speed===picked&&!isSame);
+    const modeDesc=tt
+      ?`Currently running at <b>${curSpd}× Timetable-Only</b> (scheduled timetables only, no live delays).`
+      :`Currently running at <b>1× Live</b> (real-time departures &amp; delays as normal). Speeding up (<b>2×–60×</b>) switches this match to <b>Timetable-Only mode</b> once both Hider and Seeker agree.`;
+    d.innerHTML=`<h2>Game Speed (Mutual Agreement)</h2>
+      <p class="mut">${modeDesc}</p>
+      <div class="speed-presets">${SPEED_PRESETS.map(v=>`<button type="button" data-sp="${v}" class="${picked===v?'on':''}">${v}×${v===1&&!tt?' Live':''}</button>`).join('')}</div>
+      <label class="lobby-field">Custom speed (1–60×) <input id="customSpeedIn" class="mono" type="number" min="1" max="60" step="1" value="${picked}"></label>
+      <p class="mut" style="margin:6px 0">${picked>1?`<b>${picked}× Timetable-Only:</b> 1 real minute = ${picked} game minutes. Only scheduled timetables are used (no live delays; question reply timers still use real wall-clock time).`:(tt?'<b>1× Timetable-Only:</b> normal pace on scheduled timetables.':'<b>1× Live:</b> runs as normal with live real-time departures &amp; delays.')}</p>
+      ${othIn&&othIn.speed!==curSpd?`<p style="margin:6px 0;color:var(--teal)"><b>The ${other} currently proposed ${othIn.speed}×.</b></p>`:''}
+      <div class="dice-act">
+        <button id="speedProposeBtn" class="btn-fill-s" ${isSame?'disabled':''}>${isSame?`Already at ${curSpd}×`:isAgree?`Agree & Set ${picked}×`:`Propose ${picked}×`}</button>
+        <button id="speedCloseBtn">Close</button>
+      </div>`;
+    d.querySelectorAll('[data-sp]').forEach(btn=>btn.onclick=()=>{picked=+btn.dataset.sp;draw()});
+    const inp=$('customSpeedIn');
+    if(inp)inp.oninput=()=>{const v=Math.max(1,Math.min(60,Math.round(Number(inp.value)||1)));picked=v;const pb=$('speedProposeBtn');if(pb){const same=v===curSpd, ag=!!(othIn&&othIn.speed===v&&!same);pb.disabled=same;pb.textContent=same?`Already at ${curSpd}×`:ag?`Agree & Set ${v}×`:`Propose ${v}×`}};
+    $('speedProposeBtn').onclick=()=>{d.close();sendSpeedIntent('req',picked)};
+    $('speedCloseBtn').onclick=()=>d.close();
+  };
+  draw();
+  if(!d.open)d.showModal();
 }
 function updatePauseBtn(){
   const b=$('pauseBtn');if(!b)return;
@@ -3180,15 +3397,17 @@ function departures(p,mine){
   // Seeker can board trains freely even while waiting for an offline Hider to answer a question!
   const live=mine&&!reserveMode&&!G.over&&(ROLE==='S'||!G.pending);
   const etaHere=etaForStation(p,here);
-  const queryAt=boardAt&&boardAt>utcNow()?boardAt:null;
+  const curT=nowMs(), ttOnly=isTimetableOnly();
+  const queryAt=boardAt&&boardAt>curT?boardAt:null;
   const slot=queryAt?Math.floor(queryAt/60000):'now';
-  const bKey=`${tab}|${ll}|${slot}`;
+  const bKey=`${tab}|${ll}|${slot}|${ttOnly?1:0}`;
   const hereDisp=isJP()&&typeof jpTranslateStation==='function'?jpTranslateStation(here.n,here.ll):here.n;
   const tabLbl=k=>isNYC()?({rail:'Rail (LIRR/MNR/SIR)',tube:'Subway & Tram',ferry:'Ferries',bus:'MTA Buses'}[k]||TABS[k][0]):TABS[k][0];
-  let h=`<h2><span class="tag">${reserveMode&&canBook?'EARLY BOOKING':'REAL TIMETABLE'}</span>Departures</h2><div class="q">${Object.entries(TABS).map(([k])=>`<button data-do="tab" data-v="${k}" class="${k===tab?'on':''}">${tabLbl(k)}</button>`).join('')}</div>`;
+  let h=`<h2><span class="tag">${reserveMode&&canBook?'EARLY BOOKING':ttOnly?`TIMETABLE ONLY · ${gameSpeed()}×`:'REAL TIMETABLE'}</span>Departures</h2><div class="q">${Object.entries(TABS).map(([k])=>`<button data-do="tab" data-v="${k}" class="${k===tab?'on':''}">${tabLbl(k)}</button>`).join('')}</div>`;
   h+=`<p><b>${esc(hereDisp)}</b>${peek?` ${canBook?'(early booking)':'(viewing only)'} <button data-do="mine">${p.trip?'Close board':'Back to my location'}</button>`:''}</p>`;
   h+=`<div class="time-bar"><span class="mut">From <b class="mono">${queryAt?uk(queryAt):'now'}</b></span><div class="q" style="margin:0"><button data-do="btime" data-v="now" ${!queryAt?'disabled':''}>Now</button>${etaHere?`<button data-do="btime" data-v="eta" ${queryAt&&Math.abs(queryAt-etaHere)<60000?'disabled':''}>Arrival (${hm(etaHere)})</button>`:''}<button data-do="btime" data-v="-30" ${!queryAt?'disabled':''}>−30m</button><button data-do="btime" data-v="+30">+30m</button><button data-do="btime" data-v="+60">+1h</button></div></div>`;
-  if(!board||board.key!==bKey||utcNow()-board.at>60000)load(ll,tab,queryAt);
+  const staleFast=ttOnly&&!queryAt&&board?.list&&utcNow()-board.at>4000&&board.list.filter(t=>Date.parse(t.place.departure)>=curT).length<3;
+  if(!board||board.key!==bKey||utcNow()-board.at>60000||staleFast)load(ll,tab,queryAt);
   const bookedIds=new Set([...(p.res||[]).map(r=>r.id),...(p.trip?.id?[p.trip.id]:[])]);
   if(sel){
     const already=bookedIds.has(sel.t.tripId);
@@ -3213,15 +3432,15 @@ function departures(p,mine){
       else if(already)why='Booked';
       else if(missedConn)why='Before arr';
       else if(fullQ)why='Max booked';
-      const ok=reserveMode?(canBook&&!why&&sel.dep>utcNow()):(live&&!why);
+      const ok=reserveMode?(canBook&&!why&&sel.dep>nowMs()):(live&&!why);
       const goLbl=reserveMode?(isAbroad&&ROLE==='H'&&hiding()?'Reserve (transit)':'Reserve'):(isAbroad&&ROLE==='H'&&hiding()?'Get off (transit)':'Get off');
       return`<button data-do="${act}" data-v="${i}" ${!ok?'disabled':''}><b>●</b><span>${esc(x.name)}</span><span>${why||(ok?goLbl:'')}</span><small>arr ${uk(Date.parse(x.scheduledArrival))}${late(x.arrival,x.scheduledArrival)}${x.scheduledDeparture?', dep '+uk(Date.parse(x.scheduledDeparture)):''}${isAbroad?` · outside ${playAreaLabel()}`:''}</small></button>`;
     }).join('')+'</div>';
   }
   const cursed=live&&G.phase==='seek'&&blocked('board');
-  const curseMsg=(G.jam||0)>utcNow()?`Jammed Door: blocked from boarding until ${uk(G.jam)}.`:'Cursed: no boarding until the curse is cleared.';
+  const curseMsg=(G.jam||0)>nowMs()?`Jammed Door: blocked from boarding until ${uk(G.jam)}.`:'Cursed: no boarding until the curse is cleared.';
   if(tab==='ferry'){
-    return h+(cursed?`<p class="alert">${curseMsg}</p>`:'')+ferryBoardHtml(here,ll,p,live&&!cursed,reserveMode,canBook,queryAt||utcNow(),etaHere,bookedIds);
+    return h+(cursed?`<p class="alert">${curseMsg}</p>`:'')+ferryBoardHtml(here,ll,p,live&&!cursed,reserveMode,canBook,queryAt||nowMs(),etaHere,bookedIds);
   }
   if(board.error)h+=`<p class="mut">${esc(board.error)}</p>`;
   if(!board.list)return h+(board.error?'':'<p class="mut">Loading real departures…</p>');
@@ -3231,7 +3450,7 @@ function departures(p,mine){
     const shkCnt=board.list.filter(t=>!!shinkansenMeta(t)).length;
     h+=`<div class="q" style="margin:0 0 6px"><button data-do="shkfilter" data-v="0" class="${!jpShkOnly?'on':''}" style="padding:3px 8px;font-size:12px">All trains (${board.list.length})</button><button data-do="shkfilter" data-v="1" class="${jpShkOnly?'on':''}" style="padding:3px 8px;font-size:12px">🚅 Shinkansen only (${shkCnt})</button></div>`;
   }else if(jpShkOnly){jpShkOnly=false}
-  const rows=board.list.map((t,i)=>({t,i,shk:isJP()&&typeof shinkansenMeta==='function'?shinkansenMeta(t):null,nycB:isNYC()&&typeof nycLineMeta==='function'?nycLineMeta(t):null})).filter(r=>!jpShkOnly||!!r.shk);
+  const rows=board.list.map((t,i)=>({t,i,shk:isJP()&&typeof shinkansenMeta==='function'?shinkansenMeta(t):null,nycB:isNYC()&&typeof nycLineMeta==='function'?nycLineMeta(t):null})).filter(r=>(queryAt||Date.parse(r.t.place.departure)>=curT)&&(!jpShkOnly||!!r.shk));
   return h+(cursed?`<p class="alert">${curseMsg}</p>`:'')+`<div class="board">${rows.map(({t,i,shk,nycB})=>{
     const end=t.nextStops.at(-1), depMs=Date.parse(t.place.departure);
     const isB=bookedIds.has(t.tripId), tooEarly=reserveMode&&etaHere&&depMs<etaHere;
@@ -3304,7 +3523,7 @@ function ferryBoardHtml(here,ll,p,canSailNow,reserveMode,canBook,fromMs,etaHere,
       else if(outZ)why='Outside zone';
       else if(beforeArr)why='Before arr';
       else if(fullQ)why='Max booked';
-      const ok=reserveMode?(canBook&&!why&&it.dep>utcNow()):(canSailNow&&!p.trip&&!why&&it.dep>utcNow());
+      const ok=reserveMode?(canBook&&!why&&it.dep>nowMs()):(canSailNow&&!p.trip&&!why&&it.dep>nowMs());
       const right=why||(ok?(reserveMode?'Book':'Board'):it.srcLabel);
       const depStr=hm(it.dep);
       const arrStr=hm(it.arr);
@@ -3344,15 +3563,17 @@ function clock(){
   const el=$('clock');
   const ukEl=$('ukTime');
   if(ukEl){
-    const nowClk=utcNow();
+    const tt=isTimetableOnly();
+    const nowClk=tt?nowMs():utcNow();
     ukEl.textContent=utcSec(nowClk)+' '+displayTzLabel(nowClk);
-    ukEl.title=utcSynced?`Synced via ${utcSource} (offset ${utcOffset>=0?'+':''}${Math.round(utcOffset)} ms vs device clock)`:'Waiting for network UTC sync (using device clock)';
+    ukEl.title=tt?`Timetable-Only virtual clock (${gameSpeed()}× speed)`:(utcSynced?`Synced via ${utcSource} (offset ${utcOffset>=0?'+':''}${Math.round(utcOffset)} ms vs device clock)`:'Waiting for network UTC sync (using device clock)');
   }
   const syncEl=$('utcSync');
   if(syncEl)syncEl.textContent=utcSynced?'':' (syncing…)';
   if(!G){el.textContent='00:00:00';el.className='';return}
   const t=G.phase==='carry'?'Carry '+hms(nowMs()-(G.carryStart||G.gid||nowMs())):G.phase==='hide'?'Hide '+hms(G.hideStart+hideDurMs()-nowMs()):hms((G.over||(G.moveUntil?G.moveAt:nowMs()))-G.seekStart);
-  el.textContent=G.paused?'PAUSED · '+t:G.pausing?'PAUSING · '+t:t;
+  const spdTag=gameSpeed()>1?`${gameSpeed()}× · `:'';
+  el.textContent=G.paused?'PAUSED · '+t:G.pausing?'PAUSING · '+t:spdTag+t;
   el.className=G.paused||G.pausing?'clock-paused':'';
 }
 function onUtcSynced(){
@@ -3363,7 +3584,7 @@ let rendered=0;
 function render(forceDom){
   if(panelTouching&&!forceDom){pendingRender=true;return}
   pendingRender=false;
-  rendered=utcNow();clock();updatePauseBtn();
+  rendered=utcNow();clock();updatePauseBtn();updateSpeedBtn();
   const applyPanel=(h,logH)=>{
     if(forceDom||h!==lastPanelHtml){$('panel').innerHTML=h;lastPanelHtml=h;clock()}
     if(forceDom||logH!==lastLogHtml){$('log').innerHTML=logH;lastLogHtml=logH}
@@ -3554,7 +3775,8 @@ function render(forceDom){
   }
   const hider=ROLE==='H', p=me, mine=!G.paused&&!G.pausing&&ROLE===active(), q=G.pending, off=G.paused||G.pausing||q||p.trip?'disabled':'';
   const pinBox=pinBanner?`<div class="pin-banner"><p style="margin:0 0 6px">${pinBanner}</p><div class="q" style="margin:0"><button data-do="copypin">Copy PIN</button><button data-do="dismisspin">Dismiss</button></div></div>`:'';
-  let h=`<p class="mut">${isNYC()?'NYC time':isJP()?'Japan time':isCH()?'Swiss time':'UTC time'} <span id="ukTime" class="mono"></span><span id="utcSync"></span>${G.pausedTotal?` · Total paused ${durText(G.pausedTotal)}`:''}</p>`+pinBox+pauseBanner()+`<h2>${hider?'Hider':'Seeker'}</h2>`;
+  const spdBadge=isTimetableOnly()?`<span class="speed-badge">${gameSpeed()}× TIMETABLE</span>`:'';
+  let h=`<p class="mut">${isNYC()?'NYC time':isJP()?'Japan time':isCH()?'Swiss time':'UTC time'} <span id="ukTime" class="mono"></span><span id="utcSync"></span>${spdBadge}${G.pausedTotal?` · Total paused ${durText(G.pausedTotal)}`:''}</p>`+pinBox+pauseBanner()+speedBanner()+`<h2>${hider?'Hider':'Seeker'}</h2>`;
   if(G.over){
     const nextR=(G.round||1)+1, newRole=hider?'Seeker':'Hider';
     const pSw=hider?G.partnerRematch:G.rematch;
@@ -3634,7 +3856,7 @@ function where({pos,trip}){
 function tick(){
   if(!G||G.over)return clock();
   if(G.paused){clock();return}
-  const now=utcNow();let changed=false;
+  const now=nowMs(), realNow=utcNow();let changed=false;
   if(ROLE==='H'){
     let effNow=now, pauseNow=false;
     if(G.pausing){
@@ -3691,7 +3913,7 @@ function tick(){
         else if(!inMta&&c.mtaArrived){c.mtaStayed=(c.mtaStayed||0)+Math.max(0,now-c.mtaArrived);c.mtaArrived=0;changed=true}
         const mtaNeedMs=(c.mtaMins||10)*60000;
         if(mtaStayedMs(c,spH)>=mtaNeedMs){G.curses.splice(i,1);pushLogH(`Seeker finished ${c.mtaMins||10} min at the Mediocre Travel Agent spot — curse cleared!`,false,now);changed=true;continue}
-        if(inMta&&now-rendered>5000)changed=true;
+        if(inMta&&realNow-rendered>5000)changed=true;
       }
       if(c.frozenDot){
         if(c.frozenUntil&&now>=c.frozenUntil){G.curses.splice(i,1);pushLogH('Curse of the Frozen Dot 30-min freeze has ended.',false,c.frozenUntil);changed=true;continue}
@@ -3705,7 +3927,7 @@ function tick(){
           }
           changed=true;continue;
         }
-        if(!c.frozenUntil&&c.checkAt&&now-rendered>1000)changed=true;
+        if(!c.frozenUntil&&c.checkAt&&realNow-rendered>1000)changed=true;
       }
       if(c.longshot){
         if(c.frozenUntil&&now>=c.frozenUntil){G.curses.splice(i,1);pushLogH('Curse of the Long Shot 45-min freeze has ended.',false,c.frozenUntil);changed=true;continue}
@@ -3792,7 +4014,7 @@ function tick(){
           SDOC.curseOps[cid]={...curOp,mtaStayed:mtaNeedMs,mtaArrived:0,cleared:true,updatedAt:now};
           (SDOC.logS||=[]).unshift(logEntry(`Seeker finished ${c.mtaMins||10} min at the Mediocre Travel Agent spot — curse cleared!`,false,now));
           sDirty=true;continue;
-        }else if(inMta&&now-rendered>5000)changed=true;
+        }else if(inMta&&realNow-rendered>5000)changed=true;
       }
       if(c.frozenDot){
         if(c.frozenUntil&&now>=c.frozenUntil){
@@ -3811,7 +4033,7 @@ function tick(){
           }
           sDirty=true;continue;
         }
-        if(!c.frozenUntil&&c.checkAt&&now-rendered>1000)changed=true;
+        if(!c.frozenUntil&&c.checkAt&&realNow-rendered>1000)changed=true;
       }
       if(c.longshot){
         if(c.frozenUntil&&now>=c.frozenUntil){
@@ -3825,7 +4047,7 @@ function tick(){
           (SDOC.logS||=[]).unshift(logEntry(`Curse of the Long Shot: 5 min expired — Seeker frozen until ${uk(freezeEnd)}.`,false,c.deadline));
           sDirty=true;continue;
         }
-        if(!c.frozenUntil&&c.deadline&&now-rendered>1000)changed=true;
+        if(!c.frozenUntil&&c.deadline&&realNow-rendered>1000)changed=true;
       }
       if(c.rewind&&G.last){const nr=km(sp,G.last)<=.3;if(nr!==!!c.near){c.near=nr;changed=true}}
     }
@@ -3892,6 +4114,10 @@ $('panel').onclick=e=>{
   if(act==='pausereq'||act==='pauseagree')return sendPauseIntent('req');
   if(act==='pausecancel')return sendPauseIntent('cancel');
   if(act==='pausedecline')return sendPauseIntent('decline');
+  if(act==='speedopen')return openSpeedDialog();
+  if(act==='speedagree')return sendSpeedIntent('req',+v);
+  if(act==='speedcancel')return sendSpeedIntent('cancel');
+  if(act==='speeddecline')return sendSpeedIntent('decline');
   if(act==='focusmove'){
     const m=(G.moveReveals||[]).at(-1);
     if(m?.ll)map.setView(m.ll,Math.max(map.getZoom(),12));
@@ -3907,7 +4133,7 @@ $('panel').onclick=e=>{
     const here=peek||activeStationOf(G.p[ROLE].pos);
     if(v==='now')boardAt=null;
     else if(v==='eta')boardAt=etaForStation(G.p[ROLE],here);
-    else{const base=boardAt&&boardAt>utcNow()?boardAt:utcNow();const next=base+(+v)*60000;boardAt=next>utcNow()+60000?next:null}
+    else{const curT=nowMs(), base=boardAt&&boardAt>curT?boardAt:curT;const next=base+(+v)*60000;boardAt=next>curT+60000?next:null}
     sel=null;highlight();render(true);
   }
   if(act==='plan'){
@@ -4012,6 +4238,7 @@ $('panel').onchange=e=>{
 $('panel').onmouseleave=()=>{highlight();showPreview();showCurseTip()};
 $('panel').onfocusin=e=>showCurseTip(e.target.closest('[data-curse]'));
 $('panel').onfocusout=()=>showCurseTip();
+if($('speedBtn'))$('speedBtn').onclick=openSpeedDialog;
 $('pauseBtn').onclick=()=>{
   if(!G||G.over)return;
   if(G.pauseReq===ROLE)sendPauseIntent('cancel');
@@ -4065,4 +4292,6 @@ if(ROLE==='H'){
 if(typeof initShadeCache==='function')initShadeCache();
 try{mapLayers()}catch(e){console.error(e);warn.addTo(map)}
 initNet();
-if(G&&!G.over)tick();render(true);if(G?.over)summary();setInterval(tick,1000);
+if(G&&!G.over)tick();render(true);if(G?.over)summary();
+let _lastTickAt=0;
+setInterval(()=>{const fast=gameSpeed()>1&&!G?.paused&&!G?.over,t=Date.now();if(!fast&&t-_lastTickAt<950)return;_lastTickAt=t;tick()},250);

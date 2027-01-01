@@ -685,7 +685,7 @@ function initSwissQuestions(){
   addC('Oddball','Town rhyme (5 words)','Hider sends 5 words, one of which rhymes with their hiding town/station name.',null,{isRhyme:true});
   addC('Oddball','Station departures (next 60 min)','Live count of scheduled transit departures from the hider’s station in the next 60 min.',
     async({h})=>{
-      const z=G?.zone?.ll||h, now=utcNow(), end=now+3600000;
+      const z=G?.zone?.ll||h, now=nowMs(), end=now+3600000;
       const list=await departuresAt(z,'rail').catch(()=>[]);
       const n=list.filter(t=>Date.parse(t.place.departure)<=end).length;
       if(n>0)return`${n} train departure${n===1?'':'s'} in next 60 min`;
@@ -830,7 +830,7 @@ function triggerSwissRelocate(mins,sourceLabel){
   const oldLL=roundLL(where(G.p.H)||G.hide?.ll);
   const oldName=G.hide?.name||G.zone?.name||'Old hiding spot';
   const oldZone=G.zone?{ll:roundLL(G.zone.ll),r:G.zoneR||defaultZoneR(),name:G.zone.name||oldName}:null;
-  G.moveAt=utcNow();G.moveUntil=G.moveAt+mins*60000;G.pending=null;
+  G.moveAt=nowMs();G.moveUntil=G.moveAt+mins*60000;G.pending=null;
   (G.moveReveals||(G.moveReveals=[])).push({ll:oldLL,name:oldName,zone:oldZone,at:G.moveAt});
   G.p.H.pos=oldLL;G.p.H.trip=null;G.p.H.res=[];
   if(G.hide)G.hide.ll=oldLL;
@@ -859,7 +859,7 @@ async function rollSwissCurseDice(nDice){
 function applySwissCurse(sum,rolls){
   const def=CH_CURSE_TABLE[sum];
   if(!def)return;
-  const now=utcNow(), cid='ch'+now.toString(36)+Math.random().toString(36).slice(2,5);
+  const now=nowMs(), cid='ch'+utcNow().toString(36)+Math.random().toString(36).slice(2,5);
   const rollStr=`Curse Dice (${rolls.join('+')}=${sum}): ${def.name}`;
   if(def.kind==='dud'){log(`${rollStr} — nothing happens!`);return}
   if(def.kind==='freemoney'){
@@ -971,7 +971,7 @@ function clearEggWithFreeze(idx){
   if(ROLE!=='S'||G?.paused||G?.pausing)return;
   const c=G.curses[idx];if(!c?.egg)return;
   if(!window.confirm('Drop your Egg Partner and take a 15-minute movement/question freeze instead?'))return;
-  const until=utcNow()+15*60000;
+  const until=nowMs()+15*60000;
   seekerCurseOp(c.cid||c.name,op=>{op.frozenUntil=until;op.eggDropped=true},`Egg Partner dropped: Seeker frozen for 15 min (until ${uk(until)}).`);
 }
 
@@ -1007,7 +1007,7 @@ function openSwissClock(idx){
       resEl.className='dice-res '+(ok?'ok':'bad');
       const cid=c.cid||c.name;
       if(ok)seekerCurseOp(cid,op=>{op.cleared=true;op.retryAt=0},`Swiss Clock Curse: clapped at ${s.toFixed(2)} s — cleared!`);
-      else seekerCurseOp(cid,op=>{op.retryAt=utcNow()+600000;op.tries=(c.tries||0)+1},`Swiss Clock Curse: clapped at ${s.toFixed(2)} s (missed ±0.5s) — 10 min wait.`);
+      else seekerCurseOp(cid,op=>{op.retryAt=nowMs()+600000;op.tries=(c.tries||0)+1},`Swiss Clock Curse: clapped at ${s.toFixed(2)} s (missed ±0.5s) — 10 min wait.`);
       d.querySelector('.dice-act').innerHTML='<button id="scDone">Continue</button>';
       $('scDone').onclick=finish;
     }
@@ -1050,7 +1050,7 @@ function openWilliamTell(idx){
     resEl.className='dice-res '+(ok?'ok':'bad');
     const cid=c.cid||c.name;
     if(ok)seekerCurseOp(cid,op=>{op.cleared=true;op.retryAt=0},'William Tell Curse: bullseye — cleared!');
-    else seekerCurseOp(cid,op=>{op.retryAt=utcNow()+180000;op.tries=(c.tries||0)+1},'William Tell Curse: missed — 3 min cooldown.');
+    else seekerCurseOp(cid,op=>{op.retryAt=nowMs()+180000;op.tries=(c.tries||0)+1},'William Tell Curse: missed — 3 min cooldown.');
     d.querySelector('.dice-act').innerHTML='<button id="wtDone">Continue</button>';
     $('wtDone').onclick=finish;
   };
@@ -1093,7 +1093,7 @@ function openSwissCheese(idx){
           phase='done';drawGrid();
           $('chRes').textContent='Wrong spot — cheese crumbled! Wait 3 min to retry.';
           $('chRes').className='dice-res bad';
-          seekerCurseOp(cid,op=>{op.retryAt=utcNow()+180000;op.tries=(c.tries||0)+1},'Swiss Cheese Curse: missed a hole — 3 min cooldown.');
+          seekerCurseOp(cid,op=>{op.retryAt=nowMs()+180000;op.tries=(c.tries||0)+1},'Swiss Cheese Curse: missed a hole — 3 min cooldown.');
         }else{
           picked.add(cell);
           if(picked.size>=6){
@@ -1126,7 +1126,7 @@ function submitRansom(idx,raw){
   }else{
     const w=(c.ransom.wrong||0)+1;
     if(w>=3){
-      const retryAt=utcNow()+180000;
+      const retryAt=nowMs()+180000;
       const pool=(typeof isNYC==='function'&&isNYC()&&typeof NYC_RANSOM_WORDS!=='undefined')?NYC_RANSOM_WORDS:(typeof isJP==='function'&&isJP()&&typeof JP_RANSOM_WORDS!=='undefined')?JP_RANSOM_WORDS:CH_RANSOM_CLEAN;
       const nw=pool[Math.random()*pool.length|0];
       seekerCurseOp(cid,op=>{op.ransom={scrambled:scrambleWord(nw),hash:hangHash(cid,88,nw),wrong:0,retryAt}},'Ransom Note: 3 wrong tries — 3 min cooldown & new word.');

@@ -2193,7 +2193,7 @@ async function verifyCensusTaker(idx){
 
 function confirmFrozenDotCast(){
   if(ROLE!=='H'||!G?.frozenDotPick?.spot)return;
-  const pk=G.frozenDotPick, now=utcNow(), cid='fd'+now.toString(36)+Math.random().toString(36).slice(2,5);
+  const pk=G.frozenDotPick, now=nowMs(), cid='fd'+utcNow().toString(36)+Math.random().toString(36).slice(2,5);
   G.curses.push({
     cid,name:'Frozen Dot',
     text:'A Frozen Dot pin was placed on your map! In 15 minutes, if you are within 250 ft (76 m) of that pin, you will be frozen in place for 30 minutes.',

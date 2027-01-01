@@ -878,20 +878,20 @@ function restoreSeekerPositionByHider(){
     const q=raw.toLowerCase();
     const sts=typeof activeStations==='function'?activeStations():[];
     const pts=typeof activePorts==='function'?activePorts():[];
-    const hubs=typeof TRANSIT_HUBS!=='undefined'&&!(typeof isCH==='function'&&isCH())&&!(typeof isJP==='function'&&isJP())?TRANSIT_HUBS:[];
+    const hubs=typeof TRANSIT_HUBS!=='undefined'&&!(typeof isCH==='function'&&isCH())&&!(typeof isJP==='function'&&isJP())&&!(typeof isNYC==='function'&&isNYC())?TRANSIT_HUBS:[];
     const all=[...sts,...pts,...hubs];
     const hit=all.find(x=>x.c&&x.c.toLowerCase()===q)||all.find(x=>x.n&&x.n.toLowerCase()===q)||all.find(x=>x.n&&x.n.toLowerCase().includes(q));
     if(hit?.ll){pos=roundLL(hit.ll);label=hit.n}
   }
   if(!pos){window.alert('No matching station, port, or coordinates found for “'+raw+'”.');return}
   if(!window.confirm(`Move Seeker back to ${label} (${pos[0]}, ${pos[1]})? This will be logged publicly for both players.`))return;
-  const now=utcNow(), pid='rs'+now.toString(36);
+  const now=nowMs(), realNow=utcNow(), pid='rs'+realNow.toString(36);
   G.p.S={pos,from:null,arrived:now,trip:null,res:[]};
   const snap=buildSeekerSnap(G)||{rev:G.seekerRev||1,appliedPatches:[]};
   snap.pos=pos;snap.from=null;snap.walkFrom=null;snap.arrived=now;snap.trip=null;snap.res=[];
   snap.appliedPatches=[...(snap.appliedPatches||[]),pid].slice(-30);
   snap.rev=Math.max(snap.rev||1,G.seekerRev||1)+1;
-  snap.updatedAt=now;
+  snap.updatedAt=realNow;
   G.seekerRev=snap.rev;
   G.seekerSnap=snap;
   (G.patches||=[]).push({pid,type:'relocateSeeker',pos,name:label,at:now});
@@ -1060,7 +1060,7 @@ const CLOUD_BROKERS=[
 const CLIENT_ID='c'+Math.random().toString(36).slice(2,10);
 
 const logText=x=>typeof x==='string'?x:(x?.t||'');
-const logEntry=(text,priv,ts=utcNow())=>({id:ts.toString(36)+Math.random().toString(36).slice(2,6),ts,t:`${uk(ts)} ${text}`,...(priv?{p:1}:{})});
+const logEntry=(text,priv,ts=nowMs())=>({id:ts.toString(36)+Math.random().toString(36).slice(2,6),ts,t:`${uk(ts)} ${text}`,...(priv?{p:1}:{})});
 
 let roomMeta={pub:false,host:'Hider',note:'',createdAt:utcNow()};
 if(ROLE==='H'&&META_KEY){
@@ -1250,11 +1250,18 @@ function buildPubDoc(g){
     hideStart:g.hideStart,
     hideDur:Math.min(HIDE,Math.max(1800000,Number(g.hideDur)||HIDE)),
     paused:g.paused||0,
+    pausedReal:g.pausedReal||0,
     pausing:g.pausing||0,
     pauseReq:g.pauseReq||null,
     hPauseIntent:g.hPauseIntent||null,
     pauseDeclineTs:g.pauseDeclineTs||0,
     pausedTotal:g.pausedTotal||0,
+    speed:gameSpeed(g),
+    timetableOnly:!!g.timetableOnly,
+    speedBaseReal:g.speedBaseReal||0,
+    speedBaseGame:g.speedBaseGame||0,
+    hSpeedIntent:g.hSpeedIntent||null,
+    speedDeclineTs:g.speedDeclineTs||0,
     seekStart:g.seekStart||0,
     moveAt:g.moveAt||0,
     moveUntil:g.moveUntil||0,
@@ -1263,7 +1270,7 @@ function buildPubDoc(g){
     carryPos:g.phase==='carry'?{pos:roundLL(g.p.H.pos),trip:compactTrip(g.p.H.trip)}:null,
     hPosOver:over?{pos:roundLL(g.p.H.pos),trip:compactTrip(g.p.H.trip)}:null,
     locked:!!g.locked,
-    pending:g.pending?{id:g.pending.id,reqId:g.pending.reqId||'',from:roundLL(g.pending.from),to:roundLL(g.pending.to),r:g.pending.r,at:g.pending.at,ride:g.pending.ride,rideStops:g.pending.rideStops||null}:null,
+    pending:g.pending?{id:g.pending.id,reqId:g.pending.reqId||'',from:roundLL(g.pending.from),to:roundLL(g.pending.to),r:g.pending.r,at:g.pending.at,realAt:g.pending.realAt||0,ride:g.pending.ride,rideStops:g.pending.rideStops||null}:null,
     handledReqs:(g.handledReqs||[]).slice(-60),
     count:g.count||{},
     penalty:g.penalty||0,
@@ -1312,11 +1319,18 @@ function buildHiderDoc(g){
     hideStart:g.hideStart,
     hideDur:Math.min(HIDE,Math.max(1800000,Number(g.hideDur)||HIDE)),
     paused:g.paused||0,
+    pausedReal:g.pausedReal||0,
     pausing:g.pausing||0,
     pauseReq:g.pauseReq||null,
     hPauseIntent:g.hPauseIntent||null,
     pauseDeclineTs:g.pauseDeclineTs||0,
     pausedTotal:g.pausedTotal||0,
+    speed:gameSpeed(g),
+    timetableOnly:!!g.timetableOnly,
+    speedBaseReal:g.speedBaseReal||0,
+    speedBaseGame:g.speedBaseGame||0,
+    hSpeedIntent:g.hSpeedIntent||null,
+    speedDeclineTs:g.speedDeclineTs||0,
     seekStart:g.seekStart||0,
     moveAt:g.moveAt||0,
     moveUntil:g.moveUntil||0,
@@ -1413,6 +1427,8 @@ function buildSeekerDocPayload(s){
     pauseDeclineTs:s.pauseDeclineTs||0,
     agreedPauseAt:s.agreedPauseAt||0,
     agreedPausing:s.agreedPausing||0,
+    speedIntent:s.speedIntent||null,
+    speedDeclineTs:s.speedDeclineTs||0,
     releaseReq:s.releaseReq||null,
     rematch:s.rematch||null,
     sAuth:s.sAuth||seekerAuth||null,

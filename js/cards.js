@@ -290,7 +290,7 @@ async function checkJammedDoor(service){
   if(!res)return false;
   const msg=`Jammed Door (${service||'boarding'}): rolled ${res.rolls[0]} + ${res.rolls[1]} = ${res.total}.`;
   if(res.total<7){
-    const until=utcNow()+jMins*60000;
+    const until=nowMs()+jMins*60000;
     if(ROLE==='S'){
       seekerMutate(s=>{s.jam=until},msg);
     }else{
@@ -493,7 +493,7 @@ async function fogJunctionRoll(){
     const pos=where(SDOC);
     let exits=await getJunctionExits(pos);
     if(curses().some(c=>c.rightTurn)){
-      const app=SDOC.trip?.walk?approachPoint(SDOC.trip.path,utcNow()):SDOC.walkFrom;
+      const app=SDOC.trip?.walk?approachPoint(SDOC.trip.path,nowMs()):SDOC.walkFrom;
       const ok=exits.filter(ex=>!detectLeftTurn(ex.path,app));
       if(ok.length)exits=ok;
     }
@@ -515,7 +515,7 @@ async function fogJunctionRoll(){
       if(!gf)return;
       line=trimPath(line,gf.total*0.05);
     }
-    let t=utcNow();
+    let t=nowMs();
     const tr={walk:true,fogStop:true,label:chosen.label,path:line.map((x,i)=>({ll:x,t:i?t+=km(line[i-1],x)/speed*3600000:t}))};
     map.closePopup();
     seekerMutate(s=>{
@@ -595,14 +595,14 @@ async function play(i){
     else if(cost.nearHider&&(!G.hide?.ll||km(sp,G.hide.ll)>cost.nearHider))G.msg=`Casting cost: the seeker must be within ${cost.nearHider} km of you.`;
     else if(cost.off&&G.p.S.trip&&!G.p.S.trip.walk)G.msg='Casting cost: the seeker must be off transport.';
     else if(cost.wrongWay){
-      const tr=G.p.S.trip, nxt=tr&&!tr.walk&&utcNow()>=(tr.dep||0)&&(tr.anchors||[]).slice(1).find(a=>a.t>utcNow());
+      const tr=G.p.S.trip, nxt=tr&&!tr.walk&&nowMs()>=(tr.dep||0)&&(tr.anchors||[]).slice(1).find(a=>a.t>nowMs());
       if(!nxt)G.msg='The seeker isn’t aboard moving transit with another stop ahead.';
       else if(!G.hide?.ll||km(nxt.ll,G.hide.ll)<=km(sp,G.hide.ll))G.msg='Casting cost: the seeker’s next stop must be further from you than their current position.';
-    }else if(o.express&&!(G.p.S.trip?.anchors&&G.p.S.trip.kind!=='bus'&&G.p.S.trip.kind!=='ferry'&&utcNow()>=(G.p.S.trip.dep||0)))G.msg='The seeker isn’t aboard a train right now.';
+    }else if(o.express&&!(G.p.S.trip?.anchors&&G.p.S.trip.kind!=='bus'&&G.p.S.trip.kind!=='ferry'&&nowMs()>=(G.p.S.trip.dep||0)))G.msg='The seeker isn’t aboard a train right now.';
     if(G.msg)return render();
     // Official U-Turn check: next stop must have onward service within 1 hour
     if(cost.wrongWay){
-      const tr=G.p.S.trip, nxt=tr&&!tr.walk&&(tr.anchors||[]).slice(1).find(a=>a.t>utcNow());
+      const tr=G.p.S.trip, nxt=tr&&!tr.walk&&(tr.anchors||[]).slice(1).find(a=>a.t>nowMs());
       if(nxt){
         try{
           const deps=await departuresAt(nxt.ll,tr.kind==='bus'?'bus':tr.kind==='tube'?'tube':'rail',nxt.t);
@@ -670,14 +670,14 @@ function effect(c){
     const t=(window.prompt('Trap which station? Name or code (e.g. KGX, TYO)')||'').trim().toLowerCase();
     const s=t&&(stList.find(x=>x.c.toLowerCase()===t)||stList.find(x=>x.n.toLowerCase().includes(t)));
     if(!s){G.hand.push(G.discard.pop());G.msg='No station matched; card kept.';return}
-    const nowT=utcNow();G.traps.push({id:'t'+nowT.toString(36)+Math.random().toString(36).slice(2,5),c:s.c,at:nowT});log(`A time trap has been set at ${s.n}.`);
+    const nowT=nowMs();G.traps.push({id:'t'+nowT.toString(36)+Math.random().toString(36).slice(2,5),c:s.c,at:nowT});log(`A time trap has been set at ${s.n}.`);
   }
   if(c.k==='move'){
     const oldLL=roundLL(where(G.p.H)||G.hide?.ll);
     const oldName=G.hide?.name||G.zone?.name||'Old hiding spot';
     const oldZone=G.zone?{ll:roundLL(G.zone.ll),r:G.zoneR||(typeof defaultZoneR==='function'?defaultZoneR():2),name:G.zone.name||oldName}:null;
     const moveMins=(typeof isNYC==='function'&&isNYC())?20:60;
-    G.discard.push(...G.hand.splice(0));G.moveAt=utcNow();G.moveUntil=G.moveAt+moveMins*60000;G.pending=null;
+    G.discard.push(...G.hand.splice(0));G.moveAt=nowMs();G.moveUntil=G.moveAt+moveMins*60000;G.pending=null;
     (G.moveReveals||(G.moveReveals=[])).push({ll:oldLL,name:oldName,zone:oldZone,at:G.moveAt});
     G.p.H.pos=oldLL;G.p.H.trip=null;G.p.H.res=[];
     if(G.hide)G.hide.ll=oldLL;
@@ -713,7 +713,7 @@ function effect(c){
       return;
     }
     if(o.uturn){
-      const tr=G.p.S.trip, now=utcNow(), nxt=tr&&!tr.walk&&(tr.anchors||[]).slice(1).find(a=>a.t>now);
+      const tr=G.p.S.trip, now=nowMs(), nxt=tr&&!tr.walk&&(tr.anchors||[]).slice(1).find(a=>a.t>now);
       if(nxt){
         const idx=tr.anchors.indexOf(nxt);
         const anchors=tr.anchors.slice(0,idx+1);
@@ -739,7 +739,7 @@ function effect(c){
       census:o.census,origin:(o.census||o.osmCurse?.minTravelKm)?roundLL(where(G.p.S)):null,
       osmCurse:o.osmCurse||null,lemonDrop:o.lemonDrop||0,slowWalk:o.slowWalk||0,egg:o.egg||0,jamMins:o.jamMins||0,
       freewheel:o.freewheel||0,chasm:o.chasm||0,voidLeft:o.voidLeft||0,chalice:o.chalice||0,
-      until:o.mins?utcNow()+o.mins*60000:0
+      until:o.mins?nowMs()+o.mins*60000:0
     };
     if((o.jpRansom||o.nycRansom)&&typeof scrambleWord==='function'){
       const rPool=o.nycRansom&&typeof NYC_RANSOM_WORDS!=='undefined'?NYC_RANSOM_WORDS:JP_RANSOM_WORDS;
@@ -759,7 +759,7 @@ function effect(c){
     }
     if(o.longshot){
       cast.longshot=true;
-      cast.deadline=utcNow()+300000;
+      cast.deadline=nowMs()+300000;
       cast.hashes=longshotHashesForZone(cid,G.zone);
       cast.frozenUntil=0;
       cast.guess='';
@@ -962,7 +962,7 @@ function guessHang(val){
       const word=hashes.map((h,pos)=>guessed.find(x=>hangHash(salt,pos,x)===h)||'?').join('');
       seekerCurseOp(cid,op=>{op.cleared=true;op.hang={salt,hashes,guessed,wrong,losses:g.losses||0,retryAt:0,note:''}},`Seeker solved Hidden Hangman (${word}) and cleared the curse!`);
     }else if(wrong>=7){
-      const losses=(g.losses||0)+1, retryAt=utcNow()+600000;
+      const losses=(g.losses||0)+1, retryAt=nowMs()+600000;
       const nw=randomWord(), ns=cid+'_'+utcNow().toString(36);
       const nh=[...nw].map((x,pos)=>hangHash(ns,pos,x));
       seekerCurseOp(cid,op=>{op.hang={salt:ns,hashes:nh,guessed:[],wrong:0,losses,retryAt,note:losses>=3?'3 losses — clears after 10 min wait.':'7 wrong guesses — 10 min wait before new word.'}},`Hidden Hangman: loss ${losses}/3 (10 min wait).`);
@@ -976,7 +976,7 @@ function guessHang(val){
   if([...g.word].every(x=>g.guessed.includes(x))){
     G.curses.splice(idx,1);log(`Seeker solved Hidden Hangman (${g.word}) and cleared the curse!`);
   }else if(g.wrong>=7){
-    const prev=g.word, losses=(g.losses||0)+1, retryAt=utcNow()+600000;
+    const prev=g.word, losses=(g.losses||0)+1, retryAt=nowMs()+600000;
     const nw=randomWord(), ns=(c.cid||c.name)+'_'+utcNow().toString(36);
     c.hang={word:nw,salt:ns,hashes:[...nw].map((x,pos)=>hangHash(ns,pos,x)),guessed:[],wrong:0,losses,retryAt,note:`Missed “${prev}” — 10 min wait.`};
     log(`Hidden Hangman: missed ${prev} (loss ${losses}/3, 10 min wait).`);
@@ -990,7 +990,7 @@ async function rollTumble(idx){
   const res=await rollDice(1,'Curse of the Endless Tumble','Roll a 5 or 6 to clear the curse. Missing starts a 3-minute cooldown.',
     total=>total>=5?[`Rolled ${total} — Curse cleared!`,'ok']:[`Rolled ${total} — Need 5 or 6. Wait 3 min before trying again.`,'bad']);
   if(!res)return;
-  const until=res.total>=5?0:utcNow()+180000;
+  const until=res.total>=5?0:nowMs()+180000;
   if(ROLE==='S'){
     const cid=c.cid||c.name, tries=(c.tries||0)+1;
     if(res.total>=5)seekerCurseOp(cid,op=>{op.tries=tries;op.retryAt=0;op.cleared=true},`Endless Tumble: rolled ${res.total} (attempt ${tries}) — curse cleared!`);
@@ -1049,7 +1049,7 @@ function submitLongShot(idx,raw){
   if(hit){
     seekerCurseOp(cid,op=>{op.longshotGuess=label;op.longshotResult='hit';op.cleared=true},`Curse of the Long Shot: Seeker guessed ${label} — CORRECT! Curse cleared.`);
   }else{
-    const freezeEnd=utcNow()+45*60000;
+    const freezeEnd=nowMs()+45*60000;
     seekerCurseOp(cid,op=>{op.longshotGuess=label;op.longshotResult='miss';op.frozenUntil=freezeEnd},`Curse of the Long Shot: Seeker guessed ${label} — INCORRECT! Frozen for 45 min (until ${uk(freezeEnd)}).`);
   }
 }
@@ -1218,7 +1218,7 @@ function cursePanel(){
 }
 // keep the seeker aboard until the first stop at least 30 minutes away, or the end of the line
 async function express(cast){
-  const tr=G.p.S.trip, soonest=utcNow()+1800000;
+  const tr=G.p.S.trip, soonest=nowMs()+1800000;
   if(!tr||tr.walk||!tr.id){cast.until=soonest;save();return render()}
   try{
     const stops=(await trip(tr.id)).flatMap(l=>[l.from,...(l.intermediateStops||[]),l.to]);
