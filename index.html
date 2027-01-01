@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Hide + Seek: Great Britain, Switzerland &amp; Japan</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&family=Overpass+Mono:wght@400;700&display=swap">
-<link rel="stylesheet" href="css/style.css?v=54">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700;800&display=swap">
+<link rel="stylesheet" href="css/style.css?v=56">
 </head>
 <body class="lobby-page">
 <header>
@@ -13,6 +13,18 @@
   <span id="lobbyStatus" class="conn conn-wait">Connecting to lobby…</span>
 </header>
 <div class="lobby-wrap">
+  <section class="lobby-hero">
+    <div>
+      <div class="lobby-hero-kicker">JET LAG · REAL-TIME TRANSIT HIDE + SEEK</div>
+      <h2>Pick a country. Board real trains. Outsmart the map.</h2>
+      <p>Asynchronous cloud multiplayer with live departures, Shinkansen &amp; SBB networks, real ferry timetables, and automatic map shading.</p>
+    </div>
+    <div class="lobby-hero-pills">
+      <span class="hero-chip">🇬🇧 Great Britain</span>
+      <span class="hero-chip">🇨🇭 Switzerland</span>
+      <span class="hero-chip">🇯🇵 Japan</span>
+    </div>
+  </section>
   <div class="map-picker" id="mapPicker" role="radiogroup" aria-label="Select game map">
     <button type="button" class="map-opt active" data-map="GB">
       <span class="map-opt-head"><span>Great Britain</span><span class="badge badge-s">UTC</span></span>
@@ -134,8 +146,8 @@
 </div>
 <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.2/dist/mqtt.min.js"></script>
 <script>if(!window.mqtt)document.write('<script src="https://unpkg.com/mqtt@5.10.2/dist/mqtt.min.js"><\/script>');</script>
-<script src="js/core.js?v=54"></script>
-<script src="js/lobby.js?v=54"></script>
+<script src="js/core.js?v=56"></script>
+<script src="js/lobby.js?v=56"></script>
 <script>
 const chars='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const genCode=()=>Array.from({length:6},()=>chars[Math.random()*chars.length|0]).join('');

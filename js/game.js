@@ -1263,30 +1263,58 @@ function loadOsmFerriesNear(ll){
   osmFerryCache.set(k,entry);
   return entry.promise;
 }
+// Classify (Local) trains & urban metro/subway/tram/monorail services under "Tube, tram & cable" (never Shinkansen!)
+const LOCAL_SVC_RE=/\(\s*local\s*\)|\blocal\b|普通|各駅停車|各停/i;
+const JP_METRO_OP_RE=/tokyo\s*metro|toei|osaka\s*metro|kita-osaka|kyoto\s*municipal|nagoya\s*municipal|yokohama\s*municipal|sapporo\s*municipal|fukuoka\s*subway|sendai\s*subway|kobe\s*municipal|yui\s*rail|monorail|yurikamome|astram|port\s*liner|rokko\s*liner|subway|tram|地下鉄|メトロ|モノレール|路面電車/i;
+function isTubeOrLocalTrip(t){
+  if(!t)return false;
+  if(isJP()&&typeof shinkansenMeta==='function'&&shinkansenMeta(t))return false;
+  if(t.mode==='SUBWAY'||t.mode==='TRAM'||t.mode==='AERIAL_LIFT'||t.mode==='FUNICULAR'||t.mode==='MONORAIL'||t.routeType===0||t.routeType===1)return true;
+  const svc=[t.displayName,t.routeShortName,t.tripShortName,t.headsign].filter(Boolean).join(' ');
+  if(LOCAL_SVC_RE.test(svc))return true;
+  if(isJP()){
+    const op=[t.agencyName,t.displayName,t.routeShortName].filter(Boolean).join(' ');
+    if(JP_METRO_OP_RE.test(op))return true;
+  }
+  return false;
+}
+
 async function departuresAt(ll,kind,at){
   const[,mode,baseRadius,n]=TABS[kind];
   const baseApi=activeApi();
   const nearSt=station(ll), atUkRail=!isCH()&&!isJP()&&kind==='rail'&&km(ll,nearSt.ll)<=.5;
   const own=atUkRail?nearSt.c:null;
-  const radius=kind==='ferry'?2500:((kind==='rail'&&!own)?800:baseRadius);
+  const radius=kind==='ferry'?2500:((kind==='rail'&&!own)?800:(kind==='tube'&&isJP()?800:baseRadius));
   const fromMs=at&&at>utcNow()?at:utcNow();
   const timeQ=at&&at>utcNow()?`&time=${encodeURIComponent(new Date(fromMs).toISOString())}`:'';
   const query=`mode=${mode}&fetchStops=true&withAlerts=false${timeQ}`;
   const keep=j=>(j?.stopTimes||[]).filter(t=>!t.cancelled&&!t.tripCancelled&&Date.parse(t.place.departure)>=fromMs&&t.nextStops?.length&&(!own||home(t)===own));
   let list=[];
   try{
-    const reqs=[json(`${baseApi}/stoptimes?center=${ll[0]},${ll[1]}&radius=${radius}&exactRadius=true&n=${n}&${query}`)];
-    // At Japanese Shinkansen hubs, also fetch HIGHSPEED_RAIL directly so dense commuter platforms never drown out bullet trains
-    if(isJP()&&kind==='rail'&&typeof jpShinkansenStationAt==='function'&&jpShinkansenStationAt(ll)){
-      reqs.push(json(`${baseApi}/stoptimes?center=${ll[0]},${ll[1]}&radius=1200&exactRadius=true&n=60&mode=HIGHSPEED_RAIL&fetchStops=true&withAlerts=false${timeQ}`).catch(()=>({})));
-    }
-    const resList=await Promise.all(reqs);
-    for(const j of resList)list.push(...keep(j));
-    if(reqs.length>1)list=[...new Map(list.map(t=>[t.tripId,t])).values()];
-  }catch(e){
     if(kind==='tube'){
-      list=keep(await json(`${baseApi}/stoptimes?center=${ll[0]},${ll[1]}&radius=${radius}&exactRadius=true&n=${n}&mode=SUBWAY,TRAM&fetchStops=true&withAlerts=false${timeQ}`).catch(()=>({})));
-    }else if(kind!=='ferry'&&!isJP())throw e;
+      const tubeReq=json(`${baseApi}/stoptimes?center=${ll[0]},${ll[1]}&radius=${radius}&exactRadius=true&n=${n}&${query}`)
+        .catch(()=>json(`${baseApi}/stoptimes?center=${ll[0]},${ll[1]}&radius=${radius}&exactRadius=true&n=${n}&mode=SUBWAY,TRAM&fetchStops=true&withAlerts=false${timeQ}`).catch(()=>({})));
+      // Also pull RAIL departures so all (Local) trains & metros classified as SUBURBAN/RAIL appear on Tube, tram & cable!
+      const railReq=json(`${baseApi}/stoptimes?center=${ll[0]},${ll[1]}&radius=${radius}&exactRadius=true&n=120&mode=${RAIL}&fetchStops=true&withAlerts=false${timeQ}`).catch(()=>({}));
+      const [tj,rj]=await Promise.all([tubeReq,railReq]);
+      const tubeItems=keep(tj);
+      const railLocalItems=keep(rj).filter(t=>{
+        if(isJP()&&typeof jpEnglishizeTrip==='function')jpEnglishizeTrip(t);
+        return isTubeOrLocalTrip(t);
+      });
+      list=[...new Map([...tubeItems,...railLocalItems].map(t=>[t.tripId,t])).values()];
+    }else{
+      const reqs=[json(`${baseApi}/stoptimes?center=${ll[0]},${ll[1]}&radius=${radius}&exactRadius=true&n=${n}&${query}`)];
+      // At Japanese Shinkansen hubs, also fetch HIGHSPEED_RAIL directly so dense commuter platforms never drown out bullet trains
+      if(isJP()&&kind==='rail'&&typeof jpShinkansenStationAt==='function'&&jpShinkansenStationAt(ll)){
+        reqs.push(json(`${baseApi}/stoptimes?center=${ll[0]},${ll[1]}&radius=1200&exactRadius=true&n=60&mode=HIGHSPEED_RAIL&fetchStops=true&withAlerts=false${timeQ}`).catch(()=>({})));
+      }
+      const resList=await Promise.all(reqs);
+      for(const j of resList)list.push(...keep(j));
+      if(reqs.length>1)list=[...new Map(list.map(t=>[t.tripId,t])).values()];
+    }
+  }catch(e){
+    if(kind!=='ferry'&&!isJP())throw e;
   }
   if((own&&list.length<15)||(kind==='ferry'&&list.length<3)){
     try{
@@ -1299,16 +1327,21 @@ async function departuresAt(ll,kind,at){
     list=[...new Map(list.map(t=>[t.tripId,t])).values()].sort((a,b)=>Date.parse(a.place.departure)-Date.parse(b.place.departure));
   }
   if(isJP()&&typeof jpEnglishizeTrip==='function')list.forEach(jpEnglishizeTrip);
+  // Move all (Local) trains & urban metro/tram/monorail services out of the Trains tab into Tube, tram & cable
+  if(kind==='rail')list=list.filter(t=>!isTubeOrLocalTrip(t));
   // Japan multi-pipeline enrichment: ALWAYS merge ODPT + published Shinkansen & closed-operator JR/private corridors
   // (deduplicated by service class + destination + 12-min window so missing Shinkansen & intercity trains always appear!)
   if(isJP()&&(kind==='rail'||kind==='tube')){
     if(list.length<12&&typeof fetchOdptDepartures==='function'){
       const odptList=await fetchOdptDepartures(ll,fromMs).catch(()=>[]);
       if(typeof jpEnglishizeTrip==='function')odptList.forEach(jpEnglishizeTrip);
-      for(const t of odptList)list.push(t);
+      for(const t of odptList){
+        const isLoc=isTubeOrLocalTrip(t);
+        if((kind==='tube'&&isLoc)||(kind==='rail'&&!isLoc))list.push(t);
+      }
     }
-    if(kind==='rail'&&typeof publishedJpRailNear==='function'){
-      const pubJp=publishedJpRailNear(ll,fromMs);
+    if(typeof publishedJpRailNear==='function'){
+      const pubJp=publishedJpRailNear(ll,fromMs).filter(t=>kind==='tube'?isTubeOrLocalTrip(t):!isTubeOrLocalTrip(t));
       const isShkFn=t=>typeof shinkansenMeta==='function'&&!!shinkansenMeta(t);
       const normDst=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]/g,'');
       for(const t of pubJp){
@@ -1330,11 +1363,13 @@ async function departuresAt(ll,kind,at){
       }
     }
     list=[...new Map(list.map(t=>[t.tripId,t])).values()].sort((a,b)=>Date.parse(a.place.departure)-Date.parse(b.place.departure));
+  }else{
+    list.sort((a,b)=>Date.parse(a.place.departure)-Date.parse(b.place.departure));
   }
   if(kind==='tube')for(const t of list)if(t.place)addMetro(metroCache,[t.place.lat,t.place.lon],t.place.name);
   if(kind==='ferry')for(const t of list)if(t.place)addPort(portCache,[t.place.lat,t.place.lon],t.place.name);
   if(isJP()&&kind==='rail'&&list.length>30&&typeof shinkansenMeta==='function'){
-    // Guarantee up to 14 upcoming Shinkansen stay visible alongside local/rapid trains!
+    // Guarantee up to 14 upcoming Shinkansen stay visible alongside express/rapid trains!
     const shks=list.filter(t=>!!shinkansenMeta(t)).slice(0,14);
     const keepIds=new Set(shks.map(t=>t.tripId));
     const others=list.filter(t=>!keepIds.has(t.tripId)).slice(0,30-shks.length);
@@ -1537,7 +1572,8 @@ function highlight(t){
 function stationMenu(x){
   if(!G||G.paused||G.pausing||(ROLE==='S'&&seekerBlocked()))return;
   const box=document.createElement('div'), title=box.appendChild(document.createElement('b'));
-  box.className='pop';title.textContent=x.n+(inPlayArea(x.ll)?'':` (Transit only · outside ${playAreaLabel()})`);
+  const xDisp=isJP()&&typeof jpTranslateStation==='function'?jpTranslateStation(x.n,x.ll):x.n;
+  box.className='pop';title.textContent=xDisp+(inPlayArea(x.ll)?'':` (Transit only · outside ${playAreaLabel()})`);
   const shkLines=isJP()&&typeof jpShinkansenLinesForStation==='function'?jpShinkansenLinesForStation(x):[];
   if(shkLines.length){
     const bar=box.appendChild(document.createElement('div'));
@@ -2075,9 +2111,14 @@ async function offer(to,dest){
       (!hiding()||Date.parse(it.endTime)<=deadline())).slice(0,4);
     let trains=[], ferries=[];
     const here=activeStationOf(p.pos), trainFrom=km(p.pos,here.ll)<=.5?here.ll:p.pos;
-    if(dest&&dest.kind!=='ferry'&&!p.trip&&!noBoard)
-      trains=(await departuresAt(trainFrom,'rail').catch(()=>[])).map(t=>({t,stop:t.nextStops.find(x=>km([x.lat,x.lon],dest.ll)<=1.2||(!dest.abroadHub&&dest.c&&inPlayArea([x.lat,x.lon])&&activeStationOf([x.lat,x.lon]).c===dest.c))}))
-        .filter(x=>x.stop&&(!hiding()||Date.parse(x.stop.arrival)<=deadline())).slice(0,3);
+    if(dest&&dest.kind!=='ferry'&&!p.trip&&!noBoard){
+      const matchDest=t=>t.nextStops.find(x=>km([x.lat,x.lon],dest.ll)<=1.2||(!dest.abroadHub&&dest.c&&inPlayArea([x.lat,x.lon])&&activeStationOf([x.lat,x.lon]).c===dest.c));
+      const railHits=(await departuresAt(trainFrom,'rail').catch(()=>[])).map(t=>({t,kind:'rail',stop:matchDest(t)}))
+        .filter(x=>x.stop&&(!hiding()||Date.parse(x.stop.arrival)<=deadline()));
+      const tubeHits=railHits.length<3?(await departuresAt(trainFrom,'tube').catch(()=>[])).map(t=>({t,kind:'tube',stop:matchDest(t)}))
+        .filter(x=>x.stop&&(!hiding()||Date.parse(x.stop.arrival)<=deadline())):[];
+      trains=[...railHits,...tubeHits].sort((a,b)=>Date.parse(a.t.place.departure)-Date.parse(b.t.place.departure)).slice(0,4);
+    }
     if(dest&&!p.trip&&!noBoard&&nearKnownPort(p.pos,5)&&nearKnownPort(dest.ll,5))
       ferries=(await departuresAt(p.pos,'ferry').catch(()=>[])).map(t=>({t,stop:t.nextStops.find(x=>km([x.lat,x.lon],dest.ll)<=3)}))
         .filter(x=>x.stop&&(!hiding()||Date.parse(x.stop.arrival)<=deadline())).slice(0,3);
@@ -2140,13 +2181,14 @@ async function offer(to,dest){
       const m=list.appendChild(document.createElement('span'));m.className='mut';
       m.textContent=blackedOut?'Blackout active: transit planner hidden for 20 min (blind walking allowed).':(G.jam||0)>utcNow()?`Transit blocked (Jammed Door) until ${hm(G.jam)}.`:'Transit blocked until curse is cleared.';
     }
-    for(const{t,stop}of trains){
+    for(const{t,kind:tKind,stop}of trains){
       const num=number(t), shk=isJP()&&typeof shinkansenMeta==='function'?shinkansenMeta(t):null;
       const b=list.appendChild(document.createElement('button'));
       if(shk)b.style.borderLeft=`4px solid ${shk.color}`;
-      b.innerHTML=`<span>${shk?shinkansenBadgeHtml(shk,true)+' ':''}${esc(num?(shk?num:'Train '+num):'Train')}</span><span class="mono">${esc(`${hm(Date.parse(t.place.departure))}–${hm(Date.parse(stop.arrival))}`)}</span>`;
+      const lbl=tKind==='tube'?(num?'Tube/Local '+num:'Tube/Local'):(num?(shk?num:'Train '+num):'Train');
+      b.innerHTML=`<span>${shk?shinkansenBadgeHtml(shk,true)+' ':''}${esc(lbl)}</span><span class="mono">${esc(`${hm(Date.parse(t.place.departure))}–${hm(Date.parse(stop.arrival))}`)}</span>`;
       b.onclick=()=>{
-        if(!G||G.p[who].trip||!canAct(who))return;choose(t,'rail');const i=sel.stops.findIndex(x=>x.name===stop.name);map.closePopup();if(i>=0)ride(i);
+        if(!G||G.p[who].trip||!canAct(who))return;choose(t,tKind||'rail');const i=sel.stops.findIndex(x=>x.name===stop.name);map.closePopup();if(i>=0)ride(i);
       };
     }
     for(const{t,stop}of ferries){
@@ -2733,7 +2775,7 @@ function hiderPanel(){
             :is1k
             ?`<span style="color:var(${turnsOk?'--teal':'--red'})"><b>${turnsOk?'✓':'✗'} Turns: <span class="mono">${traceBuild.turns}/5</span> min</b></span> · <span style="color:var(${distOk?'--teal':'--red'})"><b>${distOk?'✓':'✗'} Length: <span class="mono">${traceBuild.dist.toFixed(2)} km</span></b></span><br><span class="mut">Click along the grey mapped roads to choose your exact path &amp; turns (target 0.85–1.15 km, ≥ 5 turns, no doubling back).</span>`
             :`Selected: <b>${esc(traceBuild.streetName||'street')}</b> (<span class="mono">${traceBuild.dist<1?Math.round(traceBuild.dist*1000)+' m':traceBuild.dist.toFixed(2)+' km'}</span>)<br><span class="mut">Click any grey road on the map to switch streets.</span>`;
-          traceUi+=`<div style="margin:8px 0;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg)">
+          traceUi+=`<div style="margin:8px 0;padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--surf-2)">
             <p style="margin:0 0 6px">${info}</p>
             ${traceBuild.previewUrl?`<img src="${traceBuild.previewUrl}" alt="Trace preview" style="width:100%;max-width:260px;display:block;border:1px solid var(--line);border-radius:4px;margin:4px 0 8px">`:'<p class="mut">Click a road on the map to start tracing…</p>'}
             ${!st.ok&&traceBuild.previewUrl?`<p class="mut" style="color:var(--red);margin:0 0 6px">Cannot send yet: ${esc(st.why)}.</p>`:''}
@@ -3107,8 +3149,9 @@ function departures(p,mine){
   const queryAt=boardAt&&boardAt>utcNow()?boardAt:null;
   const slot=queryAt?Math.floor(queryAt/60000):'now';
   const bKey=`${tab}|${ll}|${slot}`;
+  const hereDisp=isJP()&&typeof jpTranslateStation==='function'?jpTranslateStation(here.n,here.ll):here.n;
   let h=`<h2><span class="tag">${reserveMode&&canBook?'EARLY BOOKING':'REAL TIMETABLE'}</span>Departures</h2><div class="q">${Object.entries(TABS).map(([k,v])=>`<button data-do="tab" data-v="${k}" class="${k===tab?'on':''}">${v[0]}</button>`).join('')}</div>`;
-  h+=`<p><b>${esc(here.n)}</b>${peek?` ${canBook?'(early booking)':'(viewing only)'} <button data-do="mine">${p.trip?'Close board':'Back to my location'}</button>`:''}</p>`;
+  h+=`<p><b>${esc(hereDisp)}</b>${peek?` ${canBook?'(early booking)':'(viewing only)'} <button data-do="mine">${p.trip?'Close board':'Back to my location'}</button>`:''}</p>`;
   h+=`<div class="time-bar"><span class="mut">From <b class="mono">${queryAt?uk(queryAt):'now'}</b></span><div class="q" style="margin:0"><button data-do="btime" data-v="now" ${!queryAt?'disabled':''}>Now</button>${etaHere?`<button data-do="btime" data-v="eta" ${queryAt&&Math.abs(queryAt-etaHere)<60000?'disabled':''}>Arrival (${hm(etaHere)})</button>`:''}<button data-do="btime" data-v="-30" ${!queryAt?'disabled':''}>−30m</button><button data-do="btime" data-v="+30">+30m</button><button data-do="btime" data-v="+60">+1h</button></div></div>`;
   if(!board||board.key!==bKey||utcNow()-board.at>60000)load(ll,tab,queryAt);
   const bookedIds=new Set([...(p.res||[]).map(r=>r.id),...(p.trip?.id?[p.trip.id]:[])]);
@@ -3147,7 +3190,7 @@ function departures(p,mine){
   }
   if(board.error)h+=`<p class="mut">${esc(board.error)}</p>`;
   if(!board.list)return h+(board.error?'':'<p class="mut">Loading real departures…</p>');
-  if(!board.list.length)return h+'<p class="mut">No departures found here for this time.</p>';
+  if(!board.list.length)return h+(tab==='rail'?'<p class="mut">No express/main-line train departures here for this time. Local &amp; metro services are listed under <button data-do="tab" data-v="tube" style="padding:3px 9px;font-size:11.5px;margin-left:4px">Tube, tram &amp; cable</button></p>':'<p class="mut">No departures found here for this time.</p>');
   const hasAnyShk=isJP()&&tab==='rail'&&typeof shinkansenMeta==='function'&&board.list.some(t=>!!shinkansenMeta(t));
   if(hasAnyShk){
     const shkCnt=board.list.filter(t=>!!shinkansenMeta(t)).length;

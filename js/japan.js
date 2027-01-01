@@ -792,15 +792,48 @@ Object.assign(JP_KANJI_TO_EN,{
   '江別':'Ebetsu','岩見沢':'Iwamizawa','滝川':'Takikawa','深川':'Fukagawa','富良野':'Furano','名寄':'Nayoro','北見':'Kitami',
   '遠軽':'Engaru','根室':'Nemuro','東室蘭':'Higashi-Muroran','登別':'Noboribetsu','長万部':'Oshamambe','倶知安':'Kutchan'
 });
+Object.assign(JP_KANJI_TO_EN,{
+  '溜池山王':'Tameike-sanno','赤坂見附':'Akasaka-mitsuke','永田町':'Nagatacho','国会議事堂前':'Kokkai-gijidomae',
+  '表参道':'Omotesando','青山一丁目':'Aoyama-itchome','霞ケ関':'Kasumigaseki','霞ヶ関':'Kasumigaseki','虎ノ門':'Toranomon',
+  '虎ノ門ヒルズ':'Toranomon Hills','日比谷':'Hibiya','有楽町':'Yurakucho','飯田橋':'Iidabashi','四ツ谷':'Yotsuya',
+  '市ケ谷':'Ichigaya','市ヶ谷':'Ichigaya','九段下':'Kudanshita','神保町':'Jimbocho','日本橋':'Nihombashi',
+  '茅場町':'Kayabacho','門前仲町':'Monzen-nakacho','豊洲':'Toyosu','月島':'Tsukishima','押上':'Oshiage',
+  '錦糸町':'Kinshicho','亀戸':'Kameido','目黒':'Meguro','五反田':'Gotanda','大崎':'Osaki','恵比寿':'Ebisu',
+  '原宿':'Harajuku','代々木':'Yoyogi','高田馬場':'Takadanobaba','巣鴨':'Sugamo','駒込':'Komagome',
+  '御茶ノ水':'Ochanomizu','神田':'Kanda','水道橋':'Suidobashi','新宿三丁目':'Shinjuku-sanchome','麻布十番':'Azabu-juban',
+  '白金台':'Shirokanedai','白金高輪':'Shirokane-takanawa','中目黒':'Naka-meguro','代々木上原':'Yoyogi-uehara',
+  '赤羽岩淵':'Akabane-iwabuchi','日吉':'Hiyoshi','和光市':'Wakoshi','綾瀬':'Ayase','西馬込':'Nishi-magome',
+  '泉岳寺':'Sengakuji','光が丘':'Hikarigaoka','都庁前':'Tochomae','清澄白河':'Kiyosumi-shirakawa','大門':'Daimon',
+  '高輪ゲートウェイ':'Takanawa Gateway','田町':'Tamachi','浅草橋':'Asakusabashi','人形町':'Ningyocho',
+  '東銀座':'Higashi-ginza','築地':'Tsukiji','六本木一丁目':'Roppongi-itchome','赤坂':'Akasaka','乃木坂':'Nogizaka',
+  '明治神宮前':'Meiji-jingumae','北参道':'Kita-sando','池袋':'Ikebukuro','後楽園':'Korakuen','本郷三丁目':'Hongo-sanchome',
+  '淡路町':'Awajicho','小川町':'Ogawamachi','三越前':'Mitsukoshimae','水天宮前':'Suitengumae','住吉':'Sumiyoshi',
+  '森下':'Morishita','両国':'Ryogoku','蔵前':'Kuramae','馬喰横山':'Bakuro-yokoyama','東日本橋':'Higashi-nihombashi',
+  '新御茶ノ水':'Shin-ochanomizu','湯島':'Yushima','根津':'Nezu','千駄木':'Sendagi','西日暮里':'Nishi-nippori',
+  '町屋':'Machiya','南千住':'Minami-senju','三ノ輪':'Minowa','入谷':'Iriya','稲荷町':'Inaricho','田原町':'Tawaramachi',
+  '末広町':'Suehirocho','京橋':'Kyobashi','宝町':'Takaracho','新富町':'Shintomicho','勝どき':'Kachidoki',
+  '築地市場':'Tsukijishijo','汐留':'Shiodome','芝公園':'Shibakoen','三田':'Mita','御成門':'Onarimon','内幸町':'Uchisaiwaicho',
+  '竹橋':'Takebashi','半蔵門':'Hanzomon','麹町':'Kojimachi','桜田門':'Sakuradamon','二重橋前':'Nijubashimae',
+  '小竹向原':'Kotake-mukaihara','要町':'Kanamecho','千川':'Senkawa','氷川台':'Hikawadai','平和台':'Heiwadai',
+  '地下鉄赤塚':'Chikatetsu-akatsuka','地下鉄成増':'Chikatetsu-narimasu','東池袋':'Higashi-ikebukuro','護国寺':'Gokokuji',
+  '江戸川橋':'Edogawabashi','茗荷谷':'Myogadani','新大塚':'Shin-otsuka','荻窪':'Ogikubo','南阿佐ケ谷':'Minami-asagaya',
+  '新高円寺':'Shin-koenji','東高円寺':'Higashi-koenji','新中野':'Shin-nakano','中野坂上':'Nakano-sakaue',
+  '西新宿':'Nishi-shinjuku','新宿御苑前':'Shinjuku-gyoemmae','四谷三丁目':'Yotsuya-sanchome','方南町':'Honancho'
+});
+function jpStripBilingualPairs(s){
+  // Turns "(Local) 代々木上原 Yoyogi-uehara" -> "(Local) Yoyogi-uehara" and "日吉 Hiyoshi" -> "Hiyoshi"
+  return String(s||'')
+    .replace(/[\u3040-\u30ff\u4e00-\u9faf\u30fc・ー々ヶ]+[\s(（]+([A-Za-z][A-Za-z0-9\-'.,\/&]*(?:\s+[A-Za-z][A-Za-z0-9\-'.,\/&]*)*)[)）]?/g,'$1')
+    .replace(/([A-Za-z][A-Za-z0-9\-'.,\/&]*(?:\s+[A-Za-z][A-Za-z0-9\-'.,\/&]*)*)[\s(（]+[\u3040-\u30ff\u4e00-\u9faf\u30fc・ー々ヶ]+[)）]?/g,'$1')
+    .replace(/\s+/g,' ').trim();
+}
 function jpTranslateStation(name,ll){
   if(!name)return'';
   const raw=String(name).trim();
   if(!HAS_JP_RE.test(raw))return raw;
-  // If Transitous already provides bilingual "漢字 English" (e.g. "黒磯 Kuroiso" or "宇都宮 Utsunomiya"), extract the clean English name!
-  const biMatch=raw.match(/^[\u3000-\u30ff\u4e00-\u9faf\u30fc・ー\s]+[\s(（]+([A-Za-z][A-Za-z0-9\s\-'.\/&]{1,})[)）]?$/);
-  if(biMatch&&biMatch[1].trim().length>=2)return biMatch[1].trim();
-  const biMatch2=raw.match(/^([A-Za-z][A-Za-z0-9\s\-'.\/&]{1,})[\s(（]+[\u3000-\u30ff\u4e00-\u9faf\u30fc・ー\s]+[)）]?$/);
-  if(biMatch2&&biMatch2[1].trim().length>=2)return biMatch2[1].trim();
+  // If Transitous already provides bilingual "漢字 English" (even after "(Local) "), strip the redundant Japanese!
+  const stripped=jpStripBilingualPairs(raw);
+  if(stripped&&!HAS_JP_RE.test(stripped))return stripped;
   const clean=raw.replace(/(?:鉄道|地下鉄|JR)?駅$/,'').replace(/^JR(?=[一-龥ぁ-んァ-ン])/,'').trim();
   if(JP_KANJI_TO_EN[raw])return JP_KANJI_TO_EN[raw];
   if(JP_KANJI_TO_EN[clean])return JP_KANJI_TO_EN[clean];
@@ -826,15 +859,17 @@ function jpTranslateService(name){
   if(!name)return'';
   let s=String(name).trim();
   if(!HAS_JP_RE.test(s))return s.replace(/\b(\w+)(\s+\1\b)+/gi,'$1').replace(/\(\s+/g,'(').replace(/\s+\)/g,')').trim();
-  // Strip redundant bilingual Japanese inside parens when English already precedes it, e.g. "Local 普通" -> "Local"
-  for(const[jp,en]of JP_SERVICE_REPL)if(s.includes(jp))s=s.split(jp).join(' '+en);
-  // Strip trailing 号 after train numbers (e.g. Nozomi 59号 -> Nozomi 59)
-  s=s.replace(/(\d+)\s*号/g,'$1').replace(/号$/,'');
-  // Replace remaining station kanji inside line/service names
+  // First strip any embedded bilingual "漢字 English" station pairs (e.g. "(Local) 代々木上原 Yoyogi-uehara")
+  s=jpStripBilingualPairs(s);
   if(HAS_JP_RE.test(s)){
-    s=s.replace(/線\b|線$/g,' Line');
-    if(JP_KANJI_TO_EN[s.trim()])s=JP_KANJI_TO_EN[s.trim()];
-    else if(!/[\u4e00-\u9faf]/.test(s))s=jpKanaToRomaji(s);
+    for(const[jp,en]of JP_SERVICE_REPL)if(s.includes(jp))s=s.split(jp).join(' '+en);
+    // Strip trailing 号 after train numbers (e.g. Nozomi 59号 -> Nozomi 59)
+    s=s.replace(/(\d+)\s*号/g,'$1').replace(/号$/,'');
+    if(HAS_JP_RE.test(s)){
+      s=s.replace(/線\b|線$/g,' Line');
+      if(JP_KANJI_TO_EN[s.trim()])s=JP_KANJI_TO_EN[s.trim()];
+      else if(!/[\u4e00-\u9faf]/.test(s))s=jpKanaToRomaji(s);
+    }
   }
   return s
     .replace(/([A-Za-z])(\d)/g,'$1 $2')

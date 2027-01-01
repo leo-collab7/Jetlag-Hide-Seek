@@ -204,7 +204,7 @@ function renderJpViewportStations(){
         const st=cell[i];
         if(st.ll[0]<sLat||st.ll[0]>nLat||st.ll[1]<wLon||st.ll[1]>eLon)continue;
         L.circleMarker(st.ll,{renderer:canvas,radius:4,bubblingMouseEvents:false,color:'#c8102e',weight:2,fillColor:'#fff',fillOpacity:1})
-          .bindTooltip(st.k&&st.k!=='Japan'?`${st.n} (${st.k})`:st.n)
+          .bindTooltip((()=>{const dn=typeof jpTranslateStation==='function'?jpTranslateStation(st.n,st.ll):st.n;return st.k&&st.k!=='Japan'?`${dn} (${st.k})`:dn})())
           .on('click',()=>stationMenu(st)).addTo(jpAllStations);
         drawnN++;
       }
