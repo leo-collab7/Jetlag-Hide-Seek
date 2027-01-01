@@ -109,10 +109,11 @@ setInterval(()=>syncUtcClock(true),600000);
 if(typeof document!=='undefined')document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncUtcClock(true)});
 if(typeof window!=='undefined')window.addEventListener('online',()=>syncUtcClock(true));
 
-// Displayed time zone: Europe/Zurich (CET UTC+1 / CEST UTC+2) in Switzerland mode, UTC in Great Britain mode
-const displayTz=()=>typeof isCH==='function'&&isCH()?'Europe/Zurich':'UTC';
+// Displayed time zone: Europe/Zurich (CH), Asia/Tokyo (JP), or UTC (GB)
+const displayTz=()=>typeof isJP==='function'&&isJP()?'Asia/Tokyo':(typeof isCH==='function'&&isCH()?'Europe/Zurich':'UTC');
 function tzOffsetMins(tz,ms=utcNow()){
   if(tz==='UTC')return 0;
+  if(tz==='Asia/Tokyo')return 540;
   try{
     const parts=new Intl.DateTimeFormat('en-GB',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(new Date(ms));
     const v=t=>+parts.find(p=>p.type===t).value;
@@ -121,11 +122,15 @@ function tzOffsetMins(tz,ms=utcNow()){
   }catch{return 60}
 }
 function displayTzShort(ms=utcNow()){
-  if(displayTz()==='UTC')return'UTC';
+  const tz=displayTz();
+  if(tz==='UTC')return'UTC';
+  if(tz==='Asia/Tokyo')return'JST';
   return tzOffsetMins('Europe/Zurich',ms)>=120?'CEST':'CET';
 }
 function displayTzLabel(ms=utcNow()){
-  if(displayTz()==='UTC')return'UTC';
+  const tz=displayTz();
+  if(tz==='UTC')return'UTC';
+  if(tz==='Asia/Tokyo')return'JST (UTC+9)';
   const hrs=Math.round(tzOffsetMins('Europe/Zurich',ms)/60);
   return `${hrs>=2?'CEST':'CET'} (UTC+${hrs})`;
 }
@@ -133,6 +138,7 @@ const uk=ms=>new Date(ms).toLocaleString('en-GB',{timeZone:displayTz(),weekday:'
 const utcSec=ms=>new Date(ms).toLocaleString('en-GB',{timeZone:displayTz(),weekday:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'});
 const hms=ms=>{const s=Math.max(0,Math.floor(ms/1000));return[s/3600,s/60%60,s%60].map(v=>String(Math.floor(v)).padStart(2,'0')).join(':')};
 const HIDE=10*3600000, FOUND=.5, API='https://api.transitous.org/api/v6', SAVE='hideseek6';
+const activeApi=()=>(typeof isJP==='function'&&isJP()&&typeof getJpApi==='function'&&getJpApi())||API;
 const hideDurMs=()=>Math.min(HIDE,Math.max(3600000,Number(typeof G!=='undefined'&&G?.hideDur)||HIDE));
 const nowMs=()=>typeof G!=='undefined'&&G?.paused?G.paused:utcNow();
 const durText=ms=>{

@@ -145,15 +145,58 @@ if(typeof CH_PORTS!=='undefined')CH_PORTS.forEach(x=>{
     .on('click',()=>portMenu(x)).addTo(chPortsLayer);
 });
 
+const jpShinkansenLayer=L.layerGroup(typeof JP_SHINKANSEN_LINES!=='undefined'?JP_SHINKANSEN_LINES.map(ln=>L.polyline(ln.pts,{color:'#0066cc',weight:3.5,opacity:.75,interactive:false})):[]);
+const jpHubsLayer=L.layerGroup(typeof JP_HUBS!=='undefined'?Object.values(JP_HUBS).map(s=>L.circleMarker(s.ll,{radius:5,bubblingMouseEvents:false,color:'#1d2024',weight:2,fillColor:'#fff',fillOpacity:1}).bindTooltip(`${s.n} (${s.c})`).on('click',()=>stationMenu(JP_STATIONS.find(x=>x.c===s.c)||s))):[]);
+let jpAllStations=L.layerGroup();
+function renderJpViewportStations(){
+  jpAllStations.clearLayers();
+  if(typeof JP_STATIONS==='undefined'||!(typeof isJP==='function'&&isJP()))return;
+  const z=map.getZoom();
+  if(z<9){jpAllStations.remove();return}
+  if(!jpStGrid&&typeof rebuildJpStationGrid==='function')rebuildJpStationGrid();
+  const b=map.getBounds().pad(0.15);
+  const sLat=b.getSouth(), nLat=b.getNorth(), wLon=b.getWest(), eLon=b.getEast();
+  const y0=Math.floor(sLat*4), y1=Math.floor(nLat*4), x0=Math.floor(wLon*4), x1=Math.floor(eLon*4);
+  const maxDraw=z>=11?1200:500;
+  let drawnN=0;
+  for(let y=y0;y<=y1&&drawnN<maxDraw;y++){
+    for(let x=x0;x<=x1&&drawnN<maxDraw;x++){
+      const cell=jpStGrid?.get(y+','+x);
+      if(!cell)continue;
+      for(let i=0;i<cell.length&&drawnN<maxDraw;i++){
+        const st=cell[i];
+        if(st.ll[0]<sLat||st.ll[0]>nLat||st.ll[1]<wLon||st.ll[1]>eLon)continue;
+        L.circleMarker(st.ll,{renderer:canvas,radius:4,bubblingMouseEvents:false,color:'#c8102e',weight:2,fillColor:'#fff',fillOpacity:1})
+          .bindTooltip(st.k&&st.k!=='Japan'?`${st.n} (${st.k})`:st.n)
+          .on('click',()=>stationMenu(st)).addTo(jpAllStations);
+        drawnN++;
+      }
+    }
+  }
+  jpAllStations.addTo(map);
+}
+function rebuildJpStationsLayer(){renderJpViewportStations()}
+const jpPortsLayer=L.layerGroup();
+if(typeof JP_PORTS!=='undefined')JP_PORTS.forEach(x=>{
+  const inJ=typeof inJP==='function'?inJP(x.ll):x.k!=='South Korea';
+  L.circleMarker(x.ll,{radius:5,bubblingMouseEvents:false,color:inJ?'#1d6fa5':'#62666c',weight:2,fillColor:inJ?'#e6f4ff':'#ecebe5',fillOpacity:1})
+    .bindTooltip(inJ?`${x.n} (Japanese ferry port)`:`${x.n} (Transit ferry port — outside Japan, cannot hide)`)
+    .on('click',()=>portMenu(x)).addTo(jpPortsLayer);
+});
+
 let activeMapMode='';
 function showStations(){
-  const ch=typeof isCH==='function'&&isCH();
+  const ch=typeof isCH==='function'&&isCH(), jp=typeof isJP==='function'&&isJP();
   const z=map.getZoom();
-  if(ch){
-    gbAllStations.remove();
+  if(jp){
+    gbAllStations.remove();chAllStations.remove();
+    renderJpViewportStations();
+    if(z>=10&&typeof ensureJpStationsNear==='function'){const c=map.getCenter();ensureJpStationsNear([c.lat,c.lng])}
+  }else if(ch){
+    gbAllStations.remove();jpAllStations.remove();
     if(z>=9)chAllStations.addTo(map);else chAllStations.remove();
   }else{
-    chAllStations.remove();
+    chAllStations.remove();jpAllStations.remove();
     if(z>=9)gbAllStations.addTo(map);else gbAllStations.remove();
   }
 }
@@ -161,25 +204,30 @@ function syncMapMode(forceCenter){
   const m=typeof gameMode==='function'?gameMode():'GB';
   const changed=m!==activeMapMode;
   activeMapMode=m;
-  if(m==='CH'){
-    gbHubsLayer.remove();gbPortsLayer.remove();
+  gbHubsLayer.remove();gbPortsLayer.remove();
+  chHubsLayer.remove();chPortsLayer.remove();
+  jpHubsLayer.remove();jpPortsLayer.remove();jpShinkansenLayer.remove();
+  if(m==='JP'){
+    jpShinkansenLayer.addTo(map);jpHubsLayer.addTo(map);jpPortsLayer.addTo(allPorts);
+    if(typeof ensureAllJpStations==='function')ensureAllJpStations();
+  }else if(m==='CH'){
     chHubsLayer.addTo(map);chPortsLayer.addTo(allPorts);
     if(typeof ensureAllChStations==='function')ensureAllChStations();
   }else{
-    chHubsLayer.remove();chPortsLayer.remove();
     gbHubsLayer.addTo(map);gbPortsLayer.addTo(allPorts);
   }
   showStations();
   if(typeof syncRasterBorder==='function')syncRasterBorder();
   if(changed||forceCenter){
     const brand=document.querySelector('header .brand');
-    const titleStr=m==='CH'?'Hide + Seek: Switzerland':'Hide + Seek: Great Britain';
+    const titleStr=m==='JP'?'Hide + Seek: Japan':(m==='CH'?'Hide + Seek: Switzerland':'Hide + Seek: Great Britain');
     if(brand)brand.textContent=titleStr;
     document.title=(window.ROLE==='H'?'Hider — ':window.ROLE==='S'?'Seeker — ':'')+titleStr;
-    if(m==='CH')map.setView([46.82,8.23],8);
+    if(m==='JP')map.setView([36.2,138.2],5.5);
+    else if(m==='CH')map.setView([46.82,8.23],8);
     else map.setView([54.7,-4.3],5.5);
   }
 }
 allPorts.addTo(map);
 syncMapMode(false);
-map.on('zoomend',showStations);
+map.on('zoomend moveend',showStations);

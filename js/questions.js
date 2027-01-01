@@ -476,6 +476,7 @@ for(const[label,range,filter]of[['Museums',2,_pf('Museum')],['Libraries',2,_pf('
   });
 const RULE=Object.fromEntries(Q.map(q=>[q.id,q]));
 if(typeof initSwissQuestions==='function')initSwissQuestions();
-const lookupRule=id=>(typeof CH_RULE!=='undefined'&&CH_RULE[id])||RULE[id];
-const activeQ=()=>typeof isCH==='function'&&isCH()&&typeof CH_Q!=='undefined'?CH_Q:Q;
-const activeCats=()=>typeof isCH==='function'&&isCH()&&typeof CH_CATS!=='undefined'?CH_CATS:CATS;
+if(typeof initJapanQuestions==='function')initJapanQuestions();
+const lookupRule=id=>(typeof JP_RULE!=='undefined'&&JP_RULE[id])||(typeof CH_RULE!=='undefined'&&CH_RULE[id])||RULE[id];
+const activeQ=()=>typeof isJP==='function'&&isJP()&&typeof JP_Q!=='undefined'?JP_Q:(typeof isCH==='function'&&isCH()&&typeof CH_Q!=='undefined'?CH_Q:Q);
+const activeCats=()=>typeof isJP==='function'&&isJP()&&typeof JP_CATS!=='undefined'?JP_CATS:(typeof isCH==='function'&&isCH()&&typeof CH_CATS!=='undefined'?CH_CATS:CATS);

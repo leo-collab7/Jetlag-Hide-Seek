@@ -878,7 +878,7 @@ function restoreSeekerPositionByHider(){
     const q=raw.toLowerCase();
     const sts=typeof activeStations==='function'?activeStations():[];
     const pts=typeof activePorts==='function'?activePorts():[];
-    const hubs=typeof TRANSIT_HUBS!=='undefined'&&!(typeof isCH==='function'&&isCH())?TRANSIT_HUBS:[];
+    const hubs=typeof TRANSIT_HUBS!=='undefined'&&!(typeof isCH==='function'&&isCH())&&!(typeof isJP==='function'&&isJP())?TRANSIT_HUBS:[];
     const all=[...sts,...pts,...hubs];
     const hit=all.find(x=>x.c&&x.c.toLowerCase()===q)||all.find(x=>x.n&&x.n.toLowerCase()===q)||all.find(x=>x.n&&x.n.toLowerCase().includes(q));
     if(hit?.ll){pos=roundLL(hit.ll);label=hit.n}
@@ -1263,7 +1263,7 @@ function buildPubDoc(g){
     carryPos:g.phase==='carry'?{pos:roundLL(g.p.H.pos),trip:compactTrip(g.p.H.trip)}:null,
     hPosOver:over?{pos:roundLL(g.p.H.pos),trip:compactTrip(g.p.H.trip)}:null,
     locked:!!g.locked,
-    pending:g.pending?{id:g.pending.id,reqId:g.pending.reqId||'',from:roundLL(g.pending.from),to:roundLL(g.pending.to),r:g.pending.r,at:g.pending.at,ride:g.pending.ride}:null,
+    pending:g.pending?{id:g.pending.id,reqId:g.pending.reqId||'',from:roundLL(g.pending.from),to:roundLL(g.pending.to),r:g.pending.r,at:g.pending.at,ride:g.pending.ride,rideStops:g.pending.rideStops||null}:null,
     handledReqs:(g.handledReqs||[]).slice(-60),
     count:g.count||{},
     penalty:g.penalty||0,
@@ -1367,6 +1367,7 @@ function buildHiderDoc(g){
     lastEndgame:!!g.lastEndgame,
     touristPick:g.touristPick||null,
     mtaPick:g.mtaPick||null,
+    frozenDotPick:g.frozenDotPick||null,
     emptyMindPick:g.emptyMindPick||0,
     noDraws:!!g.noDraws,
     free:!!g.free,

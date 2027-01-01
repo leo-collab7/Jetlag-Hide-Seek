@@ -3,16 +3,30 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Hide + Seek: Great Britain &amp; Switzerland</title>
+<title>Hide + Seek: Great Britain, Switzerland &amp; Japan</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&family=Overpass+Mono:wght@400;700&display=swap">
-<link rel="stylesheet" href="css/style.css?v=47">
+<link rel="stylesheet" href="css/style.css?v=50">
 </head>
 <body class="lobby-page">
 <header>
-  <h1>Hide + Seek: Great Britain &amp; Switzerland</h1>
+  <h1>Hide + Seek: Great Britain, Switzerland &amp; Japan</h1>
   <span id="lobbyStatus" class="conn conn-wait">Connecting to lobby…</span>
 </header>
 <div class="lobby-wrap">
+  <div class="map-picker" id="mapPicker" role="radiogroup" aria-label="Select game map">
+    <button type="button" class="map-opt active" data-map="GB">
+      <span class="map-opt-head"><span>Great Britain</span><span class="badge badge-s">UTC</span></span>
+      <span class="map-opt-sub">UK &amp; NI · 100-card deck · 2 km zone · 10 h max hide · Transitous + UK ferries</span>
+    </button>
+    <button type="button" class="map-opt" data-map="CH">
+      <span class="map-opt-head"><span>Switzerland</span><span class="badge badge-h">CET/CEST</span></span>
+      <span class="map-opt-sub">Season 9 · Coin Shop · 30-Spot Curse Dice · 800 m zone · ~1,700 SBB stations</span>
+    </button>
+    <button type="button" class="map-opt" data-map="JP">
+      <span class="map-opt-head"><span>Japan</span><span class="badge badge-h">JST · S12</span></span>
+      <span class="map-opt-sub">All 47 Prefectures · ~9,000 rail stations · 62 Large Qs · 100 cards · 2 km zone · Shinkansen, ODPT &amp; Ferries</span>
+    </button>
+  </div>
   <section class="lobby-card lobby-open">
     <div class="open-head">
       <div>
@@ -29,7 +43,7 @@
       <p class="mut">Scanning for open games…</p>
     </div>
     <div class="pub-host-bar">
-      <select id="pubMode" title="Choose game map"><option value="GB" selected>Great Britain</option><option value="CH">Switzerland</option></select>
+      <select id="pubMode" title="Choose game map"><option value="GB" selected>Great Britain</option><option value="CH">Switzerland</option><option value="JP">Japan (Season 12)</option></select>
       <input id="hostName" maxlength="24" placeholder="Your name (e.g. Alex)" autocomplete="nickname">
       <input id="hostNote" maxlength="60" placeholder="Optional note (e.g. 3h Swiss run, 10h UK run)" autocomplete="off">
       <button id="hostPublic" class="btn-h">Host public game</button>
@@ -41,7 +55,7 @@
       <div class="badge badge-h">HIDER · CLOUD SYNC</div>
       <h2>Host or resume as Hider</h2>
       <p class="mut">Game state saves automatically to the cloud. Enter a new code to host, or type an existing room code on <b>any device</b> to resume your Hider game from the cloud.</p>
-      <label class="lobby-field">Game map <select id="hostModeLobby"><option value="GB" selected>Great Britain (100-card deck, 2 km zone)</option><option value="CH">Switzerland (S9 Coins, 30-Spot Curse Dice, 800 m zone)</option></select></label>
+      <label class="lobby-field">Game map <select id="hostModeLobby"><option value="GB" selected>Great Britain (100-card deck, 2 km zone)</option><option value="CH">Switzerland (S9 Coins, 30-Spot Curse Dice, 800 m zone)</option><option value="JP">Japan (Season 12 — ~9,000 stations, 62 Large Qs, 100 cards, 2 km zone)</option></select></label>
       <label class="lobby-field">Room code <input id="hostCode" class="mono" maxlength="10" autocomplete="off" spellcheck="false"></label>
       <label class="lobby-field">Hider PIN <span class="mut">(auto-generated for new rooms; enter PIN to resume on another device)</span> <input id="hostPin" class="mono" maxlength="32" placeholder="Auto (or enter PIN)" autocomplete="off" spellcheck="false"></label>
       <div class="lobby-actions">
@@ -92,6 +106,18 @@
     <div id="vaultList" class="vault-list"></div>
   </details>
 
+  <details class="cloud-box" id="jpApiBox">
+    <summary>Japan transit &amp; MOTIS / ODPT APIs: <b id="jpApiLabel">Built-in (Transitous + Published JP Rail/Ferries)</b></summary>
+    <p class="mut" style="margin:8px 0">Japan mode works out of the box with Transitous, public ODPT, real published Shinkansen/JR/private rail &amp; ferry timetables, and OpenStreetMap. For full nationwide live GTFS (ODPT + TokyoGTFS + Mobility Database GTFS-JP + closed-operator scrapers + Geofabrik OSM), optionally plug in your self-hosted <b>MOTIS v2</b> URL and/or free <b>ODPT API key</b> (<span class="mono">developer.odpt.org</span>) below:</p>
+    <div class="pub-host-bar" style="border:0;padding-top:4px">
+      <input id="jpMotisInput" class="mono" placeholder="Optional custom MOTIS API URL (e.g. https://motis.example.com/api/v6)" autocomplete="off" spellcheck="false">
+      <input id="jpOdptInput" class="mono" type="password" placeholder="Optional free ODPT acl:consumerKey" autocomplete="off" spellcheck="false">
+      <button id="saveJpApi" class="btn-s">Save</button>
+      <button id="clearJpApi">Reset defaults</button>
+    </div>
+    <p id="jpApiMsg" class="mut" style="margin:6px 0 0"></p>
+  </details>
+
   <details class="cloud-box">
     <summary>Cloud storage: <b id="cloudModeLabel">Built-in Cloud (MQTT Retained)</b></summary>
     <p class="mut" style="margin:8px 0">By default, games sync asynchronously via built-in MQTT retained cloud topics (zero setup, works across devices even when the other player is offline). For permanent multi-week storage, you can optionally paste any free <b>Firebase Realtime Database</b> URL below:</p>
@@ -104,12 +130,12 @@
   </details>
 
 
-  <p class="mut lobby-foot">Cloud sync runs asynchronously via MQTT-over-WSS retained storage (or your optional Firebase Realtime Database), with instant same-PC tab sync and real UK &amp; Swiss timetables from Transitous.</p>
+  <p class="mut lobby-foot">Cloud sync runs asynchronously via MQTT-over-WSS retained storage (or your optional Firebase Realtime Database), with instant same-PC tab sync and real UK, Swiss &amp; Japan timetables from Transitous / MOTIS / ODPT &amp; OpenFerry.</p>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.2/dist/mqtt.min.js"></script>
 <script>if(!window.mqtt)document.write('<script src="https://unpkg.com/mqtt@5.10.2/dist/mqtt.min.js"><\/script>');</script>
-<script src="js/core.js?v=47"></script>
-<script src="js/lobby.js?v=47"></script>
+<script src="js/core.js?v=50"></script>
+<script src="js/lobby.js?v=50"></script>
 <script>
 const chars='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const genCode=()=>Array.from({length:6},()=>chars[Math.random()*chars.length|0]).join('');
@@ -149,6 +175,34 @@ document.getElementById('clearCloudDb').onclick=()=>{
   try{localStorage.removeItem('hideseek_cloud_db')}catch{}
   refreshDbUi();
   dbMsg.textContent='Switched back to Built-in Cloud (MQTT Retained).';
+};
+
+// Japan MOTIS / ODPT API Settings
+const jpMotisIn=document.getElementById('jpMotisInput'), jpOdptIn=document.getElementById('jpOdptInput'), jpApiLbl=document.getElementById('jpApiLabel'), jpApiMsg=document.getElementById('jpApiMsg');
+function refreshJpApiUi(){
+  let mUrl='', oKey='';
+  try{mUrl=(localStorage.getItem('hideseek_jp_api')||'').trim();oKey=(localStorage.getItem('hideseek_odpt_key')||'').trim()}catch{}
+  jpMotisIn.value=mUrl;jpOdptIn.value=oKey;
+  const parts=[];
+  if(mUrl)parts.push('Custom MOTIS');
+  if(oKey)parts.push('ODPT Key ✓');
+  jpApiLbl.textContent=parts.length?parts.join(' + '):'Built-in (Transitous + Published JP Rail/Ferries)';
+}
+refreshJpApiUi();
+document.getElementById('saveJpApi').onclick=()=>{
+  const mUrl=(jpMotisIn.value||'').trim().replace(/\/+$/,''), oKey=(jpOdptIn.value||'').trim();
+  if(mUrl&&!/^https?:\/\/[a-z0-9.-]+/i.test(mUrl)){jpApiMsg.textContent='Enter a valid http(s):// MOTIS API URL (e.g. https://motis.example.com/api/v6).';return}
+  try{
+    if(mUrl)localStorage.setItem('hideseek_jp_api',mUrl);else localStorage.removeItem('hideseek_jp_api');
+    if(oKey)localStorage.setItem('hideseek_odpt_key',oKey);else localStorage.removeItem('hideseek_odpt_key');
+  }catch{}
+  refreshJpApiUi();
+  jpApiMsg.textContent='Saved Japan transit API settings!';
+};
+document.getElementById('clearJpApi').onclick=()=>{
+  try{localStorage.removeItem('hideseek_jp_api');localStorage.removeItem('hideseek_odpt_key')}catch{}
+  refreshJpApiUi();
+  jpApiMsg.textContent='Reset to built-in Japan transit feeds.';
 };
 
 // Backup Access, Master Recovery Key & Room PIN Vault
@@ -308,7 +362,7 @@ function renderRooms(list){
   }
   openList.innerHTML=list.map(r=>`<div class="open-row">
     <div class="open-info">
-      <div class="open-title"><span class="badge ${r.mode==='CH'?'badge-h':'badge-s'}" style="margin-right:6px;padding:2px 5px">${r.mode==='CH'?'SWITZERLAND':'GB'}</span><b>${esc(r.host)}</b>${r.note?` <span class="mut">— ${esc(r.note)}</span>`:''}</div>
+      <div class="open-title"><span class="badge ${r.mode==='JP'?'badge-h':r.mode==='CH'?'badge-h':'badge-s'}" style="margin-right:6px;padding:2px 5px">${r.mode==='JP'?'JAPAN':r.mode==='CH'?'SWITZERLAND':'GB'}</span><b>${esc(r.host)}</b>${r.note?` <span class="mut">— ${esc(r.note)}</span>`:''}</div>
       <div class="open-meta mono"><span>${esc(phaseLabel(r))}</span> · <span>${r.via==='local'?'Same PC':'Online'}</span> · <span>${ago(r.createdAt||r.ts)}</span> · <span>#${esc(r.room)}</span></div>
     </div>
     <button class="btn-s" data-join="${esc(r.room)}">Join as Seeker</button>
@@ -330,7 +384,8 @@ function openPublicHost(){
   const code=genCode();
   const host=(nameInput.value||'').trim()||'Hider';
   const note=(noteInput.value||'').trim();
-  const mode=document.getElementById('pubMode')?.value==='CH'?'CH':'GB';
+  const _pm=document.getElementById('pubMode')?.value;
+  const mode=_pm==='CH'?'CH':_pm==='JP'?'JP':'GB';
   const qs=new URLSearchParams({room:code,pub:'1',host,mode});
   if(note)qs.set('note',note);
   location.href='hider.html?'+qs.toString();
@@ -364,8 +419,23 @@ if(lastS){
   document.getElementById('rejoinS').onclick=()=>location.href='seeker.html?room='+encodeURIComponent(lastS);
   document.getElementById('forgetS').onclick=()=>{try{localStorage.removeItem('hideseek6_last_seeker_room')}catch{};sbox.hidden=true};
 }
+// Unified 3-Map Option Selector synced across Lobby cards & saved in localStorage
+const pubModeSel=document.getElementById('pubMode'), hostModeSelEl=document.getElementById('hostModeLobby');
+const mapPickerEl=document.getElementById('mapPicker');
+function setSelectedMap(m){
+  const norm=m==='CH'?'CH':m==='JP'?'JP':'GB';
+  if(pubModeSel)pubModeSel.value=norm;
+  if(hostModeSelEl)hostModeSelEl.value=norm;
+  try{localStorage.setItem('hideseek6_last_map',norm)}catch{}
+  if(mapPickerEl)mapPickerEl.querySelectorAll('.map-opt').forEach(b=>b.classList.toggle('active',b.dataset.map===norm));
+}
+if(mapPickerEl)mapPickerEl.onclick=e=>{const b=e.target.closest('.map-opt');if(b)setSelectedMap(b.dataset.map)};
+if(pubModeSel)pubModeSel.onchange=()=>setSelectedMap(pubModeSel.value);
+if(hostModeSelEl)hostModeSelEl.onchange=()=>setSelectedMap(hostModeSelEl.value);
+try{const savedMap=localStorage.getItem('hideseek6_last_map');if(savedMap)setSelectedMap(savedMap)}catch{}
+
 const pinHash=()=>{const p=(document.getElementById('hostPin')?.value||'').trim();return p?'#pin='+encodeURIComponent(p):''};
-const modeParam=()=>{const m=document.getElementById('hostModeLobby')?.value;return m==='CH'?'&mode=CH':''};
+const modeParam=()=>{const m=document.getElementById('hostModeLobby')?.value;return m==='CH'?'&mode=CH':m==='JP'?'&mode=JP':''};
 document.getElementById('goHider').onclick=()=>{
   const code=clean(hostInput.value)||genCode();
   location.href='hider.html?room='+encodeURIComponent(code)+modeParam()+pinHash();

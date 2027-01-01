@@ -152,9 +152,9 @@ function seekerCurseOp(cid,fn,logMsg){
 // Overlay Seeker's local curse ops onto public curses so Seeker can resolve curses while Hider is offline
 function effectiveSeekerCurses(pubCurses,curseOps){
   const out=[];
-  const chMode=(PUB?.mode||G?.mode)==='CH';
+  const mCur=(PUB?.mode||G?.mode)||'GB';
   for(const c of (pubCurses||[])){
-    if(!chMode&&typeof VALID_CURSES!=='undefined'&&!VALID_CURSES.has(c?.name))continue;
+    if(mCur==='GB'&&typeof VALID_CURSES!=='undefined'&&!VALID_CURSES.has(c?.name))continue;
     const cid=c.cid||c.name, op=curseOps?.[cid];
     if(op?.cleared)continue;
     const copy={...c};
@@ -415,7 +415,7 @@ function onCloudHider(doc){
   if(!shouldAdopt)return;
   const prevPhotos=G?.gid===doc.gid?(G.photos||[]):PHOTOS;
   const docS=doc.pS||(doc.seekerSnap?.pos?{pos:doc.seekerSnap.pos,from:doc.seekerSnap.from||null,arrived:doc.seekerSnap.arrived||0,trip:doc.seekerSnap.trip||null,res:doc.seekerSnap.res||[]}:null);
-  const st0Fallback=(doc.mode==='CH'?(CH_HUBS[doc.startCode]||CH_HUBS.LZ):S.KGX).ll;
+  const st0Fallback=(doc.mode==='JP'&&typeof JP_HUBS!=='undefined'?(JP_HUBS[doc.startCode]||JP_HUBS.TYO):(doc.mode==='CH'?(CH_HUBS[doc.startCode]||CH_HUBS.LZ):S.KGX)).ll;
   const sameG=G?.gid===doc.gid;
   const prevS=(sameG&&G.p?.S&&(!docS||(G.seekerRev||0)>=(doc.seekerRev||0)))?G.p.S:(docS||{pos:st0Fallback,trip:null,res:[]});
   const keepSnap=(sameG&&G.seekerSnap&&(G.seekerRev||0)>(doc.seekerRev||0))?G.seekerSnap:(doc.seekerSnap||null);
@@ -488,6 +488,7 @@ function onCloudHider(doc){
     lastEndgame:!!doc.lastEndgame,
     touristPick:doc.touristPick||null,
     mtaPick:doc.mtaPick||null,
+    frozenDotPick:doc.frozenDotPick||null,
     emptyMindPick:doc.emptyMindPick||0,
     noDraws:!!doc.noDraws,
     free:!!doc.free,
@@ -762,6 +763,7 @@ function mergeSeekerIntoHider(sdoc){
         hChanged=true;
       }
     }
+    if(op.addBonusMins&&!c.bonusCredited){G.curseMins=(G.curseMins||0)+op.addBonusMins;c.bonusCredited=true;hChanged=true}
     if(op.cleared){G.curses.splice(i,1);hChanged=true}
   }
 
@@ -785,7 +787,7 @@ function mergeSeekerIntoHider(sdoc){
         G.gilded=null;G.free=false;(G.vetoed||=[]).push(req.id);G.hand.push(...take(3));G.asked++;
         G.log.unshift(logEntry(`Gilded Inquiry: “${c.label}” is vetoed. The hider draws 3 cards.`,false));
       }else{
-        G.pending={id:req.id,reqId:req.reqId,from:req.from,to:req.to,r:req.r,at:req.at||utcNow(),ride:req.ride};
+        G.pending={id:req.id,reqId:req.reqId,from:req.from,to:req.to,r:req.r,at:req.at||utcNow(),ride:req.ride,rideStops:req.rideStops||null};
         G.asked++;G.count[req.id]=(G.count[req.id]||0)+1;
         G.log.unshift(logEntry(`Seeker asks (${c.cat}): ${c.label}${req.to?', line fixed at '+second(req.at||utcNow()):''}`,false,req.at||utcNow()));
       }
@@ -833,7 +835,8 @@ function mergeSeekerIntoHider(sdoc){
 }
 
 const json=async url=>{const r=await fetch(url);if(!r.ok)throw Error('HTTP '+r.status);return r.json()};
-let hostModeSel=(typeof qs!=='undefined'&&(qs.get('mode')||'').toUpperCase()==='CH')?'CH':'GB';
+const _initM=(typeof qs!=='undefined'?(qs.get('mode')||'').toUpperCase():'');
+let hostModeSel=_initM==='CH'?'CH':_initM==='JP'?'JP':'GB';
 const carryStartCfg=(()=>{
   if(ROLE!=='H'||typeof qs==='undefined'||qs.get('carry')!=='1')return null;
   const lat=Number(qs.get('slat')), lon=Number(qs.get('slon'));
@@ -841,7 +844,7 @@ const carryStartCfg=(()=>{
   return{
     ll:[+lat.toFixed(5),+lon.toFixed(5)],
     name:(qs.get('sname')||'Previous hiding spot').slice(0,80),
-    hrs:Math.min(10,Math.max(1,Number(qs.get('hdur'))||(hostModeSel==='CH'?3:10))),
+    hrs:Math.min(10,Math.max(1,Number(qs.get('hdur'))||(hostModeSel==='JP'?3.5:hostModeSel==='CH'?3:10))),
     round:Math.max(2,Number(qs.get('rnd'))||2)
   };
 })();
@@ -852,13 +855,14 @@ function start(){
   const pinInput=cleanPin($('startPinInput')?.value);
   if(pinInput&&pinInput.length>=4){hiderEncSalt='';hiderKeyCache.clear();saveHiderPin(pinInput)}
   else ensureHiderPin(true);
-  const mode=($('hostMode')?.value||hostModeSel)==='CH'?'CH':'GB';
+  const rawMode=($('hostMode')?.value||hostModeSel);
+  const mode=rawMode==='CH'?'CH':rawMode==='JP'?'JP':'GB';
   const useCarry=!!carryStartCfg&&($('useCarry')?.checked!==false);
-  const startCode=mode==='CH'?($('chStartHub')?.value||'LZ'):'KGX';
-  const startObj=useCarry?{ll:carryStartCfg.ll,n:carryStartCfg.name}:(mode==='CH'?(CH_HUBS[startCode]||CH_HUBS.LZ):S.KGX);
-  const defHrs=useCarry?carryStartCfg.hrs:(mode==='CH'?3:10);
+  const startCode=mode==='JP'?($('jpStartHub')?.value||'TYO'):mode==='CH'?($('chStartHub')?.value||'LZ'):'KGX';
+  const startObj=useCarry?{ll:carryStartCfg.ll,n:carryStartCfg.name}:(mode==='JP'&&typeof JP_HUBS!=='undefined'?(JP_HUBS[startCode]||JP_HUBS.TYO):mode==='CH'?(CH_HUBS[startCode]||CH_HUBS.LZ):S.KGX);
+  const defHrs=useCarry?carryStartCfg.hrs:(mode==='JP'?3.5:mode==='CH'?3:10);
   const hrs=Math.min(10,Math.max(1,Number($('hideHours')?.value)||defHrs));
-  const hideDur=hrs*3600000;
+  const hideDur=Math.round(hrs*3600000);
   const p=()=>({pos:startObj.ll,trip:null,res:[],metros:[],ports:[]}), now=utcNow();
   latestSeekerDoc=null;
   G={
@@ -875,16 +879,17 @@ function start(){
     hideDur,
     paused:0,pausing:0,pauseReq:null,hPauseIntent:null,pauseDeclineTs:0,pausedTotal:0,
     p:{H:p(),S:p()},pending:null,handledReqs:[],checkedTrapTrips:[],count:{},penalty:0,
-    hand:[],deck:newDeck(),discard:[],max:6,curses:[],banned:[],vetoed:[],traps:[],sprungTrapIds:[],
+    hand:[],deck:newDeck(mode),discard:[],max:6,curses:[],banned:[],vetoed:[],traps:[],sprungTrapIds:[],
     trapMins:0,curseMins:0,jam:0,draw:null,drawQueue:[],therm:null,photos:[],clues:[],
     moveReveals:[],log:[],asked:0,trains:0,bonus:0,curse:0,over:0,seekerKey:null,seekerResetAt:0,seekerRev:0,seekerSnap:null,patches:[]
   };
   board=sel=peek=boardAt=null;marks.clearLayers();drawn=0;
   if(typeof syncMapMode==='function')syncMapMode(true);
   if(useCarry)map.setView(carryStartCfg.ll,10);
+  const modeTitle=mode==='JP'?'Japan':mode==='CH'?'Switzerland':'Great Britain';
   log(useCarry
-    ?`Round ${G.round} started at ${startObj.n} (${mode==='CH'?'Switzerland':'Great Britain'}) — Carry & Release active. Hiding clock (${hrs} hr${hrs===1?'':'s'}) starts only when the Hider lets go of the Seeker!`
-    :`Hiding period started at ${startObj.n} (${mode==='CH'?'Switzerland':'Great Britain'}, up to ${hrs} hr${hrs===1?'':'s'}).`);
+    ?`Round ${G.round} started at ${startObj.n} (${modeTitle}) — Carry & Release active. Hiding clock (${hrs} hr${hrs===1?'':'s'}) starts only when the Hider lets go of the Seeker!`
+    :`Hiding period started at ${startObj.n} (${modeTitle}, up to ${hrs} hr${hrs===1?'':'s'}).`);
   save(true);render();syncLobby();
 }
 function releaseSeeker(){
@@ -936,10 +941,10 @@ function settleHideStation(ll){
   const hs=hideStationFor(ll,G.p.H), rs=activeStationOf(ll);
   if(hs){
     newZone(hs);
-    G.hide={ll,name:hs.name,hub:isCH()?rs:near(ll),k:rs.k};
+    G.hide={ll,name:hs.name,hub:(isCH()||isJP())?rs:near(ll),k:rs.k};
   }else{
     newZone({ll:rs.ll,c:rs.c,name:rs.n+' station',kind:'rail'});
-    G.hide={ll,name:rs.n+' station',hub:isCH()?rs:near(ll),k:rs.k};
+    G.hide={ll,name:rs.n+' station',hub:(isCH()||isJP())?rs:near(ll),k:rs.k};
   }
 }
 // Repair any legacy/stale game whose zone centered on a far National Rail station instead of the Hider's Metro station
@@ -1188,8 +1193,9 @@ function orientGeomFrom(geom,originLL){
 }
 function inferOsmFerryMeta(el,geom,originLL){
   const tags=el.tags||{}, endLL=geom.at(-1), startLL=geom[0];
-  const nearEnd=(typeof PORTS!=='undefined'?PORTS:[]).filter(pt=>km(endLL,pt.ll)<=6).sort((a,b)=>km(endLL,a.ll)-km(endLL,b.ll))[0];
-  const nearStart=(typeof PORTS!=='undefined'?PORTS:[]).filter(pt=>km(startLL,pt.ll)<=6).sort((a,b)=>km(startLL,a.ll)-km(startLL,b.ll))[0];
+  const portList=typeof activePorts==='function'?activePorts():(typeof PORTS!=='undefined'?PORTS:[]);
+  const nearEnd=portList.filter(pt=>km(endLL,pt.ll)<=6).sort((a,b)=>km(endLL,a.ll)-km(endLL,b.ll))[0];
+  const nearStart=portList.filter(pt=>km(startLL,pt.ll)<=6).sort((a,b)=>km(startLL,a.ll)-km(startLL,b.ll))[0];
   let destName=nearEnd?.n||'';
   const rawName=(tags.name||'').trim();
   if(!destName&&rawName){
@@ -1259,7 +1265,8 @@ function loadOsmFerriesNear(ll){
 }
 async function departuresAt(ll,kind,at){
   const[,mode,baseRadius,n]=TABS[kind];
-  const nearSt=station(ll), atUkRail=!isCH()&&kind==='rail'&&km(ll,nearSt.ll)<=.5;
+  const baseApi=activeApi();
+  const nearSt=station(ll), atUkRail=!isCH()&&!isJP()&&kind==='rail'&&km(ll,nearSt.ll)<=.5;
   const own=atUkRail?nearSt.c:null;
   const radius=kind==='ferry'?2500:((kind==='rail'&&!own)?800:baseRadius);
   const fromMs=at&&at>utcNow()?at:utcNow();
@@ -1268,20 +1275,36 @@ async function departuresAt(ll,kind,at){
   const keep=j=>(j?.stopTimes||[]).filter(t=>!t.cancelled&&!t.tripCancelled&&Date.parse(t.place.departure)>=fromMs&&t.nextStops?.length&&(!own||home(t)===own));
   let list=[];
   try{
-    list=keep(await json(`${API}/stoptimes?center=${ll[0]},${ll[1]}&radius=${radius}&exactRadius=true&n=${n}&${query}`));
+    list=keep(await json(`${baseApi}/stoptimes?center=${ll[0]},${ll[1]}&radius=${radius}&exactRadius=true&n=${n}&${query}`));
   }catch(e){
     if(kind==='tube'){
-      list=keep(await json(`${API}/stoptimes?center=${ll[0]},${ll[1]}&radius=${radius}&exactRadius=true&n=${n}&mode=SUBWAY,TRAM&fetchStops=true&withAlerts=false${timeQ}`));
-    }else if(kind!=='ferry')throw e;
+      list=keep(await json(`${baseApi}/stoptimes?center=${ll[0]},${ll[1]}&radius=${radius}&exactRadius=true&n=${n}&mode=SUBWAY,TRAM&fetchStops=true&withAlerts=false${timeQ}`).catch(()=>({})));
+    }else if(kind!=='ferry'&&!isJP())throw e;
   }
   if((own&&list.length<15)||(kind==='ferry'&&list.length<3)){
     try{
       const d=kind==='ferry'?.03:.006;
-      const found=await json(`${API}/map/stops?min=${ll[0]-d},${ll[1]-d*1.6}&max=${ll[0]+d},${ll[1]+d*1.6}&modes=${mode}`);
+      const found=await json(`${baseApi}/map/stops?min=${ll[0]-d},${ll[1]-d*1.6}&max=${ll[0]+d},${ll[1]+d*1.6}&modes=${mode}`);
       const filtered=(found||[]).filter(x=>x.stopId&&(kind==='ferry'?km([x.lat,x.lon],ll)<=3.5:station([x.lat,x.lon]).c===own));
       const mine=[...new Map(filtered.map(x=>[x.name,x])).values()].slice(0,4);
-      for(const x of mine)list.push(...keep(await json(`${API}/stoptimes?stopId=${encodeURIComponent(x.stopId)}&n=30&${query}`)));
+      for(const x of mine)list.push(...keep(await json(`${baseApi}/stoptimes?stopId=${encodeURIComponent(x.stopId)}&n=30&${query}`)));
     }catch(e){console.warn('Stop lookup failed',e)}
+    list=[...new Map(list.map(t=>[t.tripId,t])).values()].sort((a,b)=>Date.parse(a.place.departure)-Date.parse(b.place.departure));
+  }
+  // Japan multi-pipeline enrichment: merge ODPT live timetables (Kanto JR East/Tokyo Metro/Toei/Private)
+  // + Published Shinkansen & closed-operator JR/private intercity fallback when MOTIS/Transitous is sparse!
+  if(isJP()&&(kind==='rail'||kind==='tube')){
+    if(list.length<8&&typeof fetchOdptDepartures==='function'){
+      const odptList=await fetchOdptDepartures(ll,fromMs).catch(()=>[]);
+      for(const t of odptList)list.push(t);
+    }
+    if(kind==='rail'&&list.length<10&&typeof publishedJpRailNear==='function'){
+      const pubJp=publishedJpRailNear(ll,fromMs);
+      for(const t of pubJp){
+        const dup=list.some(x=>x.headsign===t.headsign&&Math.abs(Date.parse(x.place.departure)-Date.parse(t.place.departure))<600000);
+        if(!dup)list.push(t);
+      }
+    }
     list=[...new Map(list.map(t=>[t.tripId,t])).values()].sort((a,b)=>Date.parse(a.place.departure)-Date.parse(b.place.departure));
   }
   if(kind==='tube')for(const t of list)if(t.place)addMetro(metroCache,[t.place.lat,t.place.lon],t.place.name);
@@ -1320,7 +1343,7 @@ function hideStationFor(ll,p){
   if(!ll||!inPlayArea(ll))return null;
   const maxR=defaultZoneR(), rs=activeStationOf(ll), rd=km(ll,rs.ll);
   let bestM=null, md=Infinity;
-  const staticList=!isCH()&&typeof METROS!=='undefined'?METROS:null;
+  const staticList=!isCH()&&!isJP()&&typeof METROS!=='undefined'?METROS:null;
   for(const list of [p?.metros,metroCache,staticList]){
     if(!list)continue;
     for(const m of list){
@@ -1352,16 +1375,16 @@ async function findMetroNear(ll){
   const prom=(async()=>{
     try{
       const dLat=(maxR+0.05)/111.32, dLon=(maxR+0.05)/(111.32*Math.max(.2,Math.cos(ll[0]*Math.PI/180)));
-      const modes=isCH()?'RAIL,SUBWAY,TRAM,SUBURBAN,AERIAL_LIFT,FUNICULAR,FERRY':'SUBWAY,TRAM,SUBURBAN';
-      const found=await json(`${API}/map/stops?min=${ll[0]-dLat},${ll[1]-dLon}&max=${ll[0]+dLat},${ll[1]+dLon}&modes=${modes}`);
+      const modes=(isCH()||isJP())?'RAIL,SUBWAY,TRAM,SUBURBAN,AERIAL_LIFT,FUNICULAR,FERRY':'SUBWAY,TRAM,SUBURBAN';
+      const found=await json(`${activeApi()}/map/stops?min=${ll[0]-dLat},${ll[1]-dLon}&max=${ll[0]+dLat},${ll[1]+dLon}&modes=${modes}`);
       let best=null, bd=Infinity;
       for(const s of (found||[])){
         if(!Number.isFinite(s.lat)||!Number.isFinite(s.lon))continue;
         const mll=[s.lat,s.lon], d=km(ll,mll);
-        if(!inPlayArea(mll)||(!isCH()&&km(mll,station(mll).ll)<=0.15))continue;
+        if(!inPlayArea(mll)||(!isCH()&&!isJP()&&km(mll,station(mll).ll)<=0.15))continue;
         if(d<=maxR){
           addMetro(metroCache,mll,s.name);
-          if(d<bd){bd=d;best={ll:mll,name:s.name||(isCH()?'Swiss transit station':'Metro/Tube station'),c:null,kind:'tube',d}}
+          if(d<bd){bd=d;best={ll:mll,name:s.name||(isJP()?'Japanese transit station':isCH()?'Swiss transit station':'Metro/Tube station'),c:null,kind:'tube',d}}
         }
       }
       return best;
@@ -1383,9 +1406,9 @@ async function discoverMetrosForBus(s){
     const dLat=2.05/111.32, dLon=2.05/(111.32*Math.max(.2,Math.cos(midLat*Math.PI/180)));
     const minLat=Math.min(...lats)-dLat, maxLat=Math.max(...lats)+dLat;
     const minLon=Math.min(...lons)-dLon, maxLon=Math.max(...lons)+dLon;
-    const found=await json(`${API}/map/stops?min=${minLat},${minLon}&max=${maxLat},${maxLon}&modes=SUBWAY,TRAM,SUBURBAN`);
+    const found=await json(`${activeApi()}/map/stops?min=${minLat},${minLon}&max=${maxLat},${maxLon}&modes=SUBWAY,TRAM,SUBURBAN`);
     for(const st of (found||[])){
-      if(Number.isFinite(st.lat)&&Number.isFinite(st.lon)&&km([st.lat,st.lon],station([st.lat,st.lon]).ll)>0.15)
+      if(Number.isFinite(st.lat)&&Number.isFinite(st.lon)&&km([st.lat,st.lon],activeStationOf([st.lat,st.lon]).ll)>0.15)
         addMetro(metroCache,[st.lat,st.lon],st.name);
     }
   }catch{}
@@ -1437,7 +1460,7 @@ function getOff(t){
   tr.anchors=tr.anchors.slice(0,tr.anchors.indexOf(a)+1);
   tr.path=[...tr.path.filter(x=>x.t<a.t),{ll:a.ll,t:a.t}];tr.label=a.name;
   if(tr.kind==='ferry')rememberPort(G.p.H,a.ll,a.name);
-  else if(tr.kind==='tube'||(tr.kind==='rail'&&km(a.ll,station(a.ll).ll)>0.35))rememberMetro(G.p.H,a.ll,a.name);
+  else if(tr.kind==='tube'||(tr.kind==='rail'&&km(a.ll,activeStationOf(a.ll).ll)>0.35))rememberMetro(G.p.H,a.ll,a.name);
   log(`Hider getting off early at ${a.name}.`,G.phase!=='carry');render();
 }
 function cancelRide(){
@@ -1493,7 +1516,7 @@ function stationMenu(x){
 function portMenu(x){
   if(!G||G.paused||G.pausing||(ROLE==='S'&&seekerBlocked()))return;
   const box=document.createElement('div'), title=box.appendChild(document.createElement('b'));
-  box.className='pop';title.textContent=x.n+(inPlayArea(x.ll)?(isCH()?' (Swiss lake pier)':' (UK ferry port)'):` (Transit port · outside ${playAreaLabel()})`);
+  box.className='pop';title.textContent=x.n+(inPlayArea(x.ll)?(isJP()?' (Japanese ferry port)':isCH()?' (Swiss lake pier)':' (UK ferry port)'):` (Transit port · outside ${playAreaLabel()})`);
   const list=box.appendChild(document.createElement('div'));list.className='pop-list';
   const add=(text,fn)=>{const b=list.appendChild(document.createElement('button'));b.textContent=text;b.onclick=fn};
   add('Ferry departures',()=>{peek={...x,kind:'ferry'};tab='ferry';sel=null;boardAt=etaForStation(G.p[ROLE],x);map.closePopup();document.body.classList.remove('closed');render()});
@@ -1521,7 +1544,7 @@ function timed(geom,anchors){
   }
   return out;
 }
-const trip=async id=>(await json(`${API}/trip?tripId=${encodeURIComponent(id)}`)).legs;
+const trip=async id=>/^(osm|pub):/.test(String(id||''))?[]:(await json(`${activeApi()}/trip?tripId=${encodeURIComponent(id)}`)).legs;
 const anchor=(s,t)=>({ll:[s.lat,s.lon],t:Date.parse(t),name:s.name});
 async function ride(i){
   const who=ROLE, p=G.p[who], game=G, {t,dep,stops,kind}=sel;
@@ -2004,7 +2027,7 @@ async function offer(to,dest){
   const from=where(p);
   const blackedOut=who==='S'&&curses().some(c=>c.blackout);
   try{
-    const j=blackedOut?{}:await json(`${API}/plan?fromPlace=${from}&toPlace=${to}&transitModes=BUS,FERRY&directModes=WALK&maxDirectTime=43200&pedestrianSpeed=1.25`).catch(()=>({}));
+    const j=blackedOut?{}:await json(`${activeApi()}/plan?fromPlace=${from}&toPlace=${to}&transitModes=BUS,FERRY&directModes=WALK&maxDirectTime=43200&pedestrianSpeed=1.25`).catch(()=>({}));
     const noBoard=who==='S'&&(blocked('board')||blackedOut);
     const ok=noBoard?[]:[...(j.direct||[]),...(j.itineraries||[])].filter(it=>
       !p.trip&&it.legs.some(l=>l.mode==='BUS'||l.mode==='FERRY')&&it.legs.every(l=>l.mode==='WALK'||l.mode==='BUS'||l.mode==='FERRY')&&
@@ -2046,8 +2069,9 @@ async function offer(to,dest){
     const leftBlocked=!!leftTurn;
     const length=way.reduce((n,x,i)=>i?n+km(way[i-1],x):0,0), eta=utcNow()+length/walkSpeed*3600000;
     if(who==='S'&&isFrozen()){
+      const frzC=curses().find(c=>c.frozenUntil&&c.frozenUntil>nowMs());
       const m=list.appendChild(document.createElement('span'));m.className='mut';
-      m.textContent='Long Shot: you are frozen and cannot walk until the 45 min penalty ends.';
+      m.textContent=frzC?`${frzC.name}: you are frozen and cannot walk until ${uk(frzC.frozenUntil)}.`:'You are frozen and cannot walk right now.';
     }else if(fogC&&fogC.fogAtJunction){
       addRow('Roll die at street junction (Impenetrable Fog)','Required',()=>{map.closePopup();fogJunctionRoll()});
     }else if(leftBlocked){
@@ -2089,7 +2113,7 @@ async function offer(to,dest){
       });
     }
     if(!ferries.length&&!p.trip&&!noBoard&&(nearKnownPort(p.pos,5)||dest?.kind==='ferry')){
-      const pubHits=isCH()?[]:publishedFerriesNear(p.pos,utcNow(),null).filter(it=>km(it.endLL,to)<=6).slice(0,3);
+      const pubHits=(isJP()&&typeof publishedJpFerriesNear==='function'?publishedJpFerriesNear(p.pos,utcNow(),null):(isCH()?[]:publishedFerriesNear(p.pos,utcNow(),null))).filter(it=>km(it.endLL,to)<=6).slice(0,3);
       for(const it of pubHits){
         addRow(`Ferry (${it.operator})`,`${hm(it.dep)}–${hm(it.arr)}`,()=>boardScheduledFerry(it,false),hiding()&&it.arr>deadline());
       }
@@ -2148,6 +2172,12 @@ map.on('click',e=>{
         window.alert('Pick a spot within 500 m of the Seeker (inside the dashed amber circle).');return;
       }
       G.touristPick.spot=pt;save();render(true);return;
+    }
+    if(G.frozenDotPick){
+      if(km(pt,G.frozenDotPick.center)<G.frozenDotPick.minKm){
+        window.alert('Frozen Dot: place your pin at least 1,000 ft (305 m) away from the Seeker’s current position (outside the dashed circle).');return;
+      }
+      G.frozenDotPick.spot=pt;save();render(true);return;
     }
     if(G.mtaPick){
       if(km(pt,G.mtaPick.center)>G.mtaPick.r){
@@ -2235,7 +2265,7 @@ async function send(id,extra){
           else if(cur.freewheel>0){const r=cur.freewheel-1;s.curseOps[cid]={...(s.curseOps[cid]||{}),freewheel:r,cleared:r<=0,updatedAt:now}}
           else if(cur.spotty&&nextSpotCat)s.curseOps[cid]={...(s.curseOps[cid]||{}),disabledCat:nextSpotCat,updatedAt:now};
         }
-      },`Curse of the Void: rolled ${vr.total} — “${RULE[useId].label}” automatically vetoed.${nextSpotCat?` Spotty Memory re-rolled: ${nextSpotCat} disabled.`:''}`);
+      },`Curse of the Void: rolled ${vr.total} — “${lookupRule(useId).label}” automatically vetoed.${nextSpotCat?` Spotty Memory re-rolled: ${nextSpotCat} disabled.`:''}`);
       return;
     }
     rollLogs.push(`Curse of the Void: rolled ${vr.total} — question not vetoed.`);
@@ -2265,7 +2295,8 @@ async function send(id,extra){
   if(ROLE==='S'){
     preview.clearLayers();map.closePopup();
     const now=utcNow(), reqId='q'+now.toString(36)+Math.random().toString(36).slice(2,5);
-    const req={reqId,id:useId,from:where(G.p.S),ride:SDOC.trip?.id,at:now,...useExtra};
+    const rideStops=(c.riding&&SDOC.trip?.anchors?.length)?SDOC.trip.anchors.map(a=>roundLL(a.ll)):null;
+    const req={reqId,id:useId,from:where(G.p.S),ride:SDOC.trip?.id,rideStops,at:now,...useExtra};
     const catKeys=Object.keys(activeCats());
     const nextSpotCat=spotC?catKeys[Math.random()*catKeys.length|0]:null;
     if(nextSpotCat)rollLogs.push(`Spotty Memory re-rolled: ${nextSpotCat} is now disabled.`);
@@ -2338,7 +2369,7 @@ async function work(q){
   try{
     q.label=(c.cat==='Radar'&&!c.isTherm)?(km(h,q.from)<=q.r?'Yes':'No')
       :(c.cat==='Thermometer'||c.isTherm)?(miles(h,q.to)<miles(h,q.from)?'Hotter':'Colder')
-      :await c.ans({h,s:q.from,ride:q.ride});
+      :await c.ans({h,s:q.from,ride:q.ride,rideStops:q.rideStops});
     q.error='';
   }catch(e){q.error=e.message}
   working.delete(q);if(G?.pending===q){save();render()}
@@ -2351,7 +2382,7 @@ function answer(label){
   G.penalty+=Math.max(0,utcNow()-q.at-mins*60000);
   const isPhotoQ=c.cat==='Photo'||c.isPhoto;
   if(!isPhotoQ&&!c.isRhyme&&label!=='Cannot be answered'){
-    const clObj={id:q.id,from:q.from,to:q.to,r:q.r,ride:q.ride,label,at:q.at||utcNow()};
+    const clObj={id:q.id,from:q.from,to:q.to,r:q.r,ride:q.ride,rideStops:q.rideStops||null,label,at:q.at||utcNow()};
     G.clues.push(clObj);
     if(G.hide?.ll){(G.clueHPos||(G.clueHPos={}))[clueKey(clObj)]=roundLL(G.hide.ll)}
   }
@@ -2468,6 +2499,7 @@ function traceStatus(tb){
   if(!tb||!tb.previewUrl)return{ok:false,why:'Click a road on the map to build your trace.'};
   if(tb.mode==='800m'){
     const issues=[];
+    if(isJP()&&(tb.turns||0)<5)issues.push(`need ${5-(tb.turns||0)} more turn${5-(tb.turns||0)===1?'':'s'} (min 5)`);
     if((tb.dist||0)<0.70)issues.push(`need ${Math.round((0.70-(tb.dist||0))*1000)} m more (700–900 m)`);
     else if((tb.dist||0)>0.92)issues.push(`too long (${Math.round(tb.dist*1000)} m; max 920 m — tap Trim to 800 m or Undo)`);
     return{ok:issues.length===0,why:issues.join('; ')};
@@ -2654,7 +2686,7 @@ function hiderPanel(){
           const is1k=traceBuild.mode==='1km', is800=traceBuild.mode==='800m', isPath=is1k||is800, st=traceStatus(traceBuild);
           const turnsOk=(traceBuild.turns||0)>=5, distOk=is800?(traceBuild.dist>=0.70&&traceBuild.dist<=0.92):(traceBuild.dist>=0.85&&traceBuild.dist<=1.15);
           const info=is800
-            ?`<span style="color:var(${distOk?'--teal':'--red'})"><b>${distOk?'✓':'✗'} Length: <span class="mono">${Math.round((traceBuild.dist||0)*1000)} m</span> / 800 m</b></span><br><span class="mut">Click along the grey mapped roads inside your zone (target 700–900 m, no doubling back).</span>`
+            ?`${isJP()?`<span style="color:var(${turnsOk?'--teal':'--red'})"><b>${turnsOk?'✓':'✗'} Turns: <span class="mono">${traceBuild.turns}/5</span> min</b></span> · `:''}<span style="color:var(${distOk?'--teal':'--red'})"><b>${distOk?'✓':'✗'} Length: <span class="mono">${Math.round((traceBuild.dist||0)*1000)} m</span> / 800 m</b></span><br><span class="mut">Click along the grey mapped roads inside your zone (target 700–900 m${isJP()?', ≥ 5 turns':''}, no doubling back).</span>`
             :is1k
             ?`<span style="color:var(${turnsOk?'--teal':'--red'})"><b>${turnsOk?'✓':'✗'} Turns: <span class="mono">${traceBuild.turns}/5</span> min</b></span> · <span style="color:var(${distOk?'--teal':'--red'})"><b>${distOk?'✓':'✗'} Length: <span class="mono">${traceBuild.dist.toFixed(2)} km</span></b></span><br><span class="mut">Click along the grey mapped roads to choose your exact path &amp; turns (target 0.85–1.15 km, ≥ 5 turns, no doubling back).</span>`
             :`Selected: <b>${esc(traceBuild.streetName||'street')}</b> (<span class="mono">${traceBuild.dist<1?Math.round(traceBuild.dist*1000)+' m':traceBuild.dist.toFixed(2)+' km'}</span>)<br><span class="mut">Click any grey road on the map to switch streets.</span>`;
@@ -2701,7 +2733,7 @@ function deck(){
   else if(tabDisabled)busyWhy=`Spotty Memory: ${qtab} questions are disabled until you ask a question from another category.`;
   const busy=!!busyWhy;
   const visPhotos=(G.photos||[]).filter(p=>!p.hidden);
-  let h=cursePanel()+visPhotos.map(p=>`<figure><img src="${p.url}" alt="${esc(p.label)}"><figcaption class="mut">${esc(p.label)}</figcaption></figure>`).join('')+(isCH()?'<h2>Question menu (Switzerland)</h2>':'<h2>Question deck</h2>');
+  let h=cursePanel()+visPhotos.map(p=>`<figure><img src="${p.url}" alt="${esc(p.label)}"><figcaption class="mut">${esc(p.label)}</figcaption></figure>`).join('')+(isJP()?'<h2>Question deck (Japan · 62 Large Qs)</h2>':isCH()?'<h2>Question menu (Switzerland)</h2>':'<h2>Question deck</h2>');
   if(t){const trQ=lookupRule(t.id), m=trQ.m, gone=km(t.start,where(G.p.S));
     h+=`<div class="alert">Thermometer: <span id="gone">${gone.toFixed(2)}</span> of ${m} km${gone>=m?' — <b>ready!</b>':''}<br><button id="tsend" data-do="thermsend" ${gone<m||!!G.pending||blocked('ask')||(spotC&&spotC.disabledCat===trQ.cat)?'disabled':''}>Ask now</button> <button data-do="thermstop">Cancel</button><br><label class="chk"><input type="checkbox" id="tauto" ${t.auto?'checked':''}> Auto-ask as soon as ${m} km is reached</label></div>`}
   if(busyWhy&&!t)h+=`<p class="mut deck-hint">${esc(busyWhy)}</p>`;
@@ -2864,6 +2896,7 @@ function doResume(now){
     if(c.until)c.until+=dt;
     if(c.retryAt)c.retryAt+=dt;
     if(c.deadline)c.deadline+=dt;
+    if(c.checkAt)c.checkAt+=dt;
     if(c.frozenUntil)c.frozenUntil+=dt;
     if(c.mtaArrived)c.mtaArrived+=dt;
     if(c.hang?.retryAt)c.hang.retryAt+=dt;
@@ -3017,7 +3050,7 @@ function bookedPanel(p){
   }).join('');
 }
 function departures(p,mine){
-  const nearUkSt=activeStationOf(p.pos), nearAbroadHub=!isCH()&&typeof transitHub==='function'?transitHub(p.pos):null;
+  const nearUkSt=activeStationOf(p.pos), nearAbroadHub=!isCH()&&!isJP()&&typeof transitHub==='function'?transitHub(p.pos):null;
   const nearPort=activePortOf(p.pos);
   const atUkSt=km(p.pos,nearUkSt.ll)<=.5, atHub=!!(nearAbroadHub&&km(p.pos,nearAbroadHub.ll)<=.8), atPort=!!(nearPort&&km(p.pos,nearPort.ll)<=5);
   const here=peek||(tab==='ferry'?(atPort?nearPort:{n:'Ferries near you',ll:p.pos}):tab==='rail'?(atUkSt?nearUkSt:atHub?nearAbroadHub:{n:'Trains near you',ll:p.pos}):{n:'Stops near you',ll:p.pos});
@@ -3081,8 +3114,9 @@ function ferryBoardHtml(here,ll,p,canSailNow,reserveMode,canBook,fromMs,etaHere,
   let entry=osmFerryCache.get(k);
   if(!entry){loadOsmFerriesNear(ll);entry=osmFerryCache.get(k)}
   const osmList=entry?.state==='ok'?(entry.list||[]):[];
-  const exactCode=peek?.c&&PORT_MAP[peek.c]?peek.c:null;
-  const pubItems=isCH()?[]:publishedFerriesNear(ll,fromMs,exactCode);
+  const jpMode=isJP()&&typeof JP_PORT_MAP!=='undefined';
+  const exactCode=peek?.c&&(jpMode?JP_PORT_MAP[peek.c]:PORT_MAP[peek.c])?peek.c:null;
+  const pubItems=jpMode?publishedJpFerriesNear(ll,fromMs,exactCode):(isCH()?[]:publishedFerriesNear(ll,fromMs,exactCode));
 
   const combined=[];
   // 1. Transitous live/GTFS ferries (if available)
@@ -3168,6 +3202,9 @@ function ferryBoardHtml(here,ll,p,canSailNow,reserveMode,canBook,fromMs,etaHere,
   }else if(entry?.state==='loading'&&!lastFerryBoard.length){
     out+=`<p class="mut">Loading OSM ferry crossings…</p>`;
   }
+  if(isJP()){
+    out+=`<p class="mut" style="margin:8px 0 0">Japan ferries powered by published operator timetables, Transitous, &amp; OSM — <a href="https://openferry.com/destinations/japan" target="_blank" rel="noopener">OpenFerry Japan routes ↗</a></p>`;
+  }
   return out;
 }
 
@@ -3227,25 +3264,29 @@ function render(forceDom){
       }else{
         const defPin=HIDER_PIN||genPin();
         if(!HIDER_PIN)saveHiderPin(defPin);
-        const chSel=hostModeSel==='CH';
-        const defHrs=carryStartCfg?carryStartCfg.hrs:(chSel?3:10);
-        const hrsList=chSel?[6,4,3,2,1]:[10,8,6,4,2,1];
-        const hrsOpts=hrsList.map(v=>`<option value="${v}"${v===defHrs?' selected':''}>${v} hour${v===1?'':'s'}${v===10&&!chSel?' (anywhere in UK &amp; NI)':v===3&&chSel?' (official S9 length)':v===1?' (quick game)':''}</option>`).join('');
+        const chSel=hostModeSel==='CH', jpSel=hostModeSel==='JP';
+        const defHrs=carryStartCfg?carryStartCfg.hrs:(jpSel?3.5:chSel?3:10);
+        const hrsList=jpSel?[10,8,6,4,3.5,2,1]:chSel?[6,4,3,2,1]:[10,8,6,4,2,1];
+        const hrsOpts=hrsList.map(v=>`<option value="${v}"${v===defHrs?' selected':''}>${v} hour${v===1?'':'s'}${v===10&&!chSel&&!jpSel?' (anywhere in UK &amp; NI)':v===3.5&&jpSel?' (official S12 Japan start)':v===3&&chSel?' (official S9 length)':v===1?' (quick game)':''}</option>`).join('');
         const carryBox=carryStartCfg
           ?`<div class="alert" style="border-color:var(--teal);margin:10px 0"><b>Round ${carryStartCfg.round} · Switched Roles (Carry &amp; Release)</b><p class="mut" style="margin:4px 0 6px">Starting from the previous Hider’s spot: <b>${esc(carryStartCfg.name)}</b> (<span class="mono">${carryStartCfg.ll[0].toFixed(4)}, ${carryStartCfg.ll[1].toFixed(4)}</span>). You (the new Hider) will carry the Seeker — the hiding clock will <b>not</b> start until you click <b>Let go of Seeker</b>.</p><label class="chk"><input type="checkbox" id="useCarry" checked> Enable Hider Carry &amp; Release before hiding clock starts</label></div>`
           :'';
+        const modeLabel=jpSel?'Japan':chSel?'Switzerland':'Great Britain';
         h=`<h2>${carryStartCfg?`Round ${carryStartCfg.round} · `:''}Host room <span class="mono">${esc(ROOM)}</span></h2><p>Share the Seeker link or room code <b class="mono">${esc(ROOM)}</b> with the Seeker.</p>
           ${carryBox}
-          <label class="lobby-field" style="margin:10px 0">Game map &amp; ruleset <select id="hostMode"><option value="GB"${!chSel?' selected':''}>Great Britain (100-card deck, 2 km zone)</option><option value="CH"${chSel?' selected':''}>Switzerland (S9 Coins, 30-Spot Curse Dice, 800 m zone)</option></select></label>
+          <label class="lobby-field" style="margin:10px 0">Game map &amp; ruleset <select id="hostMode"><option value="GB"${!chSel&&!jpSel?' selected':''}>Great Britain (100-card deck, 2 km zone)</option><option value="CH"${chSel?' selected':''}>Switzerland (S9 Coins, 30-Spot Curse Dice, 800 m zone)</option><option value="JP"${jpSel?' selected':''}>Japan (Season 12 — ~9,000 stations, 62 Large Qs, 100 cards, 2 km zone)</option></select></label>
           ${chSel&&!carryStartCfg?'<label class="lobby-field" style="margin:10px 0">Starting station <select id="chStartHub"><option value="LZ" selected>Luzern (official Season 9 start)</option><option value="ZUE">Zürich HB</option><option value="BN">Bern</option><option value="BS">Basel SBB</option><option value="GE">Genève</option></select></label>':''}
-          <p class="mut">${chSel
+          ${jpSel&&!carryStartCfg?'<label class="lobby-field" style="margin:10px 0">Starting station <select id="jpStartHub"><option value="TYO" selected>Tokyo Station (official Season 12 start)</option><option value="SHJ">Shinjuku</option><option value="SOS">Shin-Osaka</option><option value="KYO">Kyoto</option><option value="NGO">Nagoya</option><option value="HKT">Hakata (Fukuoka)</option><option value="SDJ">Sendai</option><option value="SPR">Sapporo</option></select></label>':''}
+          <p class="mut">${jpSel
+            ?`Nationwide Japan (47 prefectures, JST clock, <b>${typeof JP_STATIONS!=='undefined'&&JP_STATIONS.length>=3000?JP_STATIONS.length.toLocaleString():'~9,000'} railway stations</b>): Shinkansen, JR/Metro/Private rail (MOTIS/Transitous + ODPT + published timetables), buses, and Japanese ferries. <b>62 Large Game questions &amp; 100-card Large deck</b> with all curses browser-enforced &amp; <b>2 km</b> hiding zone.`
+            :chSel
             ?'Live Swiss SBB/PostAuto/tram/lake-boat timetables via Transitous (~1,700 Swiss rail stations + lake piers). Hiding is strictly inside Switzerland within <b>800 m</b> of a Swiss station or pier.'
             :'Both players start at London King’s Cross (or previous spot when switched). Ferries and international transit enabled — hiding is strictly UK-only (2 km hiding zone).'
           } Your Hider state is encrypted in the cloud with the PIN below.</p>
           <label class="lobby-field" style="margin:10px 0">Max hiding time <select id="hideHours">${hrsOpts}</select></label>
           <label class="lobby-field" style="margin:10px 0">Hider PIN (private — saved on this device) <input id="startPinInput" class="mono" maxlength="32" value="${esc(defPin)}" autocomplete="off" spellcheck="false"></label>
           ${MASTER_KEY?'<p class="mut" style="margin:-4px 0 10px;color:var(--teal)">✓ Master Recovery Key active — this room will be backed up automatically.</p>':'<label class="lobby-field" style="margin:8px 0 10px">Backup Master Recovery Key <span class="mut">(optional — unlocks any room if you lose a PIN)</span> <input id="startMasterInput" class="mono" maxlength="128" placeholder="Optional personal passphrase" autocomplete="off" spellcheck="false"></label>'}
-          <button class="btn-h" data-do="start" id="startBtn">${carryStartCfg?`Start Round ${carryStartCfg.round} (Carry &amp; Release)`:`Start ${chSel?'Switzerland':'Great Britain'} hiding period (up to ${defHrs} hrs)`}</button>`;
+          <button class="btn-h" data-do="start" id="startBtn">${carryStartCfg?`Start Round ${carryStartCfg.round} (Carry &amp; Release)`:`Start ${modeLabel} hiding period (up to ${defHrs} hrs)`}</button>`;
       }
     }else if(!ROOM){
       h=`<h2>Join as Seeker</h2><p>Enter the room code from the Hider screen.</p><p><input id="joinRoomInput" class="mono" placeholder="Room code" maxlength="10" autocomplete="off"> <button data-do="joinroom">Join</button></p><p class="mut"><a href="index.html">Back to lobby</a></p>`;
@@ -3305,7 +3346,15 @@ function render(forceDom){
     L.circle(G.mtaPick.center,{radius:800,color:'#ffb000',weight:2,dashArray:'6 4',fillOpacity:.06,interactive:false}).addTo(route);
     if(G.mtaPick.spot)L.circleMarker(G.mtaPick.spot,{radius:7,color:'#c8102e',weight:2,fillColor:'#ffb000',fillOpacity:.9}).bindTooltip('Chosen Mediocre Travel Agent spot').addTo(route);
   }
+  if(ROLE==='H'&&G.frozenDotPick){
+    L.circle(G.frozenDotPick.center,{radius:305,color:'#1d6fa5',weight:2,dashArray:'6 4',fillOpacity:.06,interactive:false}).addTo(route);
+    if(G.frozenDotPick.spot)L.circleMarker(G.frozenDotPick.spot,{radius:7,color:'#1d6fa5',weight:2,fillColor:'#e6f4ff',fillOpacity:.95}).bindTooltip('Frozen Dot pin (must be outside 305 m circle)').addTo(route);
+  }
   for(const c of curses()){
+    if(c.frozenDot&&c.target){
+      L.circle(c.target,{radius:76,color:'#1d6fa5',weight:2,fillColor:'#1d6fa5',fillOpacity:.18,interactive:false}).addTo(route);
+      L.circleMarker(c.target,{radius:7,color:'#1d6fa5',weight:2,fillColor:'#e6f4ff',fillOpacity:1}).bindTooltip('Frozen Dot (250 ft / 76 m hazard zone)').addTo(route);
+    }
     if(c.tourist&&c.center){
       L.circle(c.center,{radius:(c.r||0.5)*1000,color:'#ffb000',weight:2,dashArray:'6 4',fillOpacity:.05,interactive:false}).addTo(route);
       if(ROLE==='H'&&c.target)L.circleMarker(c.target,{radius:7,color:'#c8102e',weight:2,fillColor:'#ffb000',fillOpacity:.9}).bindTooltip('Unguided Tourist target (hidden from Seeker)').addTo(route);
@@ -3370,7 +3419,8 @@ function render(forceDom){
   }
   const hider=ROLE==='H', p=me, mine=!G.paused&&!G.pausing&&ROLE===active(), q=G.pending, off=G.paused||G.pausing||q||p.trip?'disabled':'';
   const pinBox=pinBanner?`<div class="pin-banner"><p style="margin:0 0 6px">${pinBanner}</p><div class="q" style="margin:0"><button data-do="copypin">Copy PIN</button><button data-do="dismisspin">Dismiss</button></div></div>`:'';
-  let h=`<p class="mut">${isCH()?'Swiss time':'UTC time'} <span id="ukTime" class="mono"></span><span id="utcSync"></span>${G.pausedTotal?` · Total paused ${durText(G.pausedTotal)}`:''}</p>`+pinBox+pauseBanner()+`<h2>${hider?'Hider':'Seeker'}</h2>`;
+  const jpStTag=isJP()&&typeof JP_STATIONS!=='undefined'?` · <span class="mono">${JP_STATIONS.length>=3000?JP_STATIONS.length.toLocaleString()+' JP stations':(typeof jpStationsLoading!=='undefined'&&jpStationsLoading?'Loading ~9,000 JP stations…':JP_STATIONS.length+' JP stations')}</span>`:'';
+  let h=`<p class="mut">${isJP()?'Japan time':isCH()?'Swiss time':'UTC time'} <span id="ukTime" class="mono"></span><span id="utcSync"></span>${jpStTag}${G.pausedTotal?` · Total paused ${durText(G.pausedTotal)}`:''}</p>`+pinBox+pauseBanner()+`<h2>${hider?'Hider':'Seeker'}</h2>`;
   if(G.over){
     const nextR=(G.round||1)+1, newRole=hider?'Seeker':'Hider';
     const pSw=hider?G.partnerRematch:G.rematch;
@@ -3423,14 +3473,17 @@ function render(forceDom){
   const seekerBlackout=!hider&&curses().some(c=>c.blackout);
   if(mine&&!G.over&&!p.trip&&!seekerBlackout&&(ROLE==='S'||!q)){
     const st=activeStationOf(p.pos), sd=km(p.pos,st.ll);
-    const hub=!isCH()&&typeof transitHub==='function'?transitHub(p.pos):null, hd=hub?km(p.pos,hub.ll):Infinity;
+    const hub=!isCH()&&!isJP()&&typeof transitHub==='function'?transitHub(p.pos):null, hd=hub?km(p.pos,hub.ll):Infinity;
     if(hd<sd&&hd>.3&&hd<=20)h+=`<p><button data-do="walkhub">Route to ${esc(hub.n)} (transit hub)</button></p>`;
     else if(sd>.3&&sd<=25)h+=`<p><button data-do="walk">Route to ${esc(st.n)} station</button></p>`;
   }
   if(!G.paused&&!G.pausing&&!seekerBlackout&&(peek||(!G.over&&!p.trip&&(G.phase==='carry'?hider:(hiding()||!hider)))))h+=departures(p,mine);
   else if(seekerBlackout)h+='<p class="alert"><b>Blackout:</b> Departure boards and route planners are hidden until the 20-minute blackout expires.</p>';
   if(!hider&&G.phase==='seek'&&!G.over)h+=deck();
-  h+=`<p class="mut">Train data: <a href="https://transitous.org/sources/" target="_blank">Transitous and its sources</a>.</p>${hider?'<button data-do="reset">New game</button>':'<button data-do="leave">Leave room</button>'}`;
+  const srcFoot=isJP()
+    ?'Transit data: <a href="https://transitous.org/sources/" target="_blank">Transitous/MOTIS</a> · <a href="https://developer.odpt.org/" target="_blank">ODPT</a> · <a href="https://openferry.com/destinations/japan" target="_blank">OpenFerry</a> · Published JP Rail.'
+    :'Train data: <a href="https://transitous.org/sources/" target="_blank">Transitous and its sources</a>.';
+  h+=`<p class="mut">${srcFoot}</p>${hider?'<button data-do="reset">New game</button>':'<button data-do="leave">Leave room</button>'}`;
   const logHtml=mergedLog().map(l=>`<li>${esc(logText(l))}</li>`).join('');
   applyPanel(h,logHtml);
 }
@@ -3501,6 +3554,20 @@ function tick(){
         else if(!inMta&&c.mtaArrived){c.mtaStayed=(c.mtaStayed||0)+Math.max(0,now-c.mtaArrived);c.mtaArrived=0;changed=true}
         if(mtaStayedMs(c,spH)>=600000){G.curses.splice(i,1);pushLogH('Seeker finished 10 min at the Mediocre Travel Agent spot — curse cleared!',false,now);changed=true;continue}
         if(inMta&&now-rendered>5000)changed=true;
+      }
+      if(c.frozenDot){
+        if(c.frozenUntil&&now>=c.frozenUntil){G.curses.splice(i,1);pushLogH('Curse of the Frozen Dot 30-min freeze has ended.',false,c.frozenUntil);changed=true;continue}
+        if(!c.frozenUntil&&c.checkAt&&now>=c.checkAt){
+          if(c.target&&km(spH,c.target)<=0.076){
+            c.frozenUntil=c.checkAt+30*60000;
+            pushLogH(`Curse of the Frozen Dot triggered! Seeker was within 250 ft of the pin — frozen until ${uk(c.frozenUntil)}.`,false,c.checkAt);
+          }else{
+            G.curses.splice(i,1);
+            pushLogH('Curse of the Frozen Dot expired — Seeker stayed clear of the pin!',false,c.checkAt);
+          }
+          changed=true;continue;
+        }
+        if(!c.frozenUntil&&c.checkAt&&now-rendered>1000)changed=true;
       }
       if(c.longshot){
         if(c.frozenUntil&&now>=c.frozenUntil){G.curses.splice(i,1);pushLogH('Curse of the Long Shot 45-min freeze has ended.',false,c.frozenUntil);changed=true;continue}
@@ -3587,6 +3654,25 @@ function tick(){
           (SDOC.logS||=[]).unshift(logEntry('Seeker finished 10 min at the Mediocre Travel Agent spot — curse cleared!',false,now));
           sDirty=true;continue;
         }else if(inMta&&now-rendered>5000)changed=true;
+      }
+      if(c.frozenDot){
+        if(c.frozenUntil&&now>=c.frozenUntil){
+          SDOC.curseOps[cid]={...(SDOC.curseOps[cid]||{}),cleared:true,updatedAt:now};
+          (SDOC.logS||=[]).unshift(logEntry('Curse of the Frozen Dot 30-min freeze has ended.',false,c.frozenUntil));
+          sDirty=true;continue;
+        }
+        if(!c.frozenUntil&&c.checkAt&&now>=c.checkAt){
+          if(c.target&&km(sp,c.target)<=0.076){
+            const fEnd=c.checkAt+30*60000;
+            SDOC.curseOps[cid]={...(SDOC.curseOps[cid]||{}),frozenUntil:fEnd,updatedAt:now};
+            (SDOC.logS||=[]).unshift(logEntry(`Curse of the Frozen Dot triggered! Frozen in place until ${uk(fEnd)}.`,false,c.checkAt));
+          }else{
+            SDOC.curseOps[cid]={...(SDOC.curseOps[cid]||{}),cleared:true,updatedAt:now};
+            (SDOC.logS||=[]).unshift(logEntry('Curse of the Frozen Dot expired — you stayed > 250 ft from the pin!',false,c.checkAt));
+          }
+          sDirty=true;continue;
+        }
+        if(!c.frozenUntil&&c.checkAt&&now-rendered>1000)changed=true;
       }
       if(c.longshot){
         if(c.frozenUntil&&now>=c.frozenUntil){
@@ -3727,6 +3813,10 @@ $('panel').onclick=e=>{
   if(act==='canceltourist'&&ROLE==='H')cancelTouristCast();
   if(act==='confirmmta'&&ROLE==='H')confirmMtaCast();
   if(act==='cancelmta'&&ROLE==='H')cancelMtaCast();
+  if(act==='confirmfrozendot'&&ROLE==='H'&&typeof confirmFrozenDotCast==='function')confirmFrozenDotCast();
+  if(act==='cancelfrozendot'&&ROLE==='H'&&typeof cancelFrozenDotCast==='function')cancelFrozenDotCast();
+  if(act==='verifycensus'&&ROLE==='S'&&typeof verifyCensusTaker==='function')verifyCensusTaker(+v);
+  if(act==='droplemon'&&ROLE==='S'&&typeof dropLemonOrWater==='function')dropLemonOrWater(+v);
   if(act==='empick'&&ROLE==='H')pickEmptyMindCard(+v);
   if(act==='autotrace'&&ROLE==='H')openTraceBuilder(v);
   if(act==='traceundo'&&ROLE==='H')undoTraceStep();
@@ -3766,9 +3856,9 @@ $('panel').onmouseover=e=>{const fb=e.target.closest('[data-ferryidx]');if(fb){c
   highlight(!b?null:b.dataset.do==='pick'?board?.list?.[v]:sel&&{tripId:sel.t.tripId,place:sel.t.place,nextStops:sel.stops.slice(0,v+1)});showPreview(e.target.closest('[data-q]')?.dataset.q);showCurseTip(e.target.closest('[data-curse]'))};
 $('panel').onkeydown=e=>{if(e.key==='Enter'&&e.target.id==='unlockPinInput'){if(ROLE==='H')unlockHiderWithPin(e.target.value);else unlockSeekerWithPin(e.target.value)}if(e.key==='Enter'&&e.target.id==='claimPinInput')claimSeekerWithPin(e.target.value);if(e.key==='Enter'&&e.target.id==='lsInput'){const idx=G?.curses?.findIndex(x=>x.longshot);if(idx>=0)submitLongShot(idx,e.target.value)}if(e.key==='Enter'&&e.target.id==='ransomInput'){const idx=G?.curses?.findIndex(x=>x.ransom);if(idx>=0)submitRansom(idx,e.target.value)}};
 $('panel').onchange=e=>{
-  if(e.target.id==='hostMode'){hostModeSel=e.target.value==='CH'?'CH':'GB';if(typeof qs!=='undefined')qs.set('mode',hostModeSel);if(typeof syncMapMode==='function'){activeMapMode='';syncMapMode(true)}return render(true)}
+  if(e.target.id==='hostMode'){const v=e.target.value;hostModeSel=v==='CH'?'CH':v==='JP'?'JP':'GB';if(typeof qs!=='undefined')qs.set('mode',hostModeSel);if(typeof syncMapMode==='function'){activeMapMode='';syncMapMode(true)}return render(true)}
   if(e.target.id==='useCarry'){const sb=$('startBtn');if(sb&&carryStartCfg)sb.textContent=e.target.checked?`Start Round ${carryStartCfg.round} (Carry & Release)`:`Start Round ${carryStartCfg.round} hiding immediately`;return}
-  if(e.target.id==='hideHours'){const sb=$('startBtn');if(sb&&!carryStartCfg)sb.textContent=`Start ${hostModeSel==='CH'?'Switzerland':'Great Britain'} hiding period (up to ${e.target.value} hr${e.target.value==='1'?'':'s'})`;return}
+  if(e.target.id==='hideHours'){const sb=$('startBtn');const ml=hostModeSel==='JP'?'Japan':hostModeSel==='CH'?'Switzerland':'Great Britain';if(sb&&!carryStartCfg)sb.textContent=`Start ${ml} hiding period (up to ${e.target.value} hr${e.target.value==='1'?'':'s'})`;return}
   if(e.target.id==='gild'&&e.target.value&&ROLE==='H'&&!G.paused&&!G.pausing){G.gilded=e.target.value;G.gildPick=false;save();render(true)}
   if(e.target.id==='ban'&&e.target.value&&ROLE==='H'&&!G.paused&&!G.pausing){G.banned.push(e.target.value);(G.banCats||=[]).push(lookupRule(e.target.value).cat);G.banPick--;if(G.banPick<=0)G.banCats=[];save();render(true)}
   if(e.target.id==='photo'&&e.target.files[0]&&ROLE==='H')sendPhoto(e.target.files[0]);

@@ -260,7 +260,8 @@ function compileShadeSpec(spec){
   }
   if(spec.t==='railst'){
     const{ds,cl}=spec;
-    return p=>(km(p,fastStation(p).ll)<ds)===cl;
+    const stFn=(typeof isJP==='function'&&isJP()&&typeof jpStation==='function')?jpStation:(typeof isCH==='function'&&isCH()&&typeof chStation==='function')?chStation:fastStation;
+    return p=>(km(p,stFn(p).ll)<ds)===cl;
   }
   if(spec.t==='mpts'){
     const{box,ds,cl,pts}=spec;
@@ -321,11 +322,37 @@ function instantRegion(c){
   if(q.chInstant==='airport'&&typeof nearestChAirport==='function'){
     const code=nearestChAirport(s).ap.c;return p=>(nearestChAirport(p).ap.c===code)===yes;
   }
-  if(q.isTentacle){
-    if(c.label==='Not within range')return p=>km(p,s)>q.tentRange;
-    return undefined;
+  if(q.jpInstant==='airport'&&typeof nearestJpAirport==='function'){
+    const code=nearestJpAirport(s).ap.c;return p=>(nearestJpAirport(p).ap.c===code)===yes;
   }
+  if(q.jpInstant==='airport_meas'&&typeof nearestJpAirport==='function'){
+    const ds=nearestJpAirport(s).d, cl=c.label==='Closer';return p=>(nearestJpAirport(p).d<ds)===cl;
+  }
+  if(q.jpInstant==='shinkansen'&&typeof jpNearestShinkansen==='function'){
+    const nm=jpNearestShinkansen(s).name;return p=>(jpNearestShinkansen(p).name===nm)===yes;
+  }
+  if(q.jpInstant==='shinkansen_meas'&&typeof jpNearestShinkansen==='function'){
+    const ds=jpNearestShinkansen(s).d, cl=c.label==='Closer';return p=>(jpNearestShinkansen(p).d<ds)===cl;
+  }
+  if(q.jpInstant==='prefecture'&&typeof jpPrefectureFast==='function'){
+    const pr=jpPrefectureFast(s);return p=>(jpPrefectureFast(p)===pr)===yes;
+  }
+  if(q.jpInstant==='pref_last'&&typeof jpPrefectureLastLetter==='function'){
+    const ch=jpPrefectureLastLetter(s);return p=>(jpPrefectureLastLetter(p)===ch)===yes;
+  }
+  if(q.jpInstant==='landmass'&&typeof jpLandmass==='function'){
+    const lm=jpLandmass(s);return p=>(jpLandmass(p)===lm)===yes;
+  }
+  if(q.jpInstant==='station_len'&&typeof jpStation==='function'){
+    const n=jpStation(s).n.length;return p=>(jpStation(p).n.length===n)===yes;
+  }
+  if(q.jpInstant==='coastline'&&typeof JP_COAST_LINES!=='undefined'){
+    const ds=distToLines(s,JP_COAST_LINES), cl=c.label==='Closer';return p=>(distToLines(p,JP_COAST_LINES)<ds)===cl;
+  }
+  if(q.tentRange&&c.label==='Not within range')return p=>km(p,s)>q.tentRange;
+  if(q.isTentacle)return undefined;
   if(q.swiss&&!q.adminLevel&&!q.measFilter&&!q.isTransitLine)return null;
+  if(q.japan&&!q.adminLevel&&!q.jpAdminBorder&&!q.measFilter&&!q.placeLabel&&!q.measLabel&&!q.isTransitLine)return null;
   if(q.cat==='Matching'&&q.label==='Station name’s length'){
     const n=station(s).n.length;
     return p=>(fastStation(p).n.length===n)===yes;
@@ -376,7 +403,21 @@ async function computeShadeSpec(c){
     return{t:'tent',s:[r5(s[0]),r5(s[1])],r:q.tentRange,ans:c.label,pts:list.slice(0,800)};
   }
   if(q.isTransitLine){
+    if(Array.isArray(c.rideStops)&&c.rideStops.length){
+      return{t:'tline',yes,pts:c.rideStops.map(pt=>[r4(pt[0]),r4(pt[1])])};
+    }
     if(!c.ride||String(c.ride).startsWith('osm:'))return{t:'none'};
+    if(String(c.ride).startsWith('pub:')){
+      const parts=String(c.ride).split(':');
+      if(parts[1]==='JP'&&typeof JP_RAIL_CORRIDORS!=='undefined'){
+        const cor=JP_RAIL_CORRIDORS.find(x=>x.id===parts[2]);
+        const pts=(cor?.stops||[]).map(([sc])=>JP_ST_MAP[sc]).filter(Boolean).map(x=>[r4(x.ll[0]),r4(x.ll[1])]);
+        return pts.length?{t:'tline',yes,pts}:{t:'none'};
+      }
+      const pm=(typeof isJP==='function'&&isJP()&&typeof JP_PORT_MAP!=='undefined')?JP_PORT_MAP:PORT_MAP;
+      const pts=[pm[parts[1]],pm[parts[2]]].filter(Boolean).map(x=>[r4(x.ll[0]),r4(x.ll[1])]);
+      return pts.length?{t:'tline',yes,pts}:{t:'none'};
+    }
     const stops=(await trip(c.ride)).flatMap(l=>[l.from,...(l.intermediateStops||[]),l.to]).map(x=>[r4(x.lat),r4(x.lon)]);
     return{t:'tline',yes,pts:stops};
   }
@@ -391,9 +432,10 @@ async function computeShadeSpec(c){
   if(q.measFilter){
     const cl=c.label==='Closer';
     const ds=(await nearest(s,q.measFilter,'center','nwr')).d;
+    const rareM=/airport|zoo|aquarium|amusement|consulate/i.test(q.label);
     const span=Math.min(75,Math.max(18,ds*3));
-    const evalB=[s[0]-span/111,s[1]-span/75,s[0]+span/111,s[1]+span/75];
-    const padKm=ds+1, dLat=padKm/111, dLon=padKm/65;
+    const evalB=rareM?((typeof isJP==='function'&&isJP())?[24.0,122.8,45.6,146.0]:(typeof isCH==='function'&&isCH())?[45.8,5.9,47.9,10.6]:[49.8,-8.7,61,1.9]):[s[0]-span/111,s[1]-span/75,s[0]+span/111,s[1]+span/75];
+    const padKm=Math.min(180,ds+1), dLat=padKm/111, dLon=padKm/65;
     const box=evalB.map(r4), fetchB=[evalB[0]-dLat,evalB[1]-dLon,evalB[2]+dLat,evalB[3]+dLon].map(r4);
     const els=await osm(`nwr${q.measFilter}(${fetchB});out center;`);
     const pts=[];
@@ -410,7 +452,7 @@ async function computeShadeSpec(c){
     return{t:'tent',s:[r5(s[0]),r5(s[1])],r:+range,ans:c.label,pts:list.slice(0,800)};
   }
   if(q.cat==='Matching'){
-    const f=placeFilter(q.label);
+    const f=placeFilter(q.placeLabel||q.label);
     if(f){
       const near=await nearest(s,f), F=centre(near.el);
       if(!F)return{t:'none'};
@@ -448,9 +490,11 @@ async function computeShadeSpec(c){
     if(!rings?.length)return{t:'none'};
     return{t:'poly',yes,rings};
   }
-  const line=LINES[q.label], f=line||placeFilter(q.label);
+  const mKey=q.measLabel||q.label;
+  const line=q.jpAdminBorder?`["boundary"="administrative"]["admin_level"="${q.jpAdminBorder}"]["maritime"!="yes"]`:LINES[mKey];
+  const f=line||placeFilter(mKey);
   if(!f)return{t:'none'};
-  const isHS=q.label==='High-speed train line', isWater=q.label==='Body of water', isReg2=q.label==='2nd administrative border', isRailSt=q.label==='Rail station';
+  const isHS=mKey==='High-speed train line', isWater=mKey==='Body of water', isReg2=mKey==='2nd administrative border'||!!q.jpAdminBorder, isRailSt=mKey==='Rail station';
   const type=(isHS||isWater||isReg2)?'way':'nwr';
   const nearShape=(isHS||isWater)?'geom':'center';
   const cl=c.label==='Closer';
@@ -458,7 +502,7 @@ async function computeShadeSpec(c){
   try{
     ds=(await nearest(s,f,nearShape,type)).d;
   }catch(e){
-    if(isRailSt)return{t:'railst',ds:+km(s,station(s).ll).toFixed(4),cl};
+    if(isRailSt){const stFn=typeof activeStationOf==='function'?activeStationOf:station;return{t:'railst',ds:+km(s,stFn(s).ll).toFixed(4),cl}}
     throw e;
   }
   const rare=/airport|zoo|aquarium|amusement|consulate|high-speed/i.test(q.label);
@@ -469,7 +513,7 @@ async function computeShadeSpec(c){
   // Pad the OSM fetch box outward by ds + 1 km so no feature just outside the box can be missed inside evalBox!
   const makeBoxes=span=>{
     if(isHS||rare){
-      const evalB=[49.8,-8.7,61,1.9];
+      const evalB=(typeof isJP==='function'&&isJP())?[24.0,122.8,45.6,146.0]:(typeof isCH==='function'&&isCH())?[45.8,5.9,47.9,10.6]:[49.8,-8.7,61,1.9];
       const padKm=Math.min(180,ds+2), dLat=padKm/111, dLon=padKm/55;
       return{evalB:evalB.map(r4),fetchB:[evalB[0]-dLat,evalB[1]-dLon,evalB[2]+dLat,evalB[3]+dLon].map(r4)};
     }
@@ -486,7 +530,8 @@ async function computeShadeSpec(c){
     if(isHS){
       els=await osm(`${type}${f}(${fetchB});out center;`);
     }else if(isRailSt){
-      return{t:'railst',ds:+km(s,station(s).ll).toFixed(4),cl};
+      const stFn=typeof activeStationOf==='function'?activeStationOf:station;
+      return{t:'railst',ds:+km(s,stFn(s).ll).toFixed(4),cl};
     }else if(!rare&&w>10){
       w=Math.max(6,Math.min(w/2,Math.max(8,ds*2)));
       ({evalB:box,fetchB}=makeBoxes(w));

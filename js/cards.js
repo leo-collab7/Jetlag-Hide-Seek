@@ -46,7 +46,7 @@ const LEGACY_CURSE_MAP={
 // Automatically upgrades any saved game started in an older version so removed physical curses
 // (like Queue, Egg Partner, Cairn, etc.) are replaced 1-to-1 with enforceable curses across hand/deck/draw/discard/active.
 function migrateLegacyCurses(g){
-  if(!g||g.mode==='CH')return false;
+  if(!g||g.mode==='CH'||g.mode==='JP')return false;
   let changed=false;
   const piles=[g.hand,g.deck,g.discard,g.draw?.cards,...(g.drawQueue||[]).map(q=>q?.cards)].filter(Array.isArray);
   const used=new Set();
@@ -75,9 +75,12 @@ function migrateLegacyCurses(g){
 }
 const POWER={veto:'Veto Question',random:'Randomize Question',swap:'Discard & Draw',expand:'Expand Hand',dup:'Duplicate',move:'Move',trap:'Time Trap'};
 const cardName=c=>c.k==='bonus'?`+${c.v} min`:c.k==='pct'?`+${c.v}% time`:c.k==='curse'?'Curse: '+c.v:c.k==='swap'?`Discard ${c.v}, Draw ${c.v+1}`:c.k==='expand'?`Expand Hand +${c.v}, Draw 1`:POWER[c.k];
+const activeCurses=()=>typeof isJP==='function'&&isJP()&&typeof JP_CURSES!=='undefined'?JP_CURSES:CURSES;
 const isPower=c=>!!POWER[c.k]&&c.k!=='trap';
 const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
-function newDeck(){
+function newDeck(modeOverride){
+  const m=modeOverride||(typeof gameMode==='function'?gameMode():'GB');
+  if(m==='JP'&&typeof newJpDeck==='function')return newJpDeck();
   const d=[], add=(n,c)=>{while(n--)d.push({...c})};
   for(const[n,v]of[[22,5],[12,10],[7,15],[2,20],[2,30]])add(n,{k:'bonus',v});
   for(const[n,v]of[[4,5],[4,10],[2,15]])add(n,{k:'pct',v});
@@ -97,7 +100,7 @@ function seekerAtStation(sp){
   if(!sp)return false;
   const stFn=typeof activeStationOf==='function'?activeStationOf:station;
   if(km(sp,stFn(sp).ll)<=0.15)return true;
-  if(!(typeof isCH==='function'&&isCH())&&typeof METROS!=='undefined'&&METROS.some(m=>km(sp,m.ll)<=0.15))return true;
+  if(!(typeof isCH==='function'&&isCH())&&!(typeof isJP==='function'&&isJP())&&typeof METROS!=='undefined'&&METROS.some(m=>km(sp,m.ll)<=0.15))return true;
   const pts=typeof activePorts==='function'?activePorts():(typeof PORTS!=='undefined'?PORTS:[]);
   if(pts.some(pt=>km(sp,pt.ll)<=0.15))return true;
   return false;
@@ -107,7 +110,7 @@ function askBlockReason(){
   const now=nowMs(), sp=G.p?.S?where(G.p.S):null, tr=G.p?.S?.trip;
   const onTransit=!!(tr&&!tr.walk&&now>=(tr.dep||0));
   for(const c of curses()){
-    if(c.frozenUntil&&c.frozenUntil>now)return`Long Shot: frozen until ${uk(c.frozenUntil)}.`;
+    if(c.frozenUntil&&c.frozenUntil>now)return`${c.name}: frozen until ${uk(c.frozenUntil)}.`;
     if(c.block==='both')return`Blocked by Curse of the ${c.name} — clear it first.`;
     if(c.rewind){
       if(G.last&&(!sp||km(sp,G.last)>0.3))return'Rewind: return within 300 m of where your last question was asked to ask again.';
@@ -130,7 +133,8 @@ function askBlockReason(){
     if(c.williamTell)return'William Tell Curse: hit the 3 m apple target below to ask.';
     if(c.swissCheese)return'Swiss Cheese Curse: plug all 6 holes in the cheese puzzle below to continue.';
     if(c.walkMin)return`${c.name}: complete a single continuous walk of at least ${Math.round(c.walkMin*1000)} m before asking.`;
-    if(c.ransom)return'Ransom Note: unscramble the 6-letter Swiss transit word below to ask.';
+    if(c.census)return'Census Taker: visit a town/city hall within 1 mi (1.6 km) and estimate its population below to ask.';
+    if(c.ransom)return`Ransom Note: unscramble the 6-letter ${typeof isJP==='function'&&isJP()?'Japanese':'Swiss'} transit word below to ask.`;
     if(c.block==='ask')return`Blocked by Curse of the ${c.name} — clear it first.`;
     if(c.urban&&(onTransit||seekerAtStation(sp)))return'Urban Explorer: leave transit and move >150 m from any rail/metro station to ask.';
     if(c.freewheel>0&&!onTransit)return`Freewheeler: board moving transit to ask (${c.freewheel} question${c.freewheel===1?'':'s'} left).`;
@@ -540,7 +544,7 @@ async function play(i){
   curseHover=null;
   const c=G.hand[i];G.msg='';
   if(!c)return;
-  if(G.touristPick||G.mtaPick||G.emptyMindPick>0){G.msg='Finish or cancel your active card selection above first.';return render()}
+  if(G.touristPick||G.mtaPick||G.frozenDotPick||G.emptyMindPick>0){G.msg='Finish or cancel your active card selection above first.';return render()}
   if(G.pay){
     const p=G.pay;
     if(p.dup){G.hand.push({...c});G.pay=null;log(`Duplicated ${cardName(c)}.`,true)}
@@ -549,7 +553,14 @@ async function play(i){
     else if(p.type==='power'&&!isPower(c))G.msg='Pick a power-up.';
     else if(p.type==='random'&&c.k!=='random')G.msg='Pick a Randomize Question card.';
     else if(p.type==='veto'&&c.k!=='veto')G.msg='Pick a Veto Question card.';
-    else{p.n-=p.type==='mins'?c.v:1;discard(i);if(p.n<=0){G.pay=null;effect(p.card)}}
+    else if(p.type==='curse'&&c.k!=='curse')G.msg='Pick a Curse card to discard first.';
+    else{
+      p.n-=p.type==='mins'?c.v:1;discard(i);
+      if(p.n<=0){
+        if(p.thenCards>0){G.pay={card:p.card,n:p.thenCards,type:'any'}}
+        else{G.pay=null;effect(p.card)}
+      }
+    }
     save();return render();
   }
   if(G.hand.length>G.max){discard(i);save();return render()}
@@ -558,11 +569,13 @@ async function play(i){
   if((c.k==='veto'||c.k==='random')&&!G.pending){G.msg='There is no question to use it on.';return render()}
   let need=c.k==='swap'?c.v:0, type='any';
   if(c.k==='curse'){
-    if(!VALID_CURSES.has(c.v)){migrateLegacyCurses(G);save();return render(true)}
-    const entry=CURSES.find(x=>x[0]===c.v);
+    const cList=activeCurses();
+    if(!(typeof isJP==='function'&&isJP())&&!VALID_CURSES.has(c.v)){migrateLegacyCurses(G);save();return render(true)}
+    const entry=cList.find(x=>x[0]===c.v);
     if(!entry){G.msg='Unknown curse card.';return render()}
     const[,cost,,o]=entry;
     const bonuses=G.hand.filter((x,idx)=>idx!==i&&(x.k==='bonus'||x.k==='pct')).length;
+    const otherCurses=G.hand.filter((x,idx)=>idx!==i&&x.k==='curse').length;
     const sp=where(G.p.S);
     if(o.block&&curses().some(x=>x.block))G.msg='Only one curse blocking questions or transport at a time.';
     else if(c.v==='Gilded Inquiry'&&(G.gilded||G.gildPick))G.msg='You already have an active Gilded Inquiry.';
@@ -573,6 +586,7 @@ async function play(i){
     else if(o.longshot&&(G.phase!=='seek'||!G.zone))G.msg='Can only be played during seeking.';
     else if(o.emptyMind&&G.noDraws)G.msg='You already used Empty Mind this round.';
     else if(o.emptyMind&&(G.deck.length+G.discard.length)<3)G.msg='Fewer than 3 cards remain in the deck.';
+    else if(cost.curse&&(!otherCurses||G.hand.length-1<(cost.curse+(cost.cards||0))))G.msg='Casting cost: you must hold another Curse card plus 1 other card to discard.';
     else if((cost.cards||0)>G.hand.length-1||(cost.bonus&&!bonuses)||(cost.power&&!G.hand.some((x,idx)=>idx!==i&&isPower(x))))G.msg='You can’t pay the casting cost.';
     else if(cost.cardType&&!G.hand.some((x,idx)=>idx!==i&&x.k===cost.cardType))G.msg=`Casting cost: you must hold a ${POWER[cost.cardType]} card to discard.`;
     else if(cost.mins&&G.hand.reduce((n,x)=>n+(x.k==='bonus'?x.v:0),0)<cost.mins)G.msg=`You need ${cost.mins} minutes of flat time bonuses.`;
@@ -597,6 +611,13 @@ async function play(i){
         }catch{}
       }
     }
+    if(cost.nearWater){
+      const nearW=await osm(`nwr(around:${cost.nearWater},${sp[0]},${sp[1]})[~"^(natural|waterway)$"~"^(water|river|canal|bay|coastline)$"];out ids 1;`)
+        .then(x=>x.length>0).catch(()=>null);
+      i=G.hand.indexOf(c);if(i<0)return;
+      if(nearW===false){G.msg=`Casting cost: Seekers must be within ${cost.nearWater} m (1,000 ft) of a body of water.`;return render()}
+      if(nearW===null&&!window.confirm(`Couldn’t verify nearby water. Are the Seekers within ${cost.nearWater} m of a body of water?`))return;
+    }
     if(cost.offStreet){
       const hPos=G.hide?.ll||where(G.p.H);
       const nearRoad=await osm(`way(around:${cost.offStreet},${hPos[0]},${hPos[1]})["highway"]["name"];out ids 1;`)
@@ -614,12 +635,19 @@ async function play(i){
       if(fizzle.includes(res.total)){discard(i);log(`Rolled ${res.total}: ${c.v} has no effect.`);return render()}
     }
     if(cost.free)G.free=true;
-    need=cost.cards||cost.bonus||cost.power||cost.mins||(cost.cardType?1:0);
-    if(cost.mins)type='mins';
-    if(cost.bonus)type='bonus';
-    if(cost.power)type='power';
-    if(cost.cardType)type=cost.cardType;
+    let thenCards=0;
+    if(cost.curse){need=cost.curse;type='curse';thenCards=cost.cards||0}
+    else{
+      need=cost.cards||cost.bonus||cost.power||cost.mins||(cost.cardType?1:0);
+      if(cost.mins)type='mins';
+      if(cost.bonus)type='bonus';
+      if(cost.power)type='power';
+      if(cost.cardType)type=cost.cardType;
+    }
     if(cost.hand){G.hand.splice(i,1);G.discard.push(c,...G.hand.splice(0));effect(c);save();return render()}
+    G.hand.splice(i,1);G.discard.push(c);
+    if(need)G.pay={card:c,n:need,type,thenCards};else effect(c);
+    save();return render();
   }else if(c.k==='swap'&&need>G.hand.length-1){G.msg='Not enough other cards to discard.';return render()}
   G.hand.splice(i,1);G.discard.push(c);
   if(need)G.pay={card:c,n:need,type};else effect(c);
@@ -628,7 +656,7 @@ async function play(i){
 function effect(c){
   if(c.k==='veto'&&G.pending){(G.vetoed||=[]).push(G.pending.id);G.pending=null;log('Question vetoed: no reward, and it is removed for this round.')}
   if(c.k==='random'){
-    const now=RULE[G.pending.id], pool=Q.filter(q=>q.cat===now.cat&&q.id!==now.id&&!G.count[q.id]&&!G.banned.includes(q.id)&&!G.vetoed?.includes(q.id)&&!q.riding&&q.r!==0);
+    const now=lookupRule(G.pending.id), pool=activeQ().filter(q=>q.cat===now.cat&&q.id!==now.id&&!G.count[q.id]&&!G.banned.includes(q.id)&&!G.vetoed?.includes(q.id)&&!q.riding&&q.r!==0);
     const q=pool[Math.random()*pool.length|0];
     if(q){Object.assign(G.pending,{id:q.id,label:'',error:'',r:q.r});log(`Question randomised to: ${q.label}`)}
   }
@@ -636,15 +664,16 @@ function effect(c){
   if(c.k==='expand'){G.max+=c.v;G.hand.push(...take(1))}
   if(c.k==='dup'&&G.hand.length)G.pay={dup:true};
   if(c.k==='trap'){
-    const t=(window.prompt('Trap which station? Name or code (e.g. KGX, NIBF)')||'').trim().toLowerCase();
-    const s=t&&(STATIONS.find(x=>x.c.toLowerCase()===t)||STATIONS.find(x=>x.n.toLowerCase().includes(t)));
+    const stList=typeof activeStations==='function'?activeStations():STATIONS;
+    const t=(window.prompt('Trap which station? Name or code (e.g. KGX, TYO)')||'').trim().toLowerCase();
+    const s=t&&(stList.find(x=>x.c.toLowerCase()===t)||stList.find(x=>x.n.toLowerCase().includes(t)));
     if(!s){G.hand.push(G.discard.pop());G.msg='No station matched; card kept.';return}
     const nowT=utcNow();G.traps.push({id:'t'+nowT.toString(36)+Math.random().toString(36).slice(2,5),c:s.c,at:nowT});log(`A time trap has been set at ${s.n}.`);
   }
   if(c.k==='move'){
     const oldLL=roundLL(where(G.p.H)||G.hide?.ll);
     const oldName=G.hide?.name||G.zone?.name||'Old hiding spot';
-    const oldZone=G.zone?{ll:roundLL(G.zone.ll),r:G.zoneR||2,name:G.zone.name||oldName}:null;
+    const oldZone=G.zone?{ll:roundLL(G.zone.ll),r:G.zoneR||(typeof defaultZoneR==='function'?defaultZoneR():2),name:G.zone.name||oldName}:null;
     G.discard.push(...G.hand.splice(0));G.moveAt=utcNow();G.moveUntil=G.moveAt+3600000;G.pending=null;
     (G.moveReveals||(G.moveReveals=[])).push({ll:oldLL,name:oldName,zone:oldZone,at:G.moveAt});
     G.p.H.pos=oldLL;G.p.H.trip=null;G.p.H.res=[];
@@ -652,9 +681,14 @@ function effect(c){
     log(`Hider played Move — revealed old location: ${oldName} (${oldLL[0].toFixed(4)}, ${oldLL[1].toFixed(4)}). Seeker is frozen for 60 min.`);
   }
   if(c.k==='curse'){
-    const entry=CURSES.find(x=>x[0]===c.v);
+    const entry=activeCurses().find(x=>x[0]===c.v);
     if(!entry)return;
     const[name,,text,o]=entry;
+    if(o.frozenDot){
+      G.frozenDotPick={center:roundLL(where(G.p.S)),minKm:0.305,spot:null};
+      log('Hider is placing a Frozen Dot pin (≥ 1,000 ft / 305 m from Seeker)…',true);
+      return;
+    }
     if(name==='Gilded Inquiry'){G.gildPick=true;log('Hider casts the Curse of the Gilded Inquiry.');return}
     if(o.emptyMind){
       if(G.deck.length<3&&G.discard.length)G.deck.push(...shuffle(G.discard.splice(0)));
@@ -681,7 +715,13 @@ function effect(c){
         tr.anchors=anchors;
         tr.label=nxt.name;
         tr.path=[...tr.path.filter(pt=>pt.t<nxt.t),{ll:nxt.ll,t:nxt.t}];
-        (G.patches||=[]).push({pid:'ut'+now.toString(36),type:'uturn',tripId:tr.id,anchors,label:nxt.name});
+        const uPid='ut'+now.toString(36);
+        (G.patches||=[]).push({pid:uPid,type:'uturn',tripId:tr.id,anchors,label:nxt.name});
+        if(G.seekerSnap?.trip?.id===tr.id){
+          G.seekerSnap.trip.anchors=anchors;G.seekerSnap.trip.label=nxt.name;
+          G.seekerSnap.trip.path=[...G.seekerSnap.trip.lead,...anchors];
+          G.seekerSnap.appliedPatches=[...(G.seekerSnap.appliedPatches||[]),uPid].slice(-30);
+        }
         log(`Hider casts Curse of the U-Turn: Seeker must disembark at the very next stop (${nxt.name}, arr ${hm(nxt.t)}).`);
       }
       return;
@@ -691,18 +731,25 @@ function effect(c){
       cid,name,text,block:o.block,rewind:o.rewind,tumble:o.tumble,tries:0,
       fog:o.fog,rightTurn:o.rightTurn,
       bridge:o.bridge,grass:o.grass,urban:o.urban,
+      census:o.census,origin:(o.census||o.osmCurse?.minTravelKm)?roundLL(where(G.p.S)):null,
+      osmCurse:o.osmCurse||null,lemonDrop:o.lemonDrop||0,slowWalk:o.slowWalk||0,
       freewheel:o.freewheel||0,chasm:o.chasm||0,voidLeft:o.voidLeft||0,chalice:o.chalice||0,
       until:o.mins?utcNow()+o.mins*60000:0
     };
+    if(o.jpRansom&&typeof JP_RANSOM_WORDS!=='undefined'&&typeof scrambleWord==='function'){
+      const word=JP_RANSOM_WORDS[Math.random()*JP_RANSOM_WORDS.length|0];
+      cast.ransom={scrambled:scrambleWord(word),hash:hangHash(cid,88,word),wrong:0,retryAt:0};
+    }
     if(o.hangman){
       const raw=(window.prompt('Enter a secret 5-letter word for Hangman (leave blank for a random word):')||'').trim().toUpperCase();
       const word=/^[A-Z]{5}$/.test(raw)?raw:randomWord();
       cast.hang={word,salt:cid,hashes:[...word].map((ch,idx)=>hangHash(cid,idx,ch)),guessed:[],wrong:0,losses:0,retryAt:0};
     }
     if(o.spotty){
+      const cats=typeof activeCats==='function'?Object.keys(activeCats()):CAT_LIST;
       const r=die();
       cast.spotty=true;
-      cast.disabledCat=CAT_LIST[r-1];
+      cast.disabledCat=cats[(r-1)%cats.length];
     }
     if(o.longshot){
       cast.longshot=true;
@@ -782,7 +829,9 @@ let curseHover=null;
 function curseCost(cost){
   const parts=[];
   if(cost.hand)parts.push('Discard your hand');
+  if(cost.curse)parts.push('Discard another Curse');
   if(cost.cards)parts.push(`Discard ${cost.cards} card${cost.cards>1?'s':''}`);
+  if(cost.nearWater)parts.push(`Seekers within ${cost.nearWater} m (1,000 ft) of water`);
   if(cost.power)parts.push('Discard a power-up');
   if(cost.cardType)parts.push(`Discard a ${POWER[cost.cardType]} card`);
   if(cost.mins)parts.push(`Discard ${cost.mins}+ min of flat time bonuses`);
@@ -800,19 +849,19 @@ function curseCost(cost){
 }
 function curseTip(c){
   if(c.k!=='curse')return'';
-  const[,cost,text]=CURSES.find(y=>y[0]===c.v)||[];
+  const[,cost,text]=activeCurses().find(y=>y[0]===c.v)||[];
   if(!text)return'';
   const cc=curseCost(cost);
   return(cc?`Cost: ${cc}. `:'')+text;
 }
 function curseTipHtml(name){
-  const[,cost,text]=CURSES.find(y=>y[0]===name)||[];
+  const[,cost,text]=activeCurses().find(y=>y[0]===name)||[];
   if(!text)return'';
   const cc=curseCost(cost);
   return`<b>${esc(name)}</b>${cc?`<br><span class="mut">Cost: ${esc(cc)}</span>`:''}<br>${esc(text)}`;
 }
 function cardBtn(act,i,c){
-  const tip=c.k==='curse'?curseTip(c):c.k==='move'?'Discard your hand, reveal your old location & zone to the Seeker, freeze the Seeker for 60 min, and relocate to a new UK hiding spot.':'';
+  const tip=c.k==='curse'?curseTip(c):c.k==='move'?`Discard your hand, reveal your old location & zone to the Seeker, freeze the Seeker for 60 min, and relocate to a new ${typeof playAreaLabel==='function'?playAreaLabel():'UK'} hiding spot.`:'';
   return`<button data-do="${act}" data-v="${i}"${c.k==='curse'?` data-curse="${esc(c.v)}"`:''}${tip?` title="${esc(tip)}"`:''}${G?.paused||G?.pausing?' disabled':''}>${esc(cardName(c))}</button>`;
 }
 function showCurseTip(btn){
@@ -838,6 +887,13 @@ function handPanel(){
         <input type="file" accept="image/*" id="touristPhoto" style="margin:6px 0">`:'<span class="mut">Click the map inside the 500 m circle to place the target pin.</span>'}
       <div class="q" style="margin:6px 0 0"><button data-do="canceltourist">Cancel (keep card)</button></div></div>`;
   }
+  if(G.frozenDotPick){
+    const sp=G.frozenDotPick.spot;
+    h+=`<div class="alert"><b>Frozen Dot — Place pin (≥ 1,000 ft / 305 m from Seeker)</b><br>
+      <span class="mut">Click anywhere on the map outside the dashed 305 m circle around the Seeker. In 15 minutes, if the Seeker is within 250 ft (76 m) of your pin, they freeze for 30 min.</span><br>
+      ${sp?`<span class="mut">Pin placed at <b class="mono">${sp[0].toFixed(5)}, ${sp[1].toFixed(5)}</b> (${Math.round(km(sp,G.frozenDotPick.center)*1000)} m from Seeker).</span><br>`:''}
+      <div class="q" style="margin:6px 0 0">${sp?'<button class="btn-h" data-do="confirmfrozendot">Place Frozen Dot (15 min timer)</button>':''}<button data-do="cancelfrozendot">Cancel (keep card)</button></div></div>`;
+  }
   if(G.mtaPick){
     const sp=G.mtaPick.spot;
     h+=`<div class="alert"><b>Mediocre Travel Agent — Choose spot (within 800 m, further from you)</b><br>
@@ -856,15 +912,15 @@ function handPanel(){
   const extraDraws=G.drawQueue?.length?` <span class="mut">(+${G.drawQueue.length} more waiting)</span>`:'';
   if(G.draw)h+=`<div class="alert">Keep ${G.draw.keep} of these.${extraDraws}<div class="q">${G.draw.cards.map((c,i)=>cardBtn('keep',i,c)).join('')}</div><p class="tip" id="draw-tip"${drawTip?'':' hidden'}>${drawTip}</p></div>`;
   if(G.pay){
-    const payLabel=G.pay.type==='bonus'?'time bonus':G.pay.type==='power'?'power-up':G.pay.type==='mins'?'minutes of flat time bonuses':G.pay.type==='random'?'Randomize Question card':G.pay.type==='veto'?'Veto Question card':'card(s)';
+    const payLabel=G.pay.type==='curse'?'Curse card':G.pay.type==='bonus'?'time bonus':G.pay.type==='power'?'power-up':G.pay.type==='mins'?'minutes of flat time bonuses':G.pay.type==='random'?'Randomize Question card':G.pay.type==='veto'?'Veto Question card':'card(s)';
     h+=`<p class="alert">${G.pay.dup?'Pick a card to duplicate.':`Discard ${G.pay.n} more ${payLabel}: tap below.`}</p>`;
   }else if(G.hand.length>G.max)h+='<p class="alert">Over your hand limit. Tap a card to discard it.</p>';
   if(G.msg)h+=`<p class="mut">${esc(G.msg)}</p>`;
   if(G.banPick){
-    const used=G.banCats||G.banned.map(id=>RULE[id].cat);
-    h+=`<p>Ban ${G.banPick} more: <select id="ban"><option value="">Choose a question</option>${Q.filter(q=>!used.includes(q.cat)&&q.id!==G.pending?.id&&!G.count[q.id]&&!G.banned.includes(q.id)&&!G.vetoed?.includes(q.id)).map(q=>`<option value="${esc(q.id)}">${esc(q.cat+': '+q.label)}</option>`).join('')}</select></p>`;
+    const used=G.banCats||G.banned.map(id=>lookupRule(id)?.cat);
+    h+=`<p>Ban ${G.banPick} more: <select id="ban"><option value="">Choose a question</option>${activeQ().filter(q=>!used.includes(q.cat)&&q.id!==G.pending?.id&&!G.count[q.id]&&!G.banned.includes(q.id)&&!G.vetoed?.includes(q.id)).map(q=>`<option value="${esc(q.id)}">${esc(q.cat+': '+q.label)}</option>`).join('')}</select></p>`;
   }
-  if(G.gildPick)h+=`<p>Secretly pick a question: <select id="gild"><option value="">Choose a question</option>${Q.filter(q=>!G.banned.includes(q.id)&&!G.count[q.id]&&!G.vetoed?.includes(q.id)).map(q=>`<option value="${esc(q.id)}">${esc(q.cat+': '+q.label)}</option>`).join('')}</select></p>`;
+  if(G.gildPick)h+=`<p>Secretly pick a question: <select id="gild"><option value="">Choose a question</option>${activeQ().filter(q=>!G.banned.includes(q.id)&&!G.count[q.id]&&!G.vetoed?.includes(q.id)).map(q=>`<option value="${esc(q.id)}">${esc(q.cat+': '+q.label)}</option>`).join('')}</select></p>`;
   return h+`<div class="q">${G.hand.map((c,i)=>cardBtn('play',i,c)).join('')}</div><p class="tip" id="hand-tip"${handTip?'':' hidden'}>${handTip}</p>`;
 }
 function hangPanel(c,idx){
@@ -1027,6 +1083,11 @@ function hiderCurseStatus(){
       const stayed=mtaStayedMs(c,sp);
       extra+=`<br><span class="mut">Seeker is ${Math.round(km(sp,c.target)*1000)} m away · ${(stayed/60000).toFixed(1)}/10 min spent.</span>`;
     }
+    if(c.census){extra+=`<br><span class="mut">Seeker must visit a town/city hall within 1 mi &amp; guess its population (±25%, or +30 min bonus).</span>`}
+    if(c.frozenDot){
+      if(c.frozenUntil&&c.frozenUntil>nowMs())extra+=`<br><span class="mono">Seeker FROZEN until ${uk(c.frozenUntil)}</span>`;
+      else if(c.checkAt)extra+=`<br><span class="mut">Frozen Dot checks at ${uk(c.checkAt)} (freezes 30 min if within 76 m of pin).</span>`;
+    }
     if(c.longshot){
       if(c.frozenUntil&&c.frozenUntil>nowMs())extra+=`<br><span class="mono">Seeker FROZEN until ${uk(c.frozenUntil)}</span>`;
       else if(c.deadline)extra+=`<br><span class="mut">Guess deadline: ${uk(c.deadline)}</span>`;
@@ -1106,10 +1167,21 @@ function cursePanel(){
       const wait=c.retryAt&&c.retryAt>now;
       return`<div class="alert">${body}<br>${wait?`<span class="mono">Next try at ${uk(c.retryAt)}</span> `:''}<button class="btn-s" data-do="swisscheese" data-v="${idx}" ${wait||G?.paused||G?.pausing?'disabled':''}>Plug Swiss Cheese Holes</button></div>`;
     }
+    if(c.census){
+      return`<div class="alert">${body}<div class="q" style="margin:6px 0 0"><button class="btn-s" data-do="verifycensus" data-v="${idx}"${dis}>Verify at town/city hall &amp; guess population</button><button data-do="droplemon" data-v="${idx}"${dis}>Forfeit (+30m Hider bonus)</button></div></div>`;
+    }
+    if(c.frozenDot){
+      if(c.frozenUntil&&c.frozenUntil>now)return`<div class="alert">${body}<br><b style="color:var(--red)">FROZEN IN PLACE until ${uk(c.frozenUntil)}</b></div>`;
+      const rem=Math.max(0,(c.checkAt||0)-now), dist=c.target&&sp?Math.round(km(sp,c.target)*1000):0;
+      return`<div class="alert">${body}<br><span class="mono">Checks in ${hms(rem)} · You are ${dist} m from the Frozen Dot (stay &gt; 76 m away!)</span></div>`;
+    }
     if(c.osmCurse){
       const tol=(c.osmCurse.rad||100)/1000+0.04;
       const ok=c.osmOk&&c.osmAt&&sp&&km(sp,c.osmAt)<=tol;
-      return`<div class="alert">${body}${c.disabledCat?`<br>Disabled category: <b>${esc(c.disabledCat)}</b>`:''}${c.until?`<br><span class="mut">Until ${uk(c.until)}</span>`:''}<br>${ok?`<b style="color:var(--teal)">Verified at ${esc(c.osmCurse.label)} — ask your question here!</b>`:`<button class="btn-s" data-do="verifyosm" data-v="${idx}"${dis}>Verify within ${c.osmCurse.rad} m of ${esc(c.osmCurse.label)}</button>`}</div>`;
+      const needM=c.osmCurse.minTravelKm&&c.origin&&sp?Math.round(km(sp,c.origin)*1000):null;
+      const minM=c.osmCurse.minTravelKm?Math.round(c.osmCurse.minTravelKm*1000):0;
+      const moveNote=needM!==null&&needM<minM?`<br><span class="mono">Travelled ${needM} m / ${minM} m required from cursed spot</span>`:'';
+      return`<div class="alert">${body}${c.disabledCat?`<br>Disabled category: <b>${esc(c.disabledCat)}</b>`:''}${c.until?`<br><span class="mut">Until ${uk(c.until)}</span>`:''}${moveNote}<br>${ok?`<b style="color:var(--teal)">Verified at ${esc(c.osmCurse.label)} — ask your question here!</b>`:`<div class="q" style="margin:6px 0 0"><button class="btn-s" data-do="verifyosm" data-v="${idx}"${dis}>Verify within ${c.osmCurse.rad} m of ${esc(c.osmCurse.label)}</button>${c.lemonDrop?`<button data-do="droplemon" data-v="${idx}"${dis}>Forfeit (+${c.lemonDrop}m Hider bonus)</button>`:''}</div>`}</div>`;
     }
     if(c.walkMin){
       return`<div class="alert">${body}<br><span class="mut">Click the map and complete a continuous walk of at least <b>${Math.round(c.walkMin*1000)} m</b> to auto-clear.</span></div>`;

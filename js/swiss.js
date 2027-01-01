@@ -492,32 +492,39 @@ async function ensureAllChStations(){
   }
 }
 
-// Unified GB / Switzerland mode accessors
+// Unified GB / Switzerland / Japan mode accessors
 function gameMode(){
   if(typeof G!=='undefined'&&G?.mode)return G.mode;
   if(typeof PUB!=='undefined'&&PUB?.mode)return PUB.mode;
   let m='';
   if(typeof qs!=='undefined'&&qs)m=(qs.get('mode')||'').toUpperCase();
   else if(typeof location!=='undefined')try{m=(new URLSearchParams(location.search).get('mode')||'').toUpperCase()}catch{}
-  return m==='CH'?'CH':'GB';
+  return m==='CH'?'CH':m==='JP'?'JP':'GB';
 }
 const isCH=()=>gameMode()==='CH';
-const activeStations=()=>isCH()?CH_STATIONS:STATIONS;
-const activePorts=()=>isCH()?CH_PORTS:PORTS;
-const activeHubs=()=>isCH()?CH_HUBS:S;
+const isJP=()=>gameMode()==='JP';
+const activeStations=()=>isJP()&&typeof JP_STATIONS!=='undefined'?JP_STATIONS:(isCH()?CH_STATIONS:STATIONS);
+const activePorts=()=>isJP()&&typeof JP_PORTS!=='undefined'?JP_PORTS:(isCH()?CH_PORTS:PORTS);
+const activeHubs=()=>isJP()&&typeof JP_HUBS!=='undefined'?JP_HUBS:(isCH()?CH_HUBS:S);
 const startStation=()=>{
   const custom=(typeof G!=='undefined'&&G?.startSpot)||(typeof PUB!=='undefined'&&PUB?.startSpot);
   if(custom?.ll)return{c:'',n:custom.name||'Starting point',ll:custom.ll};
-  if(!isCH())return S.KGX;
-  const sc=(typeof G!=='undefined'&&G?.startCode)||(typeof PUB!=='undefined'&&PUB?.startCode)||'LZ';
-  return CH_HUBS[sc]||CH_HUBS.LZ;
+  if(isJP()&&typeof JP_HUBS!=='undefined'){
+    const sc=(typeof G!=='undefined'&&G?.startCode)||(typeof PUB!=='undefined'&&PUB?.startCode)||'TYO';
+    return JP_HUBS[sc]||JP_HUBS.TYO;
+  }
+  if(isCH()){
+    const sc=(typeof G!=='undefined'&&G?.startCode)||(typeof PUB!=='undefined'&&PUB?.startCode)||'LZ';
+    return CH_HUBS[sc]||CH_HUBS.LZ;
+  }
+  return S.KGX;
 };
-const activeStationOf=ll=>isCH()?chStation(ll):station(ll);
-const activePortOf=ll=>isCH()?chPort(ll):port(ll);
-const inPlayArea=ll=>isCH()?inCH(ll):inUK(ll);
-const playAreaLabel=()=>isCH()?'Switzerland':'the UK';
+const activeStationOf=ll=>isJP()&&typeof jpStation==='function'?jpStation(ll):(isCH()?chStation(ll):station(ll));
+const activePortOf=ll=>isJP()&&typeof jpPort==='function'?jpPort(ll):(isCH()?chPort(ll):port(ll));
+const inPlayArea=ll=>isJP()&&typeof inJP==='function'?inJP(ll):(isCH()?inCH(ll):inUK(ll));
+const playAreaLabel=()=>isJP()?'Japan':(isCH()?'Switzerland':'the UK');
 const defaultZoneR=()=>isCH()?0.8:2;
-const defaultHideMs=()=>isCH()?3*3600000:10*3600000;
+const defaultHideMs=()=>isJP()?3.5*3600000:(isCH()?3*3600000:10*3600000);
 
 // =========================================================================
 // Switzerland Coin Shop (replaces Hider card hand in CH mode)
@@ -932,11 +939,18 @@ function applySwissCurse(sum,rolls){
   log(`${rollStr} cast!`);
 }
 
-// Generic OSM verifier for location curses
+// Generic OSM verifier for location curses (used by both Switzerland & Japan modes)
 async function verifySwissOsmCurse(idx){
   if(ROLE!=='S'||G?.paused||G?.pausing)return;
   const c=G.curses[idx];if(!c?.osmCurse)return;
   const sp=where(G.p.S), oc=c.osmCurse;
+  if(oc.minTravelKm&&c.origin){
+    const moved=km(sp,c.origin);
+    if(moved<oc.minTravelKm){
+      window.alert(`${c.name}: you must travel at least ${Math.round(oc.minTravelKm*1000)} m from where you were cursed (currently ${Math.round(moved*1000)} m away).`);
+      return;
+    }
+  }
   try{
     const els=await osm(`nwr(around:${oc.rad},${sp[0]},${sp[1]})${oc.filter};out ids 1;`);
     if(els?.length){
@@ -1108,7 +1122,8 @@ function submitRansom(idx,raw){
     const w=(c.ransom.wrong||0)+1;
     if(w>=3){
       const retryAt=utcNow()+180000;
-      const nw=CH_RANSOM_CLEAN[Math.random()*CH_RANSOM_CLEAN.length|0];
+      const pool=(typeof isJP==='function'&&isJP()&&typeof JP_RANSOM_WORDS!=='undefined')?JP_RANSOM_WORDS:CH_RANSOM_CLEAN;
+      const nw=pool[Math.random()*pool.length|0];
       seekerCurseOp(cid,op=>{op.ransom={scrambled:scrambleWord(nw),hash:hangHash(cid,88,nw),wrong:0,retryAt}},'Ransom Note: 3 wrong tries — 3 min cooldown & new word.');
     }else{
       seekerCurseOp(cid,op=>{op.ransom={...c.ransom,wrong:w}},`Ransom Note: “${guess}” is incorrect (${w}/3).`);
