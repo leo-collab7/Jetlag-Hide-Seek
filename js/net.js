@@ -774,6 +774,7 @@ function buildPubDoc(g){
     moveUntil:g.moveUntil||0,
     moveReveals:g.moveReveals||[],
     hidePublic:over?{ll:roundLL(g.hide?.ll),name:g.hide?.name}:null,
+    carryPos:g.phase==='carry'?{pos:roundLL(g.p.H.pos),trip:compactTrip(g.p.H.trip)}:null,
     hPosOver:over?{pos:roundLL(g.p.H.pos),trip:compactTrip(g.p.H.trip)}:null,
     locked:!!g.locked,
     pending:g.pending?{id:g.pending.id,reqId:g.pending.reqId||'',from:roundLL(g.pending.from),to:roundLL(g.pending.to),r:g.pending.r,at:g.pending.at,ride:g.pending.ride}:null,

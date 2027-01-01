@@ -5,7 +5,7 @@ let G=null, PUB=null, SDOC=null, PHOTOS=[], latestSeekerDoc=null;
 let board=null, sel=null, drawn=0;
 let lastPanelHtml='', lastLogHtml='', panelTouching=false, touchTimer=null, pendingRender=false;
 const route=L.layerGroup().addTo(map);
-const active=()=>G.phase==='carry'?'S':(G.phase==='hide'||G.moveUntil?'H':'S');
+const active=()=>G.phase==='carry'||G.phase==='hide'||G.moveUntil?'H':'S';
 const hiding=()=>G.phase==='hide'||G.moveUntil>0;
 
 // Merged chronological log (Hider + Seeker entries, private Hider entries hidden from Seeker)
@@ -234,8 +234,9 @@ function buildSeekerG(){
   const effectivePaused=PUB.paused||(SDOC.agreedPauseAt&&!SDOC.agreedPausing?SDOC.agreedPauseAt:0);
   const effectivePausing=PUB.paused?0:(PUB.pausing||SDOC.agreedPausing||0);
   const pauseReq=effectivePausing?null:computePauseReq(!!effectivePaused,PUB.hPauseIntent,SDOC.pauseIntent);
-  const pS={pos:SDOC.pos,from:SDOC.from,arrived:SDOC.arrived,trip:SDOC.trip,res:SDOC.res||[]};
-  const pMap=PUB.over&&PUB.hPosOver?{H:PUB.hPosOver,S:pS}:{S:pS};
+  const carryP=PUB.phase==='carry'&&PUB.carryPos?{pos:PUB.carryPos.pos,from:null,arrived:0,trip:PUB.carryPos.trip||null,res:[]}:null;
+  const pS=carryP||{pos:SDOC.pos,from:SDOC.from,arrived:SDOC.arrived,trip:SDOC.trip,res:SDOC.res||[]};
+  const pMap=PUB.over&&PUB.hPosOver?{H:PUB.hPosOver,S:pS}:(carryP?{H:carryP,S:pS}:{S:pS});
   return{
     mode:PUB.mode||'GB',
     startCode:PUB.startCode||'',
@@ -321,6 +322,8 @@ function applyPatchesToSeekerDoc(sdoc,patches){
       sdoc.trip.path=sdoc.trip.geom?.length?[...sdoc.trip.lead,...timed(sdoc.trip.geom,pt.anchors)]:[...sdoc.trip.lead,...pt.anchors];
     }else if(pt.type==='pauseCut'){
       prepareSeekerTripForPause(sdoc,pt.at||utcNow());
+    }else if(pt.type==='release'&&pt.pos){
+      sdoc.pos=pt.pos;sdoc.from=null;sdoc.arrived=pt.at||utcNow();sdoc.trip=null;sdoc.res=[];
     }
   }
   return changed;
@@ -340,6 +343,8 @@ function applyPendingPatchesPreview(sSnap,appliedSet,patches){
       out.trip.path=[...out.trip.lead,...pt.anchors];
     }else if(pt.type==='pauseCut'){
       prepareSeekerTripForPause(out,pt.at||utcNow());
+    }else if(pt.type==='release'&&pt.pos){
+      out.pos=pt.pos;out.from=null;out.arrived=pt.at||utcNow();out.trip=null;out.res=[];
     }
   }
   return out;
@@ -605,19 +610,7 @@ function mergeSeekerIntoHider(sdoc){
   G.jam=view.jam||0;
   G.therm=view.therm||null;
   if(G.phase==='carry'){
-    if(sdoc.releaseReq?.ll&&!G.releasedAt){
-      const relPos=roundLL(sdoc.releaseReq.ll);
-      const relName=sdoc.releaseReq.name||activeStationOf(relPos).n;
-      const now=utcNow(), relAt=Math.max(sdoc.releaseReq.at||now,now);
-      G.releasedAt=relAt;G.phase='hide';G.hideStart=relAt;
-      G.startSpot={ll:relPos,name:relName};
-      G.p.H.pos=relPos;G.p.H.trip=null;G.p.H.res=[];
-      G.p.S.pos=relPos;G.p.S.trip=null;G.p.S.res=[];
-      G.log.unshift(logEntry(`Seeker let go of the Hider at ${relName}. The hiding clock is now running (up to ${durText(hideDurMs())})!`,false,relAt));
-      hChanged=true;syncLobby();
-    }else{
-      G.p.H.pos=where(G.p.S);
-    }
+    G.p.S={pos:where(G.p.H),from:null,arrived:0,trip:null,res:[]};
   }
   if(G.over&&sdoc.rematch?.room&&(!G.partnerRematch||G.partnerRematch.room!==sdoc.rematch.room)){
     G.partnerRematch=sdoc.rematch;
@@ -794,30 +787,33 @@ function start(){
   if(typeof syncMapMode==='function')syncMapMode(true);
   if(useCarry)map.setView(carryStartCfg.ll,10);
   log(useCarry
-    ?`Round ${G.round} started at ${startObj.n} (${mode==='CH'?'Switzerland':'Great Britain'}) — Carry & Release active. Hiding clock (${hrs} hr${hrs===1?'':'s'}) starts only when the Seeker lets go of the Hider!`
+    ?`Round ${G.round} started at ${startObj.n} (${mode==='CH'?'Switzerland':'Great Britain'}) — Carry & Release active. Hiding clock (${hrs} hr${hrs===1?'':'s'}) starts only when the Hider lets go of the Seeker!`
     :`Hiding period started at ${startObj.n} (${mode==='CH'?'Switzerland':'Great Britain'}, up to ${hrs} hr${hrs===1?'':'s'}).`);
   save(true);render();syncLobby();
 }
-function releaseHider(){
-  if(ROLE!=='S'||!G||G.phase!=='carry'||G.paused||G.pausing||G.over||!SDOC||SDOC.releaseReq)return;
-  if(SDOC.trip&&!SDOC.trip.walk){
-    window.alert('Disembark at a station (or wait to arrive) before letting go of the Hider.');
+function releaseSeeker(){
+  if(ROLE!=='H'||!G||G.phase!=='carry'||G.paused||G.pausing||G.over)return;
+  if(G.p.H.trip&&!G.p.H.trip.walk){
+    window.alert('Disembark at a station (or wait to arrive) before letting go of the Seeker.');
     return;
   }
-  const sp=roundLL(where(SDOC));
-  if(!inPlayArea(sp)){
-    window.alert(`You are currently outside ${playAreaLabel()}. Return inside ${playAreaLabel()} before letting go of the Hider.`);
+  const hp=roundLL(where(G.p.H));
+  if(!inPlayArea(hp)){
+    window.alert(`You are currently outside ${playAreaLabel()}. Return inside ${playAreaLabel()} before letting go of the Seeker.`);
     return;
   }
-  const hs=hideStationFor(sp,SDOC), nearSt=activeStationOf(sp);
-  const relName=hs?hs.name:(km(sp,nearSt.ll)<=1?nearSt.n+' station':'near '+nearSt.n);
-  if(!window.confirm(`Let go of the Hider at ${relName} and start the hiding clock now?`))return;
+  const hs=hideStationFor(hp,G.p.H), nearSt=activeStationOf(hp);
+  const relName=hs?hs.name:(km(hp,nearSt.ll)<=1?nearSt.n+' station':'near '+nearSt.n);
+  if(!window.confirm(`Let go of the Seeker at ${relName} and start your hiding clock now?`))return;
   const at=utcNow();
   sel=peek=boardAt=null;map.closePopup();highlight();
-  seekerMutate(s=>{
-    s.pos=sp;s.trip=null;s.res=[];
-    s.releaseReq={at,ll:sp,name:relName};
-  },`Seeker let go of the Hider at ${relName} — hiding clock starting!`,{force:true});
+  G.releasedAt=at;G.phase='hide';G.hideStart=at;
+  G.startSpot={ll:hp,name:relName};
+  G.p.H.pos=hp;G.p.H.trip=null;
+  G.p.S={pos:hp,from:null,arrived:at,trip:null,res:[]};
+  (G.patches||=[]).push({pid:'rel'+at.toString(36),type:'release',pos:hp,name:relName,at});
+  G.log.unshift(logEntry(`Hider let go of the Seeker at ${relName}. The hiding clock is now running (up to ${durText(hideDurMs())})!`,false,at));
+  save(true);syncLobby();render(true);
 }
 function switchRoles(){
   if(!G||!G.over)return;
@@ -1309,7 +1305,7 @@ const pick=i=>{choose(board.list[i],tab);render()};
 const atStart=(ll,p)=>{const hs=hideStationFor(ll,p);return km(hs?hs.ll:ll,startStation().ll)<=defaultZoneR()};
 const canHideHere=(ll,p)=>{if(!inPlayArea(ll))return false;const hs=hideStationFor(ll,p);return!!hs&&km(hs.ll,startStation().ll)>defaultZoneR()};
 const WALK=4.5, FOUND_KM=.25;
-const canAct=who=>!G?.paused&&!G?.pausing&&!(who==='S'&&seekerBlocked())&&(G?.phase==='carry'?(who==='S'&&!(ROLE==='S'&&SDOC?.releaseReq)):(hiding()?who==='H':who==='S'||!G.locked));
+const canAct=who=>!G?.paused&&!G?.pausing&&!(who==='S'&&seekerBlocked())&&(G?.phase==='carry'?who==='H':(hiding()?who==='H':who==='S'||!G.locked));
 const newZone=st=>{G.zone={ll:st.ll,c:st.c||null,name:st.name||st.n,kind:st.kind||'rail'};G.zoneR=defaultZoneR();G.locked=false};
 function lockHider(why,manual){
   if(ROLE!=='H')return;
@@ -1325,7 +1321,7 @@ function stopsAhead(who,tr){
   const held=who==='S'&&curses().find(c=>c.name==='Express Route'&&c.until);
   return(tr.anchors||[]).slice(1,-1).filter(a=>a.t>nowMs()&&(!held||a.t>=held.until)
     
-    &&(hiding()||who!=='H'||km(a.ll,G.zone.ll)<=G.zoneR));
+    &&(hiding()||G.phase==='carry'||who!=='H'||(G.zone&&km(a.ll,G.zone.ll)<=G.zoneR)));
 }
 function getOff(t){
   if(G?.paused||G?.pausing)return;
@@ -1346,7 +1342,7 @@ function getOff(t){
   tr.path=[...tr.path.filter(x=>x.t<a.t),{ll:a.ll,t:a.t}];tr.label=a.name;
   if(tr.kind==='ferry')rememberPort(G.p.H,a.ll,a.name);
   else if(tr.kind==='tube'||(tr.kind==='rail'&&km(a.ll,station(a.ll).ll)>0.35))rememberMetro(G.p.H,a.ll,a.name);
-  log(`Hider getting off early at ${a.name}.`,true);render();
+  log(`Hider getting off early at ${a.name}.`,G.phase!=='carry');render();
 }
 function cancelRide(){
   if(G?.paused||G?.pausing)return;
@@ -1364,7 +1360,7 @@ function cancelRide(){
   }
   const p=G.p.H, tr=p?.trip;if(!tr?.dep||utcNow()>=tr.dep)return;
   if(utcNow()<tr.reach)p.trip={walk:true,path:tr.lead,label:'the station or stop'};else{p.pos=tr.lead.at(-1).ll;p.trip=null}
-  log('Hider cancelled before departure.',true);render();
+  log('Hider cancelled before departure.',G.phase!=='carry');render();
 }
 // hiding time does not end while the hider is still at the start
 const deadline=()=>G.moveUntil?G.moveUntil:nowMs()<G.hideStart+hideDurMs()||(ROLE==='H'&&canHideHere(G.p.H.pos,G.p.H))?G.hideStart+hideDurMs():Infinity;
@@ -1463,11 +1459,11 @@ async function ride(i){
   const lead=[start,{ll:reach>start.t?at:curPos,t:reach}];
   const tr={id:t.tripId,kind,anchors,geom:[],label:stops[i].name,checked:utcNow(),lead,dep,reach};
   tr.path=[...lead,...anchors];
-  const msg=`${who==='S'?'Seeker boarding':'Boarding'} ${kind==='ferry'?'ferry':'the'} ${uk(dep)} to ${t.headsign}, getting off at ${tr.label}.`;
+  const msg=`${who==='S'?'Seeker boarding':(G.phase==='carry'?'Hider (carrying Seeker) boarding':'Boarding')} ${kind==='ferry'?'ferry':'the'} ${uk(dep)} to ${t.headsign}, getting off at ${tr.label}.`;
   if(who==='S'){
     seekerMutate(s=>{s.trip=tr;if(kind!=='bus'&&kind!=='ferry')s.trains=(s.trains||0)+1},msg);
   }else{
-    p.trip=tr;log(msg,true);render();
+    p.trip=tr;log(msg,G.phase!=='carry');render();
   }
   try{
     const geom=(await trip(t.tripId)).flatMap(l=>decode(l.legGeometry));
@@ -1696,7 +1692,8 @@ function finishHiderTrip(p,tr){
     if(tr.kind==='ferry')rememberPort(p,last.ll,tr.label);
     else if(tr.kind==='tube'||(tr.kind==='rail'&&km(last.ll,activeStationOf(last.ll).ll)>0.35))rememberMetro(p,last.ll,tr.label);
   }
-  if(G.phase==='hide'||G.moveUntil)pushLogH(`Arrived at ${tr.label}.`,true,last.t);
+  if(G.phase==='carry')pushLogH(`Hider (carrying Seeker) arrived at ${tr.label}.`,false,last.t);
+  else if(G.phase==='hide'||G.moveUntil)pushLogH(`Arrived at ${tr.label}.`,true,last.t);
   return last.t;
 }
 function finishSeekerTrip(s,tr){
@@ -1728,7 +1725,7 @@ function finishSeekerTrip(s,tr){
 // Chronologically replays completed Hider trips & onward booked connections up to `now` (works identically offline & online)
 function replayHiderTo(now){
   const p=G.p.H;if(!p)return false;
-  let changed=false, simT=Math.min(now,p.arrived||G.hideStart||now);
+  let changed=false, simT=Math.min(now,p.arrived||G.hideStart||G.carryStart||now);
   const hideEnd=G.hideStart+hideDurMs();
   for(let step=0;step<24;step++){
     if(p.trip){
@@ -1973,7 +1970,7 @@ async function offer(to,dest){
         const tr={walk:true,fogStop:!!fogC,label:fogC?'next street junction':'your walking destination',path:line.map((x,i)=>({ll:x,t:i?t+=km(line[i-1],x)/walkSpeed*3600000:t}))};
         sel=null;map.closePopup();
         if(who==='S')seekerMutate(s=>{s.trip=tr},note);
-        else{if(hideSt?.kind==='tube')rememberMetro(G.p.H,hideSt.ll,hideSt.name);else if(hideSt?.kind==='ferry')rememberPort(G.p.H,hideSt.ll,hideSt.name);G.p.H.trip=tr;log(note,true);render()}
+        else{if(hideSt?.kind==='tube')rememberMetro(G.p.H,hideSt.ll,hideSt.name);else if(hideSt?.kind==='ferry')rememberPort(G.p.H,hideSt.ll,hideSt.name);G.p.H.trip=tr;log(G.phase==='carry'?'Hider (carrying Seeker) set off on foot.':note,G.phase!=='carry');render()}
       },hiding()&&eta>deadline());
     }
     if(noBoard){
@@ -2033,7 +2030,7 @@ async function offer(to,dest){
         const msg=`${who==='S'?'Seeker set off':'Set off'} via ${modes||'transit'}.`;
         sel=null;map.closePopup();
         if(who==='S')seekerMutate(s=>{s.trip=tr},msg);
-        else{if(hideSt?.kind==='tube')rememberMetro(G.p.H,hideSt.ll,hideSt.name);else if(hideSt?.kind==='ferry')rememberPort(G.p.H,hideSt.ll,hideSt.name);G.p.H.trip=tr;log(msg,true);render()}
+        else{if(hideSt?.kind==='tube')rememberMetro(G.p.H,hideSt.ll,hideSt.name);else if(hideSt?.kind==='ferry')rememberPort(G.p.H,hideSt.ll,hideSt.name);G.p.H.trip=tr;log(G.phase==='carry'?`Hider (carrying Seeker) set off via ${modes||'transit'}.`:msg,G.phase!=='carry');render()}
       });
     }
     if(pop.isOpen())pop.update();
@@ -2629,7 +2626,7 @@ function summary(){
     <p>Elapsed: ${hms(el)}<br>Questions asked: ${G.asked}<br>Trains taken: ${G.trains}${G.pausedTotal?`<br>Time paused: ${durText(G.pausedTotal)}`:''}</p>
     <div class="alert" style="border-color:var(--teal);margin:12px 0">
       <b>Switch roles → Round ${nextR} (Carry &amp; Release)</b>
-      <p class="mut" style="margin:4px 0 8px">Swap to <b>${newRole}</b> starting from <b>${esc(endName)}</b>. The new Seeker can carry the new Hider out of remote areas — the hiding clock only starts once they let go.</p>
+      <p class="mut" style="margin:4px 0 8px">Swap to <b>${newRole}</b> starting from <b>${esc(endName)}</b>. The new Hider can carry the new Seeker out of remote areas — the hiding clock only starts once the new Hider lets go.</p>
       ${partnerSwitched?`<p style="margin:0 0 8px;color:var(--teal)"><b>Your partner already opened Round ${nextR} (Room <span class="mono">${esc(partnerSwitched.room)}</span>)!</b></p>`:''}
       <button id="switchBtn" class="btn-fill-s">Switch roles (become ${newRole})</button>
     </div>
@@ -3110,7 +3107,7 @@ function render(forceDom){
         const hrsList=chSel?[6,4,3,2,1]:[10,8,6,4,2,1];
         const hrsOpts=hrsList.map(v=>`<option value="${v}"${v===defHrs?' selected':''}>${v} hour${v===1?'':'s'}${v===10&&!chSel?' (anywhere in UK &amp; NI)':v===3&&chSel?' (official S9 length)':v===1?' (quick game)':''}</option>`).join('');
         const carryBox=carryStartCfg
-          ?`<div class="alert" style="border-color:var(--teal);margin:10px 0"><b>Round ${carryStartCfg.round} · Switched Roles (Carry &amp; Release)</b><p class="mut" style="margin:4px 0 6px">Starting from the previous Hider’s spot: <b>${esc(carryStartCfg.name)}</b> (<span class="mono">${carryStartCfg.ll[0].toFixed(4)}, ${carryStartCfg.ll[1].toFixed(4)}</span>). The hiding clock will <b>not</b> start until the Seeker carries you and clicks <b>Let go of Hider</b>.</p><label class="chk"><input type="checkbox" id="useCarry" checked> Enable Seeker Carry &amp; Release before hiding clock starts</label></div>`
+          ?`<div class="alert" style="border-color:var(--teal);margin:10px 0"><b>Round ${carryStartCfg.round} · Switched Roles (Carry &amp; Release)</b><p class="mut" style="margin:4px 0 6px">Starting from the previous Hider’s spot: <b>${esc(carryStartCfg.name)}</b> (<span class="mono">${carryStartCfg.ll[0].toFixed(4)}, ${carryStartCfg.ll[1].toFixed(4)}</span>). You (the new Hider) will carry the Seeker — the hiding clock will <b>not</b> start until you click <b>Let go of Seeker</b>.</p><label class="chk"><input type="checkbox" id="useCarry" checked> Enable Hider Carry &amp; Release before hiding clock starts</label></div>`
           :'';
         h=`<h2>${carryStartCfg?`Round ${carryStartCfg.round} · `:''}Host room <span class="mono">${esc(ROOM)}</span></h2><p>Share the Seeker link or room code <b class="mono">${esc(ROOM)}</b> with the Seeker.</p>
           ${carryBox}
@@ -3135,14 +3132,15 @@ function render(forceDom){
   shade();
   if(G.clues.length<drawn){marks.clearLayers();drawn=0}
   while(drawn<G.clues.length)draw(G.clues[drawn++]);
-  if(ROLE==='H'||G.over){
-    const hPos=G.over&&G.hide?.ll?G.hide.ll:(G.phase==='carry'&&G.p.S?where(G.p.S):where(G.p.H));
-    dots.H.setTooltipContent(G.phase==='carry'?'Hider (carried by Seeker)':'Hider');
+  if(ROLE==='H'||G.over||G.phase==='carry'){
+    const hPos=G.over&&G.hide?.ll?G.hide.ll:(G.p.H?where(G.p.H):where(G.p.S));
+    dots.H.setTooltipContent(G.phase==='carry'?'Hider (carrying Seeker)':'Hider');
     dots.H.addTo(map).setLatLng(hPos);
   }else dots.H.remove();
   if(G.p.S){
-    dots.S.setTooltipContent(G.phase==='carry'?'Seeker (carrying Hider)':'Seeker');
-    dots.S.addTo(map).setLatLng(where(G.p.S));
+    const sPos=G.phase==='carry'&&G.p.H?where(G.p.H):where(G.p.S);
+    dots.S.setTooltipContent(G.phase==='carry'?'Seeker (carried by Hider)':'Seeker');
+    dots.S.addTo(map).setLatLng(sPos);
   }
   route.clearLayers();showLive();
   G.traps.forEach(t=>{const st=activeStations().find(x=>x.c===t.c);if(st)L.circleMarker(st.ll,{radius:9,color:'#ffb000',weight:3}).bindTooltip(`Time trap: ${Math.floor((nowMs()-t.at)/360000)} min so far`).addTo(route)});
@@ -3195,7 +3193,7 @@ function render(forceDom){
     L.circleMarker(G.startSpot.ll,{radius:6,color:'#007a78',weight:2,dashArray:'4 3',fillColor:'#fff',fillOpacity:.9}).bindTooltip(`Previous hiding spot (Carry start): ${G.startSpot.name}`).addTo(route);
   }
   const me=G.p[ROLE];
-  const activeTrip=(G.phase==='carry'&&ROLE==='H')?G.p.S?.trip:me?.trip;
+  const activeTrip=me?.trip;
   if(activeTrip)L.polyline(activeTrip.path.map(x=>x.ll),{color:'#007a78',weight:4,interactive:false}).addTo(route);
   for(const r of (me?.res||[])){
     const pts=r.geom?.length?timed(r.geom,r.anchors).map(x=>x.ll):r.anchors.map(x=>x.ll);
@@ -3238,14 +3236,14 @@ function render(forceDom){
   if(G.over){
     const nextR=(G.round||1)+1, newRole=hider?'Seeker':'Hider';
     const pSw=hider?G.partnerRematch:G.rematch;
-    h+=`<div class="alert" style="border-color:var(--teal)"><b>Game over — Round ${G.round||1} complete</b><p class="mut" style="margin:4px 0 8px">Switch roles to start Round ${nextR} from <b>${esc(G.hide?.name||'the ending spot')}</b> with Seeker Carry &amp; Release (hiding clock starts only when the new Seeker lets go).</p>${pSw?`<p style="margin:0 0 8px;color:var(--teal)"><b>Partner is ready in Round ${nextR} (Room <span class="mono">${esc(pSw.room)}</span>)!</b></p>`:''}<div class="q" style="margin:0"><button class="btn-fill-s" data-do="switchroles">Switch roles (become ${newRole})</button><button data-do="showsum">View summary</button></div></div>`;
+    h+=`<div class="alert" style="border-color:var(--teal)"><b>Game over — Round ${G.round||1} complete</b><p class="mut" style="margin:4px 0 8px">Switch roles to start Round ${nextR} from <b>${esc(G.hide?.name||'the ending spot')}</b> with Hider Carry &amp; Release (hiding clock starts only when the new Hider lets go of the Seeker).</p>${pSw?`<p style="margin:0 0 8px;color:var(--teal)"><b>Partner is ready in Round ${nextR} (Room <span class="mono">${esc(pSw.room)}</span>)!</b></p>`:''}<div class="q" style="margin:0"><button class="btn-fill-s" data-do="switchroles">Switch roles (become ${newRole})</button><button data-do="showsum">View summary</button></div></div>`;
   }
-  else if(p.trip){
-    const endPt=p.trip.path.at(-1), nearEndSt=station(endPt.ll), isUkRailDest=p.trip.kind==='rail'&&km(endPt.ll,nearEndSt.ll)<=1.5, destSt=isUkRailDest?nearEndSt:{ll:endPt.ll,n:p.trip.label,kind:p.trip.kind}, canPlanOnward=canAct(ROLE)&&(p.trip.kind==='rail'||p.trip.kind==='tube'||p.trip.kind==='ferry'||km(endPt.ll,nearEndSt.ll)<=1.5)&&(p.res||[]).length<MAX_RES;
+  else if(p.trip&&!(G.phase==='carry'&&!hider)){
+    const endPt=p.trip.path.at(-1), nearEndSt=activeStationOf(endPt.ll), isUkRailDest=p.trip.kind==='rail'&&km(endPt.ll,nearEndSt.ll)<=1.5, destSt=isUkRailDest?nearEndSt:{ll:endPt.ll,n:p.trip.label,kind:p.trip.kind}, canPlanOnward=canAct(ROLE)&&(p.trip.kind==='rail'||p.trip.kind==='tube'||p.trip.kind==='ferry'||km(endPt.ll,nearEndSt.ll)<=1.5)&&(p.res||[]).length<MAX_RES;
     const rem=Math.max(0,endPt.t-nowMs());
-    h+=`<div class="alert">${G.paused?'Journey frozen — ':''}Travelling to ${esc(p.trip.label)}${G.paused?` (${durText(rem)} left on resume)`:`, arriving ${uk(endPt.t)}`}.${!G.paused&&p.trip.dep>nowMs()?` Departs ${uk(p.trip.dep)}.`:''}${!G.paused&&!G.pausing?`<div class="q" style="margin:8px 0 0">${p.trip.dep>nowMs()?'<button data-do="cancel">Cancel this ride</button>':''}${canPlanOnward?`<button class="btn-s" data-do="plan">Book onward from ${esc(destSt.n)}</button>`:''}</div>`:''}</div>`;
+    h+=`<div class="alert">${G.paused?'Journey frozen — ':''}Travelling to ${esc(p.trip.label)}${G.paused?` (${durText(rem)} left on resume)`:`, arriving ${uk(endPt.t)}`}.${!G.paused&&p.trip.dep>nowMs()?` Departs ${uk(p.trip.dep)}.`:''}${!G.paused&&!G.pausing&&canAct(ROLE)?`<div class="q" style="margin:8px 0 0">${p.trip.dep>nowMs()?'<button data-do="cancel">Cancel this ride</button>':''}${canPlanOnward?`<button class="btn-s" data-do="plan">Book onward from ${esc(destSt.n)}</button>`:''}</div>`:''}</div>`;
   }
-  if(!G.over&&!G.paused&&!G.pausing&&p.trip){
+  if(!G.over&&!G.paused&&!G.pausing&&p.trip&&canAct(ROLE)){
     const early=stopsAhead(ROLE,p.trip);
     if(early.length)h+=`<p>Get off earlier:</p><div class="q">${early.map(a=>`<button data-do="off" data-v="${a.t}">${esc(a.name)}, ${uk(a.t)}</button>`).join('')}</div>`;
   }
@@ -3254,13 +3252,13 @@ function render(forceDom){
   const st0Name=startStation().n;
   if(G.phase==='carry'){
     if(hider){
-      const sTr=G.p.S?.trip;
-      h+=`<div class="alert" style="border-color:var(--teal)"><b>Round ${G.round||2} · Being carried by the Seeker</b><p class="mut" style="margin:6px 0 0">Started from <b>${esc(st0Name)}</b>. The hiding clock (<b>${durText(hideDurMs())}</b>) has <b>not started yet</b>. You are travelling with the Seeker — as soon as they let you go, your hiding period begins from that exact spot.</p>${sTr?`<p style="margin:6px 0 0">Currently riding with Seeker to <b>${esc(sTr.label)}</b> (arr ${uk(sTr.path.at(-1).t)}).</p>`:''}</div>`;
+      const hpNow=where(p), inArea=inPlayArea(hpNow), onTransit=!!(p.trip&&!p.trip.walk);
+      const canRel=!G.paused&&!G.pausing&&!onTransit&&inArea;
+      const relWhy=onTransit?'Disembark at a station (or wait to arrive) before letting go of the Seeker.':!inArea?`Return inside ${playAreaLabel()} before letting go of the Seeker.`:'';
+      h+=`<div class="alert" style="border-color:var(--teal)"><b>Round ${G.round||2} · Carrying the Seeker</b><p class="mut" style="margin:6px 0 8px">You started from the previous hiding spot (<b>${esc(st0Name)}</b>). The hiding clock (<b>${durText(hideDurMs())}</b>) has <b>not started yet</b>. Travel anywhere together to escape remote areas — click below whenever you want to let go of the Seeker here and start your hiding clock!</p>${relWhy?`<p class="mut" style="margin:0 0 8px">${esc(relWhy)}</p>`:''}<button class="btn-h" data-do="release" ${canRel?'':'disabled'}>Let go of Seeker here &amp; start hiding clock</button></div>`;
     }else{
-      const spNow=where(p), inArea=inPlayArea(spNow), onTransit=!!(p.trip&&!p.trip.walk), alreadyRel=!!SDOC?.releaseReq;
-      const canRel=!alreadyRel&&!G.paused&&!G.pausing&&!onTransit&&inArea;
-      const relWhy=alreadyRel?'You already let go of the Hider — waiting for Hider’s screen to sync & start hiding…':onTransit?'Disembark at a station (or wait to arrive) before letting go of the Hider.':!inArea?`Return inside ${playAreaLabel()} before letting go of the Hider.`:'';
-      h+=`<div class="alert" style="border-color:var(--teal)"><b>Round ${G.round||2} · Carrying the Hider</b><p class="mut" style="margin:6px 0 8px">You started from the previous hiding spot (<b>${esc(st0Name)}</b>). The hiding clock (<b>${durText(hideDurMs())}</b>) has <b>not started yet</b>. Travel anywhere together to escape remote areas — click below whenever you want to let go of the Hider and start their hiding clock!</p>${relWhy?`<p class="mut" style="margin:0 0 8px">${esc(relWhy)}</p>`:''}<button class="btn-fill-s" data-do="release" ${canRel?'':'disabled'}>Let go of Hider here &amp; start hiding clock</button></div>`;
+      const cTr=p.trip;
+      h+=`<div class="alert" style="border-color:var(--teal)"><b>Round ${G.round||2} · Being carried by the Hider</b><p class="mut" style="margin:6px 0 0">Started from <b>${esc(st0Name)}</b>. The hiding clock (<b>${durText(hideDurMs())}</b>) has <b>not started yet</b>. You are travelling with the Hider — as soon as they let you go, you will wait at that spot while their hiding period begins.</p>${cTr?`<p style="margin:6px 0 0">Currently riding with Hider to <b>${esc(cTr.label)}</b> (arr ${uk(cTr.path.at(-1).t)}).</p>`:''}</div>`;
     }
   }else if(G.phase==='hide'){
     if(hider){
@@ -3291,7 +3289,7 @@ function render(forceDom){
     if(hd<sd&&hd>.3&&hd<=20)h+=`<p><button data-do="walkhub">Route to ${esc(hub.n)} (transit hub)</button></p>`;
     else if(sd>.3&&sd<=25)h+=`<p><button data-do="walk">Route to ${esc(st.n)} station</button></p>`;
   }
-  if(!G.paused&&!G.pausing&&!seekerBlackout&&(peek||(!G.over&&!p.trip&&!(G.phase==='carry'&&ROLE==='S'&&SDOC?.releaseReq)&&(hiding()||!hider))))h+=departures(p,mine);
+  if(!G.paused&&!G.pausing&&!seekerBlackout&&(peek||(!G.over&&!p.trip&&(G.phase==='carry'?hider:(hiding()||!hider)))))h+=departures(p,mine);
   else if(seekerBlackout)h+='<p class="alert"><b>Blackout:</b> Departure boards and route planners are hidden until the 20-minute blackout expires.</p>';
   if(!hider&&G.phase==='seek'&&!G.over)h+=deck();
   h+=`<p class="mut">Train data: <a href="https://transitous.org/sources/" target="_blank">Transitous and its sources</a>.</p>${hider?'<button data-do="reset">New game</button>':'<button data-do="leave">Leave room</button>'}`;
@@ -3376,7 +3374,7 @@ function tick(){
       }
       if(c.rewind&&G.last){const nr=km(spH,G.last)<=.3;if(nr!==!!c.near){c.near=nr;changed=true}}
     }
-    if(G.phase==='carry'&&G.p.S){const spCarry=where(G.p.S);G.p.H.pos=spCarry;dots.H.setLatLng(spCarry);dots.S.setLatLng(spCarry)}
+    if(G.phase==='carry'){const hpCarry=where(G.p.H);G.p.S.pos=hpCarry;dots.H.setLatLng(hpCarry);dots.S.setLatLng(hpCarry)}
     else{dots.H.setLatLng(where(G.p.H));dots.S.setLatLng(where(G.p.S))}
     showLive();
     if(changed){save();render()}else clock();
@@ -3472,7 +3470,7 @@ function tick(){
       seekerMutate(null,null,{noRender:true});
       changed=true;
     }
-    dots.S.setLatLng(where(G.p.S));
+    const sNowPos=where(G.p.S);dots.S.setLatLng(sNowPos);if(G.phase==='carry')dots.H.setLatLng(sNowPos);
     if(!SDOC.trip&&!G.pausing&&!SDOC.agreedPausing&&SDOC.res?.length&&canAct('S')&&!blocked('board')&&curses().some(c=>c.name==='Jammed Door')&&!diceBusy){
       const r=SDOC.res.find(x=>now<x.dep&&nearResStation(SDOC.pos,x)&&jamPromptedRid!==x.rid&&(now+(km(SDOC.pos,x.fromLL)>.05?km(SDOC.pos,x.fromLL)/WALK*3600000:0)<=x.dep));
       if(r){jamPromptedRid=r.rid;rollAndBoardRes(r.rid)}
@@ -3521,7 +3519,7 @@ $('panel').onclick=e=>{
   if(act==='switchroles'&&G?.over)return switchRoles();
   if(act==='showsum'&&G?.over)return summary();
   if(!G||G.over||(ROLE==='S'&&seekerBlocked()))return;
-  if(act==='release'&&ROLE==='S')return releaseHider();
+  if(act==='release'&&ROLE==='H')return releaseSeeker();
   if(act==='pausereq'||act==='pauseagree')return sendPauseIntent('req');
   if(act==='pausecancel')return sendPauseIntent('cancel');
   if(act==='pausedecline')return sendPauseIntent('decline');
