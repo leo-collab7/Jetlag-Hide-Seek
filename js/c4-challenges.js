@@ -42,7 +42,7 @@ const C4_DECK_DEF = [
     summary:'Cannot be rushed; high cash drain. Visit a mapped nail/beauty salon for 2.0 hrs.',
     osmFilter:'["shop"~"^(beauty|hairdresser|massage)$"]', venueLabel:'beauty or nail salon' },
   { id:'treasure', name:'Bury A Treasure', hrs:1.5, cost:110, mode:'treasure',
-    summary:'Highest cash cost ($50+ item + shovel). Bury a $50 pin in a local park (opponents can dig it up!).',
+    summary:'Highest cash cost ($50+ item + shovel). Travel to a local park and bury a $50 treasure.',
     osmFilter:'["leisure"~"^(park|nature_reserve|wood)$"]', venueLabel:'park or woods' },
   { id:'intoxicated', name:'Get Intoxicated', hrs:2.0, cost:80, mode:'drunk', noDriveHrs:3.0,
     summary:'Blocks driving for 3.0 hrs (flights, Uber & Amtrak OK). Visit a local bar.',

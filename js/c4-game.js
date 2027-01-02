@@ -43,8 +43,11 @@ const logObj = (t, ts) => ({ id: (ts || c4Now()).toString(36) + Math.random().to
 
 // Global Game State (Split for Async Cloud Sync)
 let META = null;       // { gid, rev, updatedAt, startedAt, restPeriod, paused, pausedReal, pausedTotal, speed, timetableOnly, speedBaseReal, speedBaseGame, winner, winLine, winStates, winDir, hostName }
-let MY = null;         // My team's authoritative doc (R or Y)
-let OPP = null;        // Opponent team's synced doc
+let MY = null;         // My team's private authoritative doc (R or Y; shared ONLY with same-team teammates via privR/privY)
+let OPP = null;        // Opponent team's strictly public doc (pubR/pubY: ONLY claimed states & mutual clock intents)
+let seenOppClaims = new Set(); // State codes already notified for OPP in current game
+let oppHydratedGid = 0;
+let c4ToastTimer = null;
 let cloudChecked = false, cloudCheckTimer = null;
 let brokers = [], bc = null, lobbyHost = null, fbPoll = null, fbOk = false;
 let partnerOnline = false, partnerSeenAt = 0, localPartnerAt = 0;
@@ -129,14 +132,54 @@ function computeClaims() {
   return out;
 }
 function computeTreasures() {
+  // Hidden-opponent rule: only your own team's buried treasures are known to you
   const list = [];
-  const dugIds = new Set([...(MY?.dugTreasures || []), ...(OPP?.dugTreasures || [])]);
-  for (const doc of [MY, OPP]) {
-    for (const tr of (doc?.treasures || [])) {
-      if (!dugIds.has(tr.id)) list.push({ ...tr, owner: doc.team });
-    }
+  for (const tr of (MY?.treasures || [])) {
+    list.push({ ...tr, owner: MY.team });
   }
   return list;
+}
+
+// Strict Fog-of-War public projection sent to the opposing team:
+// Contains ONLY claimed state codes (no card names), state-claim log lines, and mutual clock intents.
+// NEVER leaks position, flights, trains, drives, Ubers, budget, vetoes, deck, challenges, or private logs.
+function buildPublicTeamDoc(doc) {
+  if (!doc) return null;
+  const pubClaims = {};
+  for (const [code, info] of Object.entries(doc.claims || {})) {
+    if (info && info.at) pubClaims[code] = { at: info.at };
+  }
+  return {
+    v: 1,
+    gid: doc.gid,
+    team: doc.team,
+    rev: doc.rev || 1,
+    updatedAt: doc.updatedAt || utcNow(),
+    by: CLIENT_ID,
+    name: doc.name || TEAM_NAME(doc.team),
+    claims: pubClaims,
+    publicLog: (doc.publicLog || []).slice(0, 40),
+    pauseIntent: doc.pauseIntent || null,
+    pauseDeclineTs: doc.pauseDeclineTs || 0,
+    speedIntent: doc.speedIntent || null,
+    speedDeclineTs: doc.speedDeclineTs || 0,
+    skipNightIntent: doc.skipNightIntent || 0
+  };
+}
+
+function showC4ClaimToast(claimTeam, stateCode) {
+  const st = C4_STATE_MAP[stateCode];
+  if (!st) return;
+  const el = $('c4Toast');
+  if (!el) return;
+  const col = TEAM_COL(claimTeam);
+  el.style.borderLeftColor = col;
+  el.innerHTML = `<span class="c4-toast-dot" style="background:${col}"></span><span><b>${esc(TEAM_NAME(claimTeam))}</b> claimed <b>${esc(st.name)} (${esc(st.code)})</b>!</span><button type="button" class="c4-toast-x" aria-label="Dismiss">×</button>`;
+  el.hidden = false;
+  const btn = el.querySelector('.c4-toast-x');
+  if (btn) btn.onclick = () => { el.hidden = true; };
+  clearTimeout(c4ToastTimer);
+  c4ToastTimer = setTimeout(() => { el.hidden = true; }, 7000);
 }
 function teamPos(doc, t = c4Now()) {
   if (!doc) return C4_AIRPORT_MAP.ORD.ll;
@@ -176,7 +219,8 @@ function makeTeamDoc(team, gid) {
     speedIntent: null,
     speedDeclineTs: 0,
     skipNightIntent: 0,
-    log: []
+    log: [],
+    publicLog: [] // Strictly state-claim notifications ONLY (shared with opponent)
   };
 }
 
@@ -1166,7 +1210,9 @@ async function drawCapitolChallenge(stateCode) {
         m.deck = deck; m.discard = [...discard, cardId];
         m.nextFlightTax = (m.nextFlightTax || 0) + 150;
         m.claims[stateCode] = { at: now, card: card.name };
-      }, `${actorLabel()} drew “${card.name}” at ${stObj.capitolName} — CLAIMED ${stObj.name} immediately! (+$150 next flight surcharge)`);
+        (m.publicLog || (m.publicLog = [])).unshift(logObj(`🏁 ${TEAM_NAME(TEAM)} claimed ${stObj.name} (${stObj.code})!`, now));
+        if (m.publicLog.length > 40) m.publicLog.length = 40;
+      }, `${actorLabel()} drew “${card.name}” at ${stObj.capitolName} — CLAIMED ${stObj.name} immediately! (+$150 next flight surcharge)`, true);
       checkWinAfterClaim();
       return;
     }
@@ -1485,7 +1531,8 @@ function mutateMy(fn, logMsg, force) {
   }
   MY.rev = (MY.rev || 0) + 1; MY.updatedAt = utcNow(); MY.by = CLIENT_ID;
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(MY)); } catch {}
-  writeSlot('team' + TEAM, MY, !!force);
+  writeSlot('priv' + TEAM, MY, !!force);
+  writeSlot('pub' + TEAM, buildPublicTeamDoc(MY), !!force);
   render();
 }
 function dispatchSlot(slot, data) {
@@ -1493,6 +1540,7 @@ function dispatchSlot(slot, data) {
   if (slot === 'meta') {
     if (data.cleared) {
       META = MY = OPP = null;
+      seenOppClaims = new Set(); oppHydratedGid = 0;
       try { localStorage.removeItem(SAVE_KEY); localStorage.removeItem(SAVE_KEY + '_meta'); } catch {}
       render(true); return;
     }
@@ -1504,14 +1552,38 @@ function dispatchSlot(slot, data) {
         MY = makeTeamDoc(TEAM, META.gid);
         if (TEAM === 'Y') mutateMy(null, 'Team Yellow joined at Chicago O’Hare (ORD) with $5,000!', true);
       }
-      if (newGame) flightCache = null;
+      if (newGame) { flightCache = null; OPP = null; seenOppClaims = new Set(); oppHydratedGid = 0; }
       if (META.winner) showVictoryDialog();
       render(true);
     }
-  } else if (slot === 'team' + OTHER) {
+  } else if (slot === 'priv' + OTHER) {
+    // Hard fog-of-war guard: never ingest opponent's private team state
+    return;
+  } else if (slot === 'pub' + OTHER) {
     if (data.cleared) return;
     if (META && data.gid !== META.gid) return;
     if (OPP && OPP.gid === data.gid && (data.rev || 0) <= (OPP.rev || 0)) return;
+    const incomingClaims = data.claims || {};
+    const firstForGame = oppHydratedGid !== data.gid;
+    if (firstForGame) {
+      seenOppClaims = new Set();
+      oppHydratedGid = data.gid;
+      const nowMs = c4Now();
+      for (const [sc, info] of Object.entries(incomingClaims)) {
+        seenOppClaims.add(sc);
+        // Notify if actively playing (cloud already checked) or claimed within the last 90s of game time
+        if (cloudChecked || (info?.at && nowMs - info.at <= 90000)) {
+          showC4ClaimToast(OTHER, sc);
+        }
+      }
+    } else {
+      for (const sc of Object.keys(incomingClaims)) {
+        if (!seenOppClaims.has(sc)) {
+          seenOppClaims.add(sc);
+          showC4ClaimToast(OTHER, sc);
+        }
+      }
+    }
     OPP = data;
     partnerOnline = true; partnerSeenAt = Date.now(); updateConnUi();
     // Host reconciles mutual intents (speed, pause, skip-night, win check)
@@ -1528,9 +1600,11 @@ function dispatchSlot(slot, data) {
         skipNightMutual();
       }
       checkWinAfterClaim();
+    } else if (META && !META.winner) {
+      checkWinAfterClaim();
     }
     render();
-  } else if (slot === 'team' + TEAM) {
+  } else if (slot === 'priv' + TEAM) {
     if (data.cleared) return;
     if (MY && MY.gid === data.gid && (data.rev || 0) <= (MY.rev || 0)) return;
     MY = data;
@@ -1594,12 +1668,18 @@ function initCloud() {
       if (d.team && d.team !== TEAM) { localPartnerAt = Date.now(); updateConnUi(); }
       if (d.type === 'probe') {
         if (TEAM === 'R' && META) bc.postMessage({ type: 'slot', slot: 'meta', data: META, from: CLIENT_ID, team: TEAM });
-        if (MY) bc.postMessage({ type: 'slot', slot: 'team' + TEAM, data: MY, from: CLIENT_ID, team: TEAM });
+        if (MY) {
+          bc.postMessage({ type: 'slot', slot: 'pub' + TEAM, data: buildPublicTeamDoc(MY), from: CLIENT_ID, team: TEAM });
+          if (d.team === TEAM) bc.postMessage({ type: 'slot', slot: 'priv' + TEAM, data: MY, from: CLIENT_ID, team: TEAM });
+        }
         teamChat?.publishMember(true);
         teamChat?.pushAllHistory();
         return;
       }
-      if (d.type === 'slot') dispatchSlot(d.slot, d.data);
+      if (d.type === 'slot') {
+        if (d.slot === 'priv' + OTHER) return;
+        dispatchSlot(d.slot, d.data);
+      }
     };
     try { bc.postMessage({ type: 'probe', from: CLIENT_ID, team: TEAM }); } catch {}
   }
@@ -1618,7 +1698,7 @@ function initCloud() {
   cloudCheckTimer = setTimeout(() => { cloudChecked = true; render(true); }, 1800);
   if (CLOUD_DB) {
     const fetchFb = async () => {
-      for (const s of ['meta', 'teamR', 'teamY', 'member', 'chat_msgs/all', 'chat_msgs/team_' + TEAM]) {
+      for (const s of ['meta', 'pub' + OTHER, 'priv' + TEAM, 'member', 'chat_msgs/all', 'chat_msgs/team_' + TEAM]) {
         try {
           const r = await fetch(`${CLOUD_DB}/c4v1/${encodeURIComponent(ROOM)}/${s}.json`, { cache: 'no-store' });
           if (r.ok) {
@@ -1635,7 +1715,7 @@ function initCloud() {
     fetchFb();
     fbPoll = setInterval(fetchFb, 6000);
   } else if (typeof window.mqtt?.connect === 'function') {
-    const subs = [`${C4_PREFIX}${ROOM}/meta`, `${C4_PREFIX}${ROOM}/teamR`, `${C4_PREFIX}${ROOM}/teamY`, `${C4_PREFIX}${ROOM}/member/+/+`, `${C4_PREFIX}${ROOM}/chat/all`, `${C4_PREFIX}${ROOM}/chatmsg/all`, `${C4_PREFIX}${ROOM}/chat/team_${TEAM}`, `${C4_PREFIX}${ROOM}/chatmsg/team_${TEAM}`];
+    const subs = [`${C4_PREFIX}${ROOM}/meta`, `${C4_PREFIX}${ROOM}/pub${OTHER}`, `${C4_PREFIX}${ROOM}/priv${TEAM}`, `${C4_PREFIX}${ROOM}/member/+/+`, `${C4_PREFIX}${ROOM}/chat/all`, `${C4_PREFIX}${ROOM}/chatmsg/all`, `${C4_PREFIX}${ROOM}/chat/team_${TEAM}`, `${C4_PREFIX}${ROOM}/chatmsg/team_${TEAM}`];
     brokers = C4_BROKERS.map((cfg, idx) => {
       const b = { name: cfg.name, client: null, connected: false };
       const c = window.mqtt.connect(cfg.url, { clientId: `c4-${TEAM}-${ROOM}-${CLIENT_ID}-${idx}`, clean: true, connectTimeout: 5000, reconnectPeriod: 3500 });
@@ -1647,7 +1727,10 @@ function initCloud() {
             cloudChecked = true;
             for (const sl of Object.keys(pendingWrites)) try { c.publish(`${C4_PREFIX}${ROOM}/${sl}`, pendingWrites[sl], { retain: true, qos: 0 }); } catch {}
             if (TEAM === 'R' && META) pushMeta(true);
-            if (MY) writeSlot('team' + TEAM, MY, true);
+            if (MY) {
+              writeSlot('priv' + TEAM, MY, true);
+              writeSlot('pub' + TEAM, buildPublicTeamDoc(MY), true);
+            }
             teamChat?.publishMember(true);
             teamChat?.pushAllHistory();
             render();
@@ -1681,7 +1764,7 @@ function startNewRace() {
   };
   MY = makeTeamDoc('R', now);
   MY.name = tName;
-  OPP = null; flightCache = null;
+  OPP = null; flightCache = null; seenOppClaims = new Set(); oppHydratedGid = 0;
   mutateMy(null, `Connect 4 Across America started at Chicago O’Hare (ORD)! Both teams have $5,000, 2 vetoes, and the 18-card Capitol deck.`, true);
   pushMeta(true);
   lobbyHost?.sync();
@@ -1690,10 +1773,13 @@ function startNewRace() {
 function resetRace() {
   if (TEAM !== 'R') return;
   const clr = { cleared: true, ts: utcNow(), by: CLIENT_ID };
-  writeSlot('meta', clr, true); writeSlot('teamR', clr, true); writeSlot('teamY', clr, true);
+  writeSlot('meta', clr, true);
+  writeSlot('pubR', clr, true); writeSlot('pubY', clr, true);
+  writeSlot('privR', clr, true); writeSlot('privY', clr, true);
+  writeSlot('teamR', clr, true); writeSlot('teamY', clr, true);
   writeSlot('chat/all', clr, true); writeSlot('chat/team_R', clr, true); writeSlot('chat/team_Y', clr, true);
   teamChat?.clearAllLocal();
-  META = MY = OPP = null; flightCache = null;
+  META = MY = OPP = null; flightCache = null; seenOppClaims = new Set(); oppHydratedGid = 0;
   try { localStorage.removeItem(SAVE_KEY); localStorage.removeItem(SAVE_KEY + '_meta'); } catch {}
   render(true);
 }
@@ -1733,13 +1819,22 @@ function tick() {
       (MY.treasures || (MY.treasures = [])).push({ id: 'tr_' + ch.dwellEnd.toString(36), stateCode: ch.stateCode, ll: roundLL(ch.venue.ll), name: ch.venue.name });
     }
     MY.challenge = null;
+    let claimedNow = false;
     if (!alreadyTaken) {
       MY.claims[ch.stateCode] = { at: ch.dwellEnd, card: card.name };
       (MY.log || (MY.log = [])).unshift(logObj(`🏁 ${TEAM_NAME(TEAM)} completed “${card.name}” and CLAIMED ${stObj.name} (${stObj.code})!`, ch.dwellEnd));
+      (MY.publicLog || (MY.publicLog = [])).unshift(logObj(`🏁 ${TEAM_NAME(TEAM)} claimed ${stObj.name} (${stObj.code})!`, ch.dwellEnd));
+      if (MY.publicLog.length > 40) MY.publicLog.length = 40;
+      claimedNow = true;
     } else {
       (MY.log || (MY.log = [])).unshift(logObj(`${TEAM_NAME(TEAM)} finished “${card.name}”, but ${stObj.name} was already claimed!`, ch.dwellEnd));
     }
     dirty = true;
+    if (claimedNow) {
+      mutateMy(null, null, true);
+      checkWinAfterClaim();
+      return;
+    }
   }
 
   if (dirty) {
@@ -1763,11 +1858,9 @@ function updateClock() {
 }
 
 function updateMapDots() {
-  if (!META) return;
-  const rDoc = TEAM === 'R' ? MY : OPP;
-  const yDoc = TEAM === 'Y' ? MY : OPP;
-  if (rDoc) teamDots.R.setLatLng(teamPos(rDoc)).addTo(map);
-  if (yDoc) teamDots.Y.setLatLng(teamPos(yDoc)).addTo(map);
+  if (!META || !MY) return;
+  teamDots[TEAM].setLatLng(teamPos(MY)).addTo(map);
+  teamDots[OTHER].remove();
 }
 
 function updateMapVisuals() {
@@ -1783,14 +1876,13 @@ function updateMapVisuals() {
   if (!META) { teamDots.R.remove(); teamDots.Y.remove(); return; }
   updateMapDots();
 
-  // Draw active trips for both teams (including connecting flight layover hubs)
-  for (const doc of [MY, OPP]) {
-    if (!doc?.trip?.path?.length) continue;
-    const col = TEAM_COL(doc.team), isFlt = doc.trip.kind === 'flight';
-    L.polyline(doc.trip.path.map(x => x.ll), { color: col, weight: isFlt ? 3 : 4, dashArray: isFlt ? '7 6' : null, opacity: 0.9, interactive: false }).addTo(dynamicLayer);
-    if (isFlt && Array.isArray(doc.trip.legs) && doc.trip.legs.length > 1) {
-      for (let i = 0; i < doc.trip.legs.length - 1; i++) {
-        const lg = doc.trip.legs[i], nxt = doc.trip.legs[i + 1];
+  // Draw ONLY your own team's active trip (opponent location & flights are strictly hidden)
+  if (MY?.trip?.path?.length) {
+    const col = TEAM_COL(MY.team), isFlt = MY.trip.kind === 'flight';
+    L.polyline(MY.trip.path.map(x => x.ll), { color: col, weight: isFlt ? 3 : 4, dashArray: isFlt ? '7 6' : null, opacity: 0.9, interactive: false }).addTo(dynamicLayer);
+    if (isFlt && Array.isArray(MY.trip.legs) && MY.trip.legs.length > 1) {
+      for (let i = 0; i < MY.trip.legs.length - 1; i++) {
+        const lg = MY.trip.legs[i], nxt = MY.trip.legs[i + 1];
         if (lg?.toLL) {
           L.circleMarker(lg.toLL, { radius: 5.5, color: col, weight: 2, fillColor: '#fef08a', fillOpacity: 1 })
             .bindTooltip(`⏱ Connection at <b>${esc(lg.to)}</b> (${durText(Math.max(0, nxt.dep - lg.arr))} layover)`)
@@ -1809,15 +1901,11 @@ function updateMapVisuals() {
       .addTo(dynamicLayer);
   }
 
-  // Draw buried $50 treasures (yours visible; opponent's visible if within 25 miles so you can hunt/dig it!)
-  const myLL = teamPos(MY);
+  // Draw ONLY your own team's buried $50 treasures (opponent locations are strictly hidden)
   for (const tr of computeTreasures()) {
-    if (tr.owner === TEAM || miles(myLL, tr.ll) <= 25) {
-      L.circleMarker(tr.ll, { radius: 6, color: '#854d0e', weight: 2, fillColor: '#facc15', fillOpacity: 0.95 })
-        .bindTooltip(tr.owner === TEAM ? `💰 Your Buried $50 Treasure (${tr.stateCode})` : `💰 Opponent’s Buried $50 Treasure! Drive within 0.5 mi to dig up!`)
-        .on('click', () => tr.owner !== TEAM ? offerDriveTo(tr.ll, 'Buried Treasure ($50)') : null)
-        .addTo(dynamicLayer);
-    }
+    L.circleMarker(tr.ll, { radius: 6, color: '#854d0e', weight: 2, fillColor: '#facc15', fillOpacity: 0.95 })
+      .bindTooltip(`💰 Your Buried $50 Treasure (${tr.stateCode})`)
+      .addTo(dynamicLayer);
   }
 
   // Draw tracked live flight # (OpenSky ADS-B position + route arc)
@@ -1876,6 +1964,7 @@ function render(force) {
             <li><b>$5,000</b> travel &amp; challenge budget for each team</li>
             <li><b>18-card Capitol challenge deck</b> (same 18 cards for each team) + <b>2 Vetoes</b></li>
             <li><b>100% Real Data Only (Zero Estimates):</b> Live Flights (Bright Data SERP + AviationStack + OpenSky ADS-B + Google Flights), Live Traffic Driving (TomTom Traffic + verified Uber/Rental entry), &amp; Live Western Amtrak (Amtraker GPS + Amtrak.com). Automatic alerts if any API reaches its request limit.</li>
+            <li><b>Hidden Opponent (Fog of War):</b> Neither team sees the other team’s location, flights, drives, budget, or active challenges — only claimed states are revealed and notified.</li>
             <li><b>1× Live</b> or <b>Mutual Speed-Up up to 60×</b></li>
           </ul>
         </div>
@@ -1936,10 +2025,12 @@ function render(force) {
   // Live Team Roster + Quick Chat
   if (teamChat) h += teamChat.renderCompactRosterHtml();
 
-  // Scoreboard & Budget Card
+  // Scoreboard & Budget Card (opponent budget, location, and flights are strictly hidden)
+  const rMeta = TEAM === 'R' ? `${rStates.length} states · $${MY.budget.toLocaleString()}` : `${rStates.length} states`;
+  const yMeta = TEAM === 'Y' ? `${yStates.length} states · $${MY.budget.toLocaleString()}` : `${yStates.length} states`;
   h += `<div class="c4-score">
-    <div class="c4-sc-col" style="border-top:3px solid #c8102e"><b>Team Red</b><div class="mono">${rStates.length} states · $${(TEAM === 'R' ? MY : OPP)?.budget ?? C4_START_BUDGET}</div><div class="mut">${rStates.join(', ') || 'None yet'}</div></div>
-    <div class="c4-sc-col" style="border-top:3px solid #d99b00"><b>Team Yellow</b><div class="mono">${yStates.length} states · $${(TEAM === 'Y' ? MY : OPP)?.budget ?? C4_START_BUDGET}</div><div class="mut">${yStates.join(', ') || 'None yet'}</div></div>
+    <div class="c4-sc-col" style="border-top:3px solid #c8102e"><b>Team Red${TEAM === 'R' ? ' (You)' : ''}</b><div class="mono">${rMeta}</div><div class="mut">${rStates.join(', ') || 'None yet'}</div></div>
+    <div class="c4-sc-col" style="border-top:3px solid #d99b00"><b>Team Yellow${TEAM === 'Y' ? ' (You)' : ''}</b><div class="mono">${yMeta}</div><div class="mut">${yStates.join(', ') || 'None yet'}</div></div>
   </div>`;
 
   if (myThreats.length) h += `<div class="tip" style="border-left-color:var(--teal)"><b>🔥 Winning move available!</b> Claim ${myThreats.map(x => `<b>${x.code}</b>`).join(' or ')} to win Connect 4!</div>`;
@@ -1957,12 +2048,6 @@ function render(force) {
   if ((MY.noDriveUntil || 0) > now) statusBits.push(`<b style="color:var(--amber)">🍺 No Driving until ${c4Time(MY.noDriveUntil)}</b>`);
   h += `<p class="mut" style="margin:8px 0">${statusBits.join(' · ')}</p>`;
 
-  // Nearby opponent treasure check
-  for (const tr of computeTreasures()) {
-    if (tr.owner !== TEAM && miles(myPos, tr.ll) <= 0.5) {
-      h += `<div class="alert" style="border-color:var(--amber)"><b>💰 Buried Treasure Nearby!</b> You found ${TEAM_NAME(tr.owner)}’s treasure in ${tr.stateCode}!<div class="q" style="margin:6px 0 0"><button class="btn-fill-s" data-do="dig" data-v="${esc(tr.id)}">Dig up +$50!</button></div></div>`;
-    }
-  }
 
   // Active Trip Banner (supports nonstop & multi-leg connecting flights with live layover status)
   if (MY.trip) {
@@ -2196,7 +2281,7 @@ function render(force) {
 
   h += `<p class="mut" style="margin-top:14px">Map &amp; Car Routing: OpenStreetMap / OSRM · Amtrak GPS: amtrak.io · Radar: OpenSky · <a href="index.html">Lobby</a></p>`;
 
-  const logs = [...(MY.log || []), ...(OPP?.log || [])].sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(0, 100);
+  const logs = [...(MY.log || []), ...(OPP?.publicLog || [])].sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(0, 100);
   const logH = logs.map(l => `<li>${esc(l.t)}</li>`).join('');
   if (force || h !== lastHtml) { $('panel').innerHTML = h; lastHtml = h; }
   if (force || logH !== lastLog) { $('log').innerHTML = logH; lastLog = logH; }

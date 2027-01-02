@@ -1,5 +1,12 @@
 > **Unofficial Fan App:** *Jet-lag online* is a free, open-source, community-made fan project inspired by *Jet Lag: The Game*. It is not affiliated with, endorsed by, or sponsored by *Jet Lag: The Game*, Wendover Productions, or Nebula.
 
+## v69 — Connect 4 Strict Fog of War (Hidden Opponent Location, Flights & Activity)
+* **Zero Opponent Tracking or Leakage (`js/c4-game.js`):**
+  * **Network-Level Split (`privR`/`privY` vs `pubR`/`pubY`):** Each team’s private doc (position, active flights/trains/drives/Ubers, budget, vetoes, deck, active challenges, buried treasures, and private Race Log) is synced ONLY on `privR`/`privY` for teammates on the same team. Opposing teams never subscribe to or fetch the other team’s private slot — even in network traffic.
+  * **Strictly Claim-Only Public Sync:** `pubR`/`pubY` transmits ONLY claimed state codes (without revealing which challenge card was used), state-claim log lines, and mutual clock intents (pause / speed-up / skip night).
+  * **Map, Scoreboard & Race Log Scrubbed:** Removed the opposing team’s map dot, active flight arcs/layover pins, driving routes, buried treasure markers, remaining budget from the scoreboard, and all non-claim opponent activity from the Race Log.
+  * **Instant State-Claim Notification (`#c4Toast`):** Added a floating toast notification banner (`Team X claimed State (ST)!`) and Race Log entry whenever the opposing team claims a state — and nothing else.
+
 ## v68 — Upfront Unofficial Fan App Label
 * Added a prominent **UNOFFICIAL FAN APP** notice banner at the top of the Lobby (`index.html`), **UNOFFICIAL** badges in the headers of all game screens (`index.html`, `hider.html`, `seeker.html`, `connect4.html`), and an upfront disclaimer at the top of `README.md`.
 
