@@ -399,12 +399,11 @@ function openManualFlightDialog(prefill = {}) {
   const now = c4Now();
   const myAp = nearestAirportTo(teamPos(MY));
   const defFrom = prefill.from || (myAp.d <= 3 ? myAp.ap.c : flightOrigin) || 'ORD';
-  const defTo = prefill.to || flightDestFilter || (defFrom === 'ORD' ? 'LAX' : 'DEN');
+  const defTo = prefill.to || flightDestFilter || (defFrom === 'ORD' ? 'DEN' : 'LAX');
   const defFlt = prefill.fltNum || '';
   const defAir = prefill.airline || (defFlt ? c4ParseFlightCode(defFlt).airline : '');
-  const hasRealDep = Number.isFinite(prefill.depMs) && prefill.depMs > now;
+  const hasRealDep = Number.isFinite(prefill.depMs) && prefill.depMs > now - 5 * 60000;
   const hasRealArr = hasRealDep && Number.isFinite(prefill.arrMs) && prefill.arrMs > prefill.depMs;
-  const defPrice = Number.isFinite(prefill.price) && prefill.price > 0 ? String(Math.round(prefill.price)) : '';
 
   const fmtTime24 = (ms, code) => {
     try {
@@ -412,90 +411,234 @@ function openManualFlightDialog(prefill = {}) {
       return parts.find(p => p.type === 'hour').value + ':' + parts.find(p => p.type === 'minute').value;
     } catch { return ''; }
   };
-  const depDate = c4AirportDateStr(hasRealDep ? prefill.depMs : now, defFrom);
-  const depTime = hasRealDep ? fmtTime24(prefill.depMs, defFrom) : '';
-  const arrDate = c4AirportDateStr(hasRealArr ? prefill.arrMs : now, defTo);
-  const arrTime = hasRealArr ? fmtTime24(prefill.arrMs, defTo) : '';
+
+  let legs = Array.isArray(prefill.legs) && prefill.legs.length
+    ? prefill.legs.map(l => ({ ...l }))
+    : [{
+        from: defFrom,
+        to: defTo,
+        fltNum: defFlt,
+        airline: defAir,
+        depD: c4AirportDateStr(hasRealDep ? prefill.depMs : now, defFrom),
+        depT: hasRealDep ? fmtTime24(prefill.depMs, defFrom) : '',
+        arrD: c4AirportDateStr(hasRealArr ? prefill.arrMs : now, defTo),
+        arrT: hasRealArr ? fmtTime24(prefill.arrMs, defTo) : ''
+      }];
+  let ticketPrice = Number.isFinite(prefill.price) && prefill.price > 0 ? String(Math.round(prefill.price)) : '';
 
   const optsHtml = (selCode) => C4_AIRPORTS.map(a => `<option value="${a.c}"${a.c === selCode ? ' selected' : ''}>${a.c} — ${esc(a.n)} (${a.st})</option>`).join('');
-  d.innerHTML = `<h2>✈️ Book Verified Real Flight</h2>
-    <p class="mut" style="margin:0 0 8px">${hasRealDep ? 'Live schedule pre-filled — enter the exact real USD fare from Google Flights or airline.' : `Enter exact real flight times &amp; USD price from <b>Google Flights</b> or <b>FlightAware</b> (works for ALL ${C4_AIRPORTS.length} US commercial airports — zero estimated defaults).`}</p>
-    <div class="q" style="margin:0 0 8px;font-size:12px">
-      <a id="mfGfLink" href="${c4GoogleFlightsUrl(defFrom, defTo, now)}" target="_blank" rel="noopener">Open Google Flights (${defFrom}→${defTo}) ↗</a>
-      <a id="mfFaLink" href="${c4FlightAwareUrl(defFlt, defFrom, defTo)}" target="_blank" rel="noopener">FlightAware ↗</a>
-    </div>
-    <label>Origin Airport <select id="mfFrom">${optsHtml(defFrom)}</select></label>
-    <label>Destination Airport <select id="mfTo">${optsHtml(defTo)}</select></label>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-      <label style="margin:4px 0">Flight # (e.g. UA2488) <input id="mfNum" class="mono" value="${esc(defFlt)}" placeholder="UA2488"></label>
-      <label style="margin:4px 0">Airline <input id="mfAir" value="${esc(defAir)}" placeholder="United Airlines"></label>
-    </div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-      <label style="margin:4px 0">Dep Date (Origin Local) <input id="mfDepD" type="date" value="${depDate}"></label>
-      <label style="margin:4px 0">Dep Time (Origin Local) <input id="mfDepT" type="time" value="${depTime}"></label>
-    </div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-      <label style="margin:4px 0">Arr Date (Dest Local) <input id="mfArrD" type="date" value="${arrDate}"></label>
-      <label style="margin:4px 0">Arr Time (Dest Local) <input id="mfArrT" type="time" value="${arrTime}"></label>
-    </div>
-    <label style="margin:6px 0">Real Ticket Price ($ USD) <input id="mfPrice" class="mono" type="number" min="1" max="5000" step="1" value="${defPrice}" placeholder="Enter exact real price from Google Flights"></label>
-    <p id="mfSummary" class="mut mono" style="margin:6px 0"></p>
-    <div class="dice-act"><button id="mfBook" class="btn-fill-s">Book This Real Flight</button><button id="mfCancel">Cancel</button></div>`;
 
-  const syncSummary = () => {
-    const fc = $('mfFrom').value, tc = $('mfTo').value, fn = $('mfNum').value.trim().toUpperCase();
-    $('mfGfLink').href = c4GoogleFlightsUrl(fc, tc, now);
-    $('mfGfLink').textContent = `Open Google Flights (${fc}→${tc}) ↗`;
-    $('mfFaLink').href = c4FlightAwareUrl(fn, fc, tc);
-    const dMs = c4LocalDateTimeToMs($('mfDepD').value, $('mfDepT').value, fc);
-    const aMs = c4LocalDateTimeToMs($('mfArrD').value, $('mfArrT').value, tc);
-    if (Number.isFinite(dMs) && Number.isFinite(aMs) && aMs > dMs) {
-      const dm = Math.round((aMs - dMs) / 60000);
-      const dist = Math.round(miles(C4_AIRPORT_MAP[fc].ll, C4_AIRPORT_MAP[tc].ll));
-      $('mfSummary').textContent = `${fc} ${c4AirportTime(dMs, fc)} → ${tc} ${c4AirportTime(aMs, tc)} · ${durText(dm * 60000)} (${dist} mi)`;
-    } else {
-      $('mfSummary').textContent = 'Check arrival date/time (must be after departure in UTC).';
-    }
+  const saveDomToLegs = () => {
+    legs.forEach((leg, i) => {
+      if ($(`mfFrom_${i}`)) leg.from = $(`mfFrom_${i}`).value;
+      if ($(`mfTo_${i}`)) leg.to = $(`mfTo_${i}`).value;
+      if ($(`mfNum_${i}`)) leg.fltNum = $(`mfNum_${i}`).value.trim().toUpperCase();
+      if ($(`mfAir_${i}`)) leg.airline = $(`mfAir_${i}`).value.trim();
+      if ($(`mfDepD_${i}`)) leg.depD = $(`mfDepD_${i}`).value;
+      if ($(`mfDepT_${i}`)) leg.depT = $(`mfDepT_${i}`).value;
+      if ($(`mfArrD_${i}`)) leg.arrD = $(`mfArrD_${i}`).value;
+      if ($(`mfArrT_${i}`)) leg.arrT = $(`mfArrT_${i}`).value;
+    });
+    if ($('mfPrice')) ticketPrice = $('mfPrice').value;
   };
-  ['mfFrom', 'mfTo', 'mfDepD', 'mfDepT', 'mfArrD', 'mfArrT'].forEach(id => { $(id).onchange = syncSummary; });
-  $('mfNum').oninput = () => {
-    const p = c4ParseFlightCode($('mfNum').value);
-    if (p.airline && !$('mfAir').value.trim()) $('mfAir').value = p.airline;
+
+  const evaluateLegs = () => {
+    const parsed = [], issues = [];
+    for (let i = 0; i < legs.length; i++) {
+      const l = legs[i], orig = C4_AIRPORT_MAP[l.from], dst = C4_AIRPORT_MAP[l.to];
+      if (!orig || !dst) { issues.push(`Leg ${i + 1}: select valid airports.`); continue; }
+      if (l.from === l.to) issues.push(`Leg ${i + 1}: origin and destination must differ.`);
+      if (i > 0 && l.from !== legs[i - 1].to) issues.push(`Leg ${i + 1}: must depart from ${legs[i - 1].to} (previous leg’s arrival airport).`);
+      const dMs = c4LocalDateTimeToMs(l.depD, l.depT, l.from);
+      const aMs = c4LocalDateTimeToMs(l.arrD, l.arrT, l.to);
+      if (!Number.isFinite(dMs) || !Number.isFinite(aMs)) {
+        issues.push(`Leg ${i + 1} (${l.from}→${l.to}): enter exact local departure & arrival times.`);
+      } else if (aMs <= dMs) {
+        issues.push(`Leg ${i + 1} (${l.from}→${l.to}): arrival must be after departure (check date if overnight).`);
+      } else {
+        if (i === 0 && dMs < c4Now() + 5 * 60000) issues.push('Leg 1 departure must be at least 5 minutes in the future.');
+        if (i > 0 && parsed[i - 1] && Number.isFinite(parsed[i - 1].arr)) {
+          const layMins = Math.round((dMs - parsed[i - 1].arr) / 60000);
+          if (layMins < 15) issues.push(`Layover at ${l.from} is ${layMins}m (must be at least 15 min after Leg ${i} lands).`);
+        }
+      }
+      const fltNum = (l.fltNum || '').trim().toUpperCase() || `${l.from}-${l.to}`;
+      const airline = (l.airline || '').trim() || c4ParseFlightCode(fltNum).airline || 'Commercial Airline';
+      parsed.push({
+        fltNum, airline, carrierCode: c4ParseFlightCode(fltNum).carrierIata,
+        from: l.from, to: l.to, fromName: orig.n, toName: dst.n, fromLL: orig.ll, toLL: dst.ll,
+        dep: dMs, arr: aMs,
+        durMins: (Number.isFinite(dMs) && Number.isFinite(aMs) && aMs > dMs) ? Math.round((aMs - dMs) / 60000) : 0,
+        distMi: Math.round(miles(orig.ll, dst.ll))
+      });
+    }
+    return { parsed, issues };
+  };
+
+  const renderDialog = () => {
+    const firstFrom = legs[0].from, finalTo = legs[legs.length - 1].to;
+    const isConn = legs.length > 1;
+    d.innerHTML = `<h2>✈️ Book Verified Real Flight${isConn ? ` (${legs.length} Legs)` : ''}</h2>
+      <p class="mut" style="margin:0 0 8px">Enter exact real flight times &amp; total USD ticket price from <b>Google Flights</b> or <b>FlightAware</b> (supports <b>nonstop</b> and <b>connecting flights</b> across all ${C4_AIRPORTS.length} US airports — zero estimated defaults).</p>
+      <div class="q" style="margin:0 0 8px;font-size:12px">
+        <a id="mfGfLink" href="${c4GoogleFlightsUrl(firstFrom, finalTo, now, true)}" target="_blank" rel="noopener">Google Flights (${firstFrom}→${finalTo}, all stops) ↗</a>
+        <a id="mfFaLink" href="${c4FlightAwareUrl(legs[0].fltNum, firstFrom, finalTo)}" target="_blank" rel="noopener">FlightAware ↗</a>
+      </div>
+      <div id="mfLegsWrap" style="max-height:46vh;overflow-y:auto;padding-right:2px">
+        ${legs.map((l, i) => `
+          <div class="c4-leg-card">
+            <div class="c4-leg-head">
+              <b>Leg ${i + 1}${legs.length > 1 ? ` of ${legs.length}` : ' (Nonstop)'}</b>
+              ${i > 0 ? `<button type="button" data-rmleg="${i}" style="padding:1px 6px;font-size:11px">× Remove</button>` : ''}
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+              <label style="margin:3px 0">Origin <select id="mfFrom_${i}">${optsHtml(l.from)}</select></label>
+              <label style="margin:3px 0">Destination <select id="mfTo_${i}">${optsHtml(l.to)}</select></label>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+              <label style="margin:3px 0">Flight # <input id="mfNum_${i}" class="mono" value="${esc(l.fltNum)}" placeholder="e.g. UA2488"></label>
+              <label style="margin:3px 0">Airline <input id="mfAir_${i}" value="${esc(l.airline)}" placeholder="United Airlines"></label>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+              <label style="margin:3px 0">Dep Date (Origin Local) <input id="mfDepD_${i}" type="date" value="${esc(l.depD)}"></label>
+              <label style="margin:3px 0">Dep Time (Origin Local) <input id="mfDepT_${i}" type="time" value="${esc(l.depT)}"></label>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+              <label style="margin:3px 0">Arr Date (Dest Local) <input id="mfArrD_${i}" type="date" value="${esc(l.arrD)}"></label>
+              <label style="margin:3px 0">Arr Time (Dest Local) <input id="mfArrT_${i}" type="time" value="${esc(l.arrT)}"></label>
+            </div>
+          </div>`).join('')}
+      </div>
+      <div class="q" style="margin:6px 0">
+        ${legs.length < 4 ? `<button type="button" id="mfAddLeg" class="btn-s" style="padding:4px 9px;font-size:12px">+ Add Connecting Leg (Stop ${legs.length})</button>` : '<span class="mut">Max 4 legs reached.</span>'}
+      </div>
+      <label style="margin:6px 0">Total Real Ticket Price ($ USD${isConn ? ' for full itinerary' : ''})
+        <input id="mfPrice" class="mono" type="number" min="1" max="5000" step="1" value="${esc(ticketPrice)}" placeholder="Enter exact Google Flights total $">
+      </label>
+      <div id="mfSummary" class="mut mono" style="margin:6px 0;font-size:11.5px;line-height:1.45"></div>
+      <div class="dice-act"><button id="mfBook" class="btn-fill-s">Book ${isConn ? `Connecting Flight (${legs.length} Legs)` : 'This Real Flight'}</button><button id="mfCancel">Cancel</button></div>`;
+
+    const syncSummary = () => {
+      saveDomToLegs();
+      const firstF = legs[0].from, lastT = legs[legs.length - 1].to;
+      $('mfGfLink').href = c4GoogleFlightsUrl(firstF, lastT, now, true);
+      $('mfGfLink').textContent = `Google Flights (${firstF}→${lastT}, all stops) ↗`;
+      $('mfFaLink').href = c4FlightAwareUrl(legs[0].fltNum, firstF, lastT);
+      const { parsed, issues } = evaluateLegs();
+      if (!issues.length && parsed.length) {
+        const lines = [];
+        for (let i = 0; i < parsed.length; i++) {
+          const p = parsed[i];
+          if (i > 0) {
+            const layMs = p.dep - parsed[i - 1].arr;
+            lines.push(`⏱ Layover at ${p.from}: ${durText(layMs)}`);
+          }
+          lines.push(`Leg ${i + 1}: ${p.from} ${c4AirportTime(p.dep, p.from)} → ${p.to} ${c4AirportTime(p.arr, p.to)} (${durText(p.durMins * 60000)})`);
+        }
+        const totDur = parsed.at(-1).arr - parsed[0].dep;
+        const totMi = parsed.reduce((s, x) => s + x.distMi, 0);
+        if (parsed.length > 1) lines.push(`Total: ${parsed.map(x => x.from).concat(parsed.at(-1).to).join(' → ')} · ${durText(totDur)} (${totMi} mi)`);
+        $('mfSummary').innerHTML = lines.map(esc).join('<br>');
+      } else {
+        $('mfSummary').innerHTML = `<span style="color:var(--amber)">${esc(issues[0] || 'Enter exact real departure and arrival times.')}</span>`;
+      }
+    };
+
+    legs.forEach((_, i) => {
+      $(`mfTo_${i}`).onchange = () => {
+        saveDomToLegs();
+        // Auto-chain next leg's origin airport to this leg's destination!
+        if (i + 1 < legs.length) {
+          legs[i + 1].from = legs[i].to;
+          if ($(`mfFrom_${i + 1}`)) $(`mfFrom_${i + 1}`).value = legs[i].to;
+        }
+        syncSummary();
+      };
+      $(`mfFrom_${i}`).onchange = syncSummary;
+      $(`mfDepD_${i}`).onchange = syncSummary;
+      $(`mfDepT_${i}`).onchange = syncSummary;
+      $(`mfArrD_${i}`).onchange = () => {
+        saveDomToLegs();
+        if (i + 1 < legs.length && !legs[i + 1].depT) {
+          legs[i + 1].depD = legs[i].arrD;
+          legs[i + 1].arrD = legs[i].arrD;
+          if ($(`mfDepD_${i + 1}`)) $(`mfDepD_${i + 1}`).value = legs[i].arrD;
+          if ($(`mfArrD_${i + 1}`)) $(`mfArrD_${i + 1}`).value = legs[i].arrD;
+        }
+        syncSummary();
+      };
+      $(`mfArrT_${i}`).onchange = syncSummary;
+      $(`mfNum_${i}`).oninput = () => {
+        const p = c4ParseFlightCode($(`mfNum_${i}`).value);
+        if (p.airline && !$(`mfAir_${i}`).value.trim()) $(`mfAir_${i}`).value = p.airline;
+        syncSummary();
+      };
+      $(`mfAir_${i}`).oninput = syncSummary;
+    });
+
+    d.querySelectorAll('[data-rmleg]').forEach(btn => {
+      btn.onclick = () => {
+        saveDomToLegs();
+        const rmIdx = +btn.dataset.rmleg;
+        legs.splice(rmIdx, 1);
+        if (rmIdx < legs.length && rmIdx > 0) legs[rmIdx].from = legs[rmIdx - 1].to;
+        renderDialog();
+      };
+    });
+
+    if ($('mfAddLeg')) {
+      $('mfAddLeg').onclick = () => {
+        saveDomToLegs();
+        const prev = legs[legs.length - 1];
+        const nextFrom = prev.to;
+        const fallbackDst = (flightDestFilter && flightDestFilter !== nextFrom) ? flightDestFilter : (nextFrom === 'LAX' ? 'SFO' : nextFrom === 'DEN' ? 'BOI' : 'LAX');
+        legs.push({
+          from: nextFrom,
+          to: fallbackDst,
+          fltNum: '',
+          airline: '',
+          depD: prev.arrD || c4AirportDateStr(now, nextFrom),
+          depT: '',
+          arrD: prev.arrD || c4AirportDateStr(now, fallbackDst),
+          arrT: ''
+        });
+        renderDialog();
+      };
+    }
+
+    $('mfCancel').onclick = () => d.close();
+    $('mfBook').onclick = () => {
+      saveDomToLegs();
+      const { parsed, issues } = evaluateLegs();
+      if (issues.length) { window.alert(issues[0]); return; }
+      const price = Math.round(Number($('mfPrice').value) || 0);
+      if (price <= 0) { window.alert('Enter the exact real ticket price in USD.'); return; }
+      const first = parsed[0], last = parsed.at(-1);
+      const totDist = parsed.reduce((s, x) => s + x.distMi, 0);
+      const totDur = Math.round((last.arr - first.dep) / 60000);
+      const fltNums = parsed.map(x => x.fltNum).join(' + ');
+      const airlines = [...new Set(parsed.map(x => x.airline))].join(' / ');
+      d.close();
+      bookFlight({
+        id: `real:${parsed.map(x => x.fltNum).join('_')}:${first.dep}`,
+        fltNum: fltNums,
+        airline: airlines,
+        carrierCode: first.carrierCode,
+        from: first.from, to: last.to,
+        fromName: first.fromName, toName: last.toName,
+        fromLL: first.fromLL, toLL: last.toLL,
+        dep: first.dep, schedDep: first.dep, arr: last.arr,
+        durMins: totDur, distMi: totDist,
+        price, delayMins: 0,
+        legs: parsed,
+        source: parsed.length > 1 ? `Verified Connecting (${parsed.length} legs)` : 'Verified Real Flight'
+      });
+    };
+
     syncSummary();
   };
-  syncSummary();
 
-  $('mfCancel').onclick = () => d.close();
-  $('mfBook').onclick = () => {
-    const fc = $('mfFrom').value, tc = $('mfTo').value;
-    if (fc === tc) { window.alert('Origin and destination airports must be different.'); return; }
-    const orig = C4_AIRPORT_MAP[fc], dest = C4_AIRPORT_MAP[tc];
-    const dMs = c4LocalDateTimeToMs($('mfDepD').value, $('mfDepT').value, fc);
-    const aMs = c4LocalDateTimeToMs($('mfArrD').value, $('mfArrT').value, tc);
-    const price = Math.round(Number($('mfPrice').value) || 0);
-    const fltNum = ($('mfNum').value || '').trim().toUpperCase() || `${fc}-${tc}`;
-    const airline = ($('mfAir').value || '').trim() || c4ParseFlightCode(fltNum).airline || 'Commercial Airline';
-    if (!Number.isFinite(dMs) || !Number.isFinite(aMs) || aMs <= dMs) {
-      window.alert('Arrival time must be after departure time (check date if overnight).'); return;
-    }
-    if (dMs < c4Now() + 10 * 60000) {
-      window.alert('Departure must be at least 10 minutes in the future.'); return;
-    }
-    if (price <= 0) { window.alert('Enter the real ticket price in USD.'); return; }
-    d.close();
-    bookFlight({
-      id: `real:${fltNum}:${dMs}`,
-      fltNum, airline, carrierCode: c4ParseFlightCode(fltNum).carrierIata,
-      from: fc, to: tc,
-      fromName: orig.n, toName: dest.n,
-      fromLL: orig.ll, toLL: dest.ll,
-      dep: dMs, schedDep: dMs, arr: aMs,
-      durMins: Math.round((aMs - dMs) / 60000),
-      distMi: Math.round(miles(orig.ll, dest.ll)),
-      price, delayMins: 0,
-      source: 'Verified Real Flight'
-    });
-  };
+  renderDialog();
   if (!d.open) d.showModal();
 }
 
@@ -848,35 +991,52 @@ Enter the real one-way rental drop-off fee ($ USD, or 0 if already included / no
   const totalCost = usePrice + tax + dropFee;
   if (MY.budget < totalCost) { window.alert(`Not enough budget! Flight + fees = $${totalCost} (you have $${MY.budget}).`); return; }
 
+  const legs = Array.isArray(flt.legs) && flt.legs.length
+    ? flt.legs
+    : [{ fltNum: flt.fltNum, airline: flt.airline, from: flt.from, to: flt.to, fromName: flt.fromName, toName: flt.toName, fromLL: flt.fromLL, toLL: flt.toLL, dep: flt.dep, arr: flt.arr, durMins: flt.durMins, distMi: flt.distMi }];
+  const routeStr = legs.map(l => l.from).concat(legs.at(-1).to).join(' → ');
+  const stops = legs.slice(0, -1).map(l => l.to);
   const depLocal = c4AirportTime(flt.dep, flt.from), arrLocal = c4AirportTime(flt.arr, flt.to);
+  const stopsDesc = stops.length ? ` (via ${stops.join(', ')})` : '';
   if (tax > 0) {
-    const ans = window.prompt(`Claim Immediately, But… surcharge (+$${tax})!\n${flt.airline} ${flt.fltNum} (${flt.from} → ${flt.to})\n${depLocal} → ${arrLocal}\nType the exact 3-letter destination airport code (${flt.to}) to confirm (total $${totalCost}):`);
+    const ans = window.prompt(`Claim Immediately, But… surcharge (+$${tax})!\n${flt.airline} ${flt.fltNum} (${routeStr})\n${depLocal} → ${arrLocal}\nType the exact 3-letter final destination airport code (${flt.to}) to confirm (total $${totalCost}):`);
     if (!ans || ans.trim().toUpperCase() !== flt.to) { window.alert('Booking cancelled — airport code did not match.'); return; }
   } else {
     const extraNote = dropFee ? ` (includes $${dropFee} one-way rental car drop-off)` : (MY.rental ? ' (returns rental car at airport)' : '');
-    if (!window.confirm(`Book ${flt.airline} ${flt.fltNum} (${flt.from} → ${flt.to})\nDeparts ${depLocal} → Arrives ${arrLocal}\nTotal: $${totalCost}${extraNote}?`)) return;
+    if (!window.confirm(`Book ${flt.airline} ${flt.fltNum} (${routeStr})\nDeparts ${depLocal} → Arrives ${arrLocal}\nTotal: $${totalCost}${extraNote}?`)) return;
   }
 
-  // Smooth great-circle curved flight arc with 24 waypoints
-  const t0 = c4Now(), a = flt.fromLL, b = flt.toLL, pts = [{ ll: roundLL(a), t: t0 }];
-  const steps = 24;
-  for (let i = 0; i <= steps; i++) {
-    const f = i / steps;
-    const arch = Math.sin(f * Math.PI) * Math.min(3.2, flt.distMi / 450);
-    const ll = [+(a[0] + (b[0] - a[0]) * f + arch).toFixed(5), +(a[1] + (b[1] - a[1]) * f).toFixed(5)];
-    pts.push({ ll, t: Math.round(flt.dep + (flt.arr - flt.dep) * f) });
+  // Smooth multi-leg great-circle curved flight arcs + layover holds at connecting hubs
+  const t0 = c4Now();
+  const pts = [{ ll: roundLL(legs[0].fromLL), t: t0 }];
+  const stepsPerLeg = legs.length > 1 ? 16 : 24;
+  for (let k = 0; k < legs.length; k++) {
+    const lg = legs[k], a = lg.fromLL, b = lg.toLL;
+    if (k > 0) pts.push({ ll: roundLL(a), t: lg.dep }); // layover hold at connecting airport
+    for (let i = 0; i <= stepsPerLeg; i++) {
+      const f = i / stepsPerLeg;
+      const arch = Math.sin(f * Math.PI) * Math.min(3.2, (lg.distMi || 400) / 450);
+      const ll = [+(a[0] + (b[0] - a[0]) * f + arch).toFixed(5), +(a[1] + (b[1] - a[1]) * f).toFixed(5)];
+      pts.push({ ll, t: Math.round(lg.dep + (lg.arr - lg.dep) * f) });
+    }
   }
+  const compactLegs = legs.map(l => ({
+    fltNum: l.fltNum, airline: l.airline, from: l.from, to: l.to,
+    fromLL: roundLL(l.fromLL), toLL: roundLL(l.toLL),
+    dep: l.dep, arr: l.arr, distMi: l.distMi
+  }));
   mutateMy(m => {
     m.budget -= totalCost; m.spent += totalCost;
     m.nextFlightTax = 0;
     m.rental = null; // rental returned at airport before flying
-    m.flightsTaken = (m.flightsTaken || 0) + 1;
+    m.flightsTaken = (m.flightsTaken || 0) + legs.length;
     m.trip = {
       kind: 'flight', id: flt.id, fltNum: flt.fltNum, airline: flt.airline,
-      from: flt.from, to: flt.to, label: `${flt.to} (${flt.toName})`,
+      from: flt.from, to: flt.to, routeStr, stops, legs: compactLegs,
+      label: `${flt.to} (${flt.toName})`,
       dep: flt.dep, arr: flt.arr, cost: totalCost, distMi: flt.distMi, path: pts
     };
-  }, `${actorLabel()} booked ${flt.airline} ${flt.fltNum} (${flt.from} → ${flt.to}) for $${totalCost}${tax ? ' (incl. +$150 surcharge)' : ''} · ${depLocal} → ${arrLocal}.`);
+  }, `${actorLabel()} booked ${stops.length ? 'connecting flight ' : ''}${flt.airline} ${flt.fltNum} (${routeStr}) for $${totalCost}${tax ? ' (incl. +$150 surcharge)' : ''} · ${depLocal} → ${arrLocal}${stopsDesc}.`);
 }
 
 // Verified Western Amtrak Booking Dialog (ZERO estimated schedules or fares!)
@@ -1623,11 +1783,21 @@ function updateMapVisuals() {
   if (!META) { teamDots.R.remove(); teamDots.Y.remove(); return; }
   updateMapDots();
 
-  // Draw active trips for both teams
+  // Draw active trips for both teams (including connecting flight layover hubs)
   for (const doc of [MY, OPP]) {
     if (!doc?.trip?.path?.length) continue;
     const col = TEAM_COL(doc.team), isFlt = doc.trip.kind === 'flight';
     L.polyline(doc.trip.path.map(x => x.ll), { color: col, weight: isFlt ? 3 : 4, dashArray: isFlt ? '7 6' : null, opacity: 0.9, interactive: false }).addTo(dynamicLayer);
+    if (isFlt && Array.isArray(doc.trip.legs) && doc.trip.legs.length > 1) {
+      for (let i = 0; i < doc.trip.legs.length - 1; i++) {
+        const lg = doc.trip.legs[i], nxt = doc.trip.legs[i + 1];
+        if (lg?.toLL) {
+          L.circleMarker(lg.toLL, { radius: 5.5, color: col, weight: 2, fillColor: '#fef08a', fillOpacity: 1 })
+            .bindTooltip(`⏱ Connection at <b>${esc(lg.to)}</b> (${durText(Math.max(0, nxt.dep - lg.arr))} layover)`)
+            .addTo(dynamicLayer);
+        }
+      }
+    }
   }
 
   // Draw my active challenge venue pin
@@ -1794,16 +1964,40 @@ function render(force) {
     }
   }
 
-  // Active Trip Banner
+  // Active Trip Banner (supports nonstop & multi-leg connecting flights with live layover status)
   if (MY.trip) {
     const rem = Math.max(0, MY.trip.arr - now);
     const kindIcon = MY.trip.kind === 'flight' ? '✈️' : MY.trip.kind === 'amtrak' ? '🚆' : MY.trip.kind === 'uber' ? '🚕' : MY.trip.kind === 'rental' ? '🚙' : MY.trip.kind === 'meal' ? '🍽️' : '🚶';
     const isRealFlt = MY.trip.kind === 'flight' && MY.trip.fltNum && MY.trip.fltNum !== 'EST';
+    const legs = Array.isArray(MY.trip.legs) && MY.trip.legs.length > 1 ? MY.trip.legs : null;
+    let activeLeg = null, layoverInfo = '', legLine = '';
+    if (legs) {
+      for (let i = 0; i < legs.length; i++) {
+        const lg = legs[i];
+        if (now < lg.dep) {
+          activeLeg = lg;
+          layoverInfo = i > 0
+            ? `⏱ Layover at <b>${esc(lg.from)}</b> · Leg ${i + 1}/${legs.length} (${esc(lg.fltNum)}) departs ${c4AirportTime(lg.dep, lg.from)} (${durText(lg.dep - now)})`
+            : `Boarding Leg 1/${legs.length} (${esc(lg.fltNum)}) · Dep ${c4AirportTime(lg.dep, lg.from)}`;
+          break;
+        }
+        if (now >= lg.dep && now <= lg.arr) {
+          activeLeg = lg;
+          legLine = `In flight — Leg ${i + 1}/${legs.length}: ${esc(lg.fltNum)} (${lg.from} → ${lg.to}, arr ${c4AirportTime(lg.arr, lg.to)})`;
+          break;
+        }
+      }
+      if (!activeLeg) activeLeg = legs.at(-1);
+    }
+    const trackFlt = activeLeg ? activeLeg.fltNum : MY.trip.fltNum;
+    const trackFrom = activeLeg ? activeLeg.from : MY.trip.from;
+    const trackTo = activeLeg ? activeLeg.to : MY.trip.to;
     const depTxt = MY.trip.kind === 'flight' ? c4AirportTime(MY.trip.dep, MY.trip.from) : c4Time(MY.trip.dep);
     const arrTxt = MY.trip.kind === 'flight' ? c4AirportTime(MY.trip.arr, MY.trip.to) : c4Time(MY.trip.arr);
-    h += `<div class="alert" style="border-color:var(--teal)"><b>${kindIcon} ${isRealFlt ? esc(MY.trip.fltNum) + ' · ' : ''}In Transit → ${esc(MY.trip.label)}</b><br>
-      <span class="mono">${now < MY.trip.dep ? `Boarding · Dep ${depTxt} · ` : ''}Arr ${arrTxt} (${durText(rem)} left)</span>
-      ${isRealFlt ? `<div class="q" style="margin:6px 0 0;font-size:12px"><a href="${c4FlightAwareUrl(MY.trip.fltNum, MY.trip.from, MY.trip.to)}" target="_blank" rel="noopener">FlightAware ↗</a><a href="${c4FlightRadarUrl(MY.trip.fltNum, MY.trip.from)}" target="_blank" rel="noopener">FlightRadar24 ↗</a><button data-do="tracknow" data-v="${esc(MY.trip.fltNum)}" style="padding:2px 7px;font-size:11px">Live Radar</button></div>` : ''}
+    h += `<div class="alert" style="border-color:var(--teal)"><b>${kindIcon} ${MY.trip.routeStr ? esc(MY.trip.routeStr) + ' · ' : (isRealFlt ? esc(MY.trip.fltNum) + ' · ' : '')}In Transit → ${esc(MY.trip.label)}</b><br>
+      ${layoverInfo ? `<span class="mono" style="color:var(--amber)">${layoverInfo}</span><br>` : legLine ? `<span class="mono">${legLine}</span><br>` : ''}
+      <span class="mono">${!legs && now < MY.trip.dep ? `Boarding · Dep ${depTxt} · ` : ''}Final Arr ${arrTxt} (${durText(rem)} left)</span>
+      ${isRealFlt ? `<div class="q" style="margin:6px 0 0;font-size:12px"><a href="${c4FlightAwareUrl(trackFlt, trackFrom, trackTo)}" target="_blank" rel="noopener">FlightAware (${esc(trackFlt)}) ↗</a><a href="${c4FlightRadarUrl(trackFlt, trackFrom)}" target="_blank" rel="noopener">FlightRadar24 ↗</a><button data-do="tracknow" data-v="${esc(trackFlt)}" style="padding:2px 7px;font-size:11px">Live Radar</button></div>` : ''}
     </div>`;
   }
 
@@ -1860,11 +2054,14 @@ function render(force) {
       </div>`;
   } else if (uiTab === 'flights') {
     const atOrigin = myAp.ap.c === flightOrigin && myAp.d <= 3.2;
-    const fKey = `${flightOrigin}|${flightDestFilter}|${Math.floor(now / 900000)}|${c4HasLiveApi() ? 1 : 0}`;
-    if (!flightCache || flightCache.key !== fKey) {
-      flightCache = { key: fKey, res: null };
-      c4FetchFlights(flightOrigin, flightDestFilter, now, c4TT()).then(res => {
-        if (flightCache?.key === fKey) { flightCache.res = res; render(); }
+    const fKeyBase = `${flightOrigin}|${flightDestFilter}|${allUsAirportsScope ? 1 : 0}|${c4HasLiveApi() ? 1 : 0}`;
+    const cacheMaxAge = flightCache?.res?.flights?.length ? 900000 : 60000;
+    const cacheFresh = flightCache && flightCache.base === fKeyBase && (Date.now() - flightCache.fetchedAt < cacheMaxAge);
+    if (!cacheFresh) {
+      const reqToken = `${fKeyBase}|${Date.now()}`;
+      flightCache = { base: fKeyBase, token: reqToken, fetchedAt: Date.now(), res: null };
+      c4FetchFlights(flightOrigin, flightDestFilter, now, c4TT(), allUsAirportsScope).then(res => {
+        if (flightCache?.token === reqToken) { flightCache.res = res; flightCache.fetchedAt = Date.now(); render(); }
       });
     }
     const westCount = C4_AIRPORTS.filter(a => a.west).length;
@@ -1927,7 +2124,7 @@ function render(force) {
         </div>
       </div>
       <div class="q" style="margin-bottom:8px;font-size:12px">
-        <a href="${c4GoogleFlightsUrl(flightOrigin, flightDestFilter || (flightOrigin === 'ORD' ? 'LAX' : 'DEN'), now)}" target="_blank" rel="noopener">Google Flights ↗</a>
+        <a href="${c4GoogleFlightsUrl(flightOrigin, flightDestFilter || (flightOrigin === 'ORD' ? 'LAX' : 'DEN'), now, true)}" target="_blank" rel="noopener">Google Flights (All / Stops) ↗</a>
         <a href="${c4FlightAwareUrl('', flightOrigin, flightDestFilter)}" target="_blank" rel="noopener">FlightAware ↗</a>
         <a href="${c4FlightRadarUrl('', flightOrigin)}" target="_blank" rel="noopener">FlightRadar24 ↗</a>
         ${!atOrigin && C4_AIRPORT_MAP[flightOrigin] ? `<button data-do="driveto" data-ll="${C4_AIRPORT_MAP[flightOrigin].ll.join(',')}" data-lbl="${esc(C4_AIRPORT_MAP[flightOrigin].n)}" style="padding:2px 7px;font-size:11px">Drive/Uber to ${flightOrigin}</button>` : '<span class="mut" style="color:var(--teal)">✓ At airport</span>'}
@@ -2039,7 +2236,7 @@ $('panel').onclick = e => {
   if (act === 'refreshamtk') { refreshLiveAmtrak().then(() => render(true)); return; }
   if (act === 'dismisslimit') { c4ClearApiAlert(v); return render(true); }
   if (act === 'apiconfig') return openApiSettingsDialog();
-  if (act === 'togglescope') { allUsAirportsScope = !allUsAirportsScope; renderAirportsLayer(); return render(true); }
+  if (act === 'togglescope') { allUsAirportsScope = !allUsAirportsScope; flightCache = null; renderAirportsLayer(); return render(true); }
   if (act === 'trackbtn') return runFlightTracker($('c4TrackIn')?.value);
   if (act === 'tracknow') { uiTab = 'flights'; return runFlightTracker(v); }
   if (act === 'cleartrack') { trackState = null; trackQuery = ''; return render(true); }

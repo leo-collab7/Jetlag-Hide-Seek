@@ -1,3 +1,17 @@
+> **Unofficial Fan App:** *Jet-lag online* is a free, open-source, community-made fan project inspired by *Jet Lag: The Game*. It is not affiliated with, endorsed by, or sponsored by *Jet Lag: The Game*, Wendover Productions, or Nebula.
+
+## v68 — Upfront Unofficial Fan App Label
+* Added a prominent **UNOFFICIAL FAN APP** notice banner at the top of the Lobby (`index.html`), **UNOFFICIAL** badges in the headers of all game screens (`index.html`, `hider.html`, `seeker.html`, `connect4.html`), and an upfront disclaimer at the top of `README.md`.
+
+## v67 — Fixed Live Flights ("No Live Flights" Bug) + Connecting Flights in Manual Entry (Connect 4)
+* **Fixed Live Flights Returning 0 Results (`js/c4-data.js`):**
+  * **AviationStack Timezone Bug Fixed (`_parseAvstackTimeToMs`):** AviationStack puts airport local wall-clock time in `departure.scheduled` / `arrival.scheduled` with a misleading `+00:00` suffix. Previously `Date.parse()` treated US departures as UTC (5–8 hours in the past, and westward arrivals as negative durations), filtering out 100% of upcoming US flights. Now stripped and converted using the exact airport IANA timezone (`departure.timezone` / `arrival.timezone`).
+  * **Upcoming Scheduled Query & Codeshare Dedup:** Switched AviationStack to `flight_status=scheduled&limit=100` (with automatic fallback for specific pairs) and replaced the blind codeshare drop (which hid ~40% of US regional flights like United Express / American Eagle / Delta Connection) with smart operating-flight deduplication that keeps mainline flight numbers.
+  * **Local CORS Proxy Launcher (`serve_c4.py`):** Added a zero-dependency Python 3 server (`python3 serve_c4.py`) that auto-unlocks **Bright Data SERP** live Google Flights prices and **AviationStack** on same-origin `/api/brightdata` & `/api/aviationstack` with zero browser CORS blocks. Without `serve_c4.py`, direct browser mode skips the CORS-blocked Bright Data call cleanly and loads AviationStack immediately.
+  * **Smarter Flight Cache:** Empty/error responses are no longer locked into the 15-minute cache.
+* **Connecting Flights in Manual Entry (`js/c4-game.js`):**
+  * Upgraded **+ Book Real Flight** to support **1 to 4 legs** (`+ Add Connecting Leg`, e.g. `ORD → DEN → BOI`) on a single real ticket price, auto-chaining each leg's origin to the previous leg's destination, validating layover times (min 15 min) across timezones, linking directly to Google Flights with stops enabled, drawing multi-leg flight arcs + layover hub pins on the map, and showing live **On Layover** / **Leg X/Y** status in the Active Trip banner.
+
 ## v66 — Zero Estimated Schedules, Prices, or Drive Times + Live API Quota Alerts (Connect 4)
 * **Zero Estimates Anywhere:** Completely deleted all formula-estimated flight schedules (`c4EstimatedFlights`, `EST` placeholders), estimated flight durations (`c4EstimateBlockMins`), estimated walk-up flight fares (`c4EstimateWalkupFare`), free-flow OSRM drive-time suggestions, and interval-based Amtrak timetables/fares (`C4_AMTRAK_CORRIDORS`, `farePerMi`).
 * **Pre-Configured Live APIs:** Wired up **TomTom Routing API** (live traffic driving & pedestrian routing), **Bright Data SERP API** (Google Flights JSON extraction), and **AviationStack** (HTTPS live departures & flight # tracker), plus live **Amtraker** station timetables and blank verified manual booking dialogs whenever a feed omits prices or times.

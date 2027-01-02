@@ -861,11 +861,11 @@ function c4AirportDateStr(ms, code) {
   try { return new Date(ms).toLocaleDateString('en-CA', { timeZone: tz }); }
   catch { return new Date(ms).toISOString().slice(0, 10); }
 }
-function c4LocalDateTimeToMs(dateStr, timeStr, airportCode) {
+function c4LocalDateTimeToMs(dateStr, timeStr, airportCode, tzOverride) {
   const mD = String(dateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
   const mT = String(timeStr || '').match(/^(\d{1,2}):(\d{2})$/);
   if (!mD || !mT) return NaN;
-  const tz = c4AirportTz(airportCode);
+  const tz = (tzOverride && typeof tzOverride === 'string' && tzOverride.includes('/')) ? tzOverride : c4AirportTz(airportCode);
   const wallUtc = Date.UTC(+mD[1], +mD[2] - 1, +mD[3], +mT[1], +mT[2], 0, 0);
   const off1 = tzOffsetMins(tz, wallUtc) * 60000;
   let est = wallUtc - off1;
@@ -920,9 +920,12 @@ function c4ParseFlightCode(raw) {
   return { iata: clean, icao: clean, carrierIata: '', carrierIcao: '', num: '', airline: '' };
 }
 
-function c4GoogleFlightsUrl(fromCode, toCode, ms) {
+function c4GoogleFlightsUrl(fromCode, toCode, ms, allowStops) {
   const d = c4AirportDateStr(ms || utcNow(), fromCode);
-  return `https://www.google.com/travel/flights?q=${encodeURIComponent(`One way nonstop flights from ${fromCode} to ${toCode} on ${d}`)}`;
+  const q = allowStops
+    ? `One way flights from ${fromCode} to ${toCode} on ${d}`
+    : `One way nonstop flights from ${fromCode} to ${toCode} on ${d}`;
+  return `https://www.google.com/travel/flights?q=${encodeURIComponent(q)}`;
 }
 function c4FlightAwareUrl(fltNum, fromCode, toCode) {
   if (fltNum) {
@@ -1059,12 +1062,40 @@ function _parseIsoDurMins(iso) {
   return m ? (+(m[1] || 0)) * 60 + (+(m[2] || 0)) : 0;
 }
 
-function _parseApiTimeToMs(str, airportCode) {
+// Local CORS proxy auto-detection (activated automatically when served via `python3 serve_c4.py`)
+let _c4LocalProxyPromise = null;
+let _c4HasLocalProxy = false;
+function c4DetectLocalProxy() {
+  if (_c4LocalProxyPromise) return _c4LocalProxyPromise;
+  if (typeof location === 'undefined' || (location.protocol !== 'http:' && location.protocol !== 'https:')) {
+    _c4LocalProxyPromise = Promise.resolve(false);
+    return _c4LocalProxyPromise;
+  }
+  _c4LocalProxyPromise = fetchTimeout('/api/health', { cache: 'no-store' }, 1200)
+    .then(r => r.ok ? r.json() : null)
+    .then(j => { _c4HasLocalProxy = !!(j && j.ok && j.proxy === 'c4-local'); return _c4HasLocalProxy; })
+    .catch(() => { _c4HasLocalProxy = false; return false; });
+  return _c4LocalProxyPromise;
+}
+if (typeof window !== 'undefined') c4DetectLocalProxy();
+
+function _parseApiTimeToMs(str, airportCode, tzOverride) {
   if (!str) return NaN;
   const s = String(str).trim();
   if (/[Zz]$|[+-]\d{2}:?\d{2}$/.test(s)) return Date.parse(s.replace(' ', 'T'));
   const m = s.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/);
-  if (m) return c4LocalDateTimeToMs(m[1], m[2], airportCode);
+  if (m) return c4LocalDateTimeToMs(m[1], m[2], airportCode, tzOverride);
+  return Date.parse(s);
+}
+
+// AviationStack ALWAYS puts airport local wall-clock time in departure/arrival timestamps
+// while appending a fake "+00:00" offset (e.g. "2027-01-02T14:30:00+00:00" for 2:30 PM CST).
+// Strip the fake offset and convert strictly using the airport's real IANA timezone!
+function _parseAvstackTimeToMs(str, airportCode, apiTz) {
+  if (!str) return NaN;
+  const s = String(str).trim();
+  const m = s.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/);
+  if (m) return c4LocalDateTimeToMs(m[1], m[2], airportCode, apiTz);
   return Date.parse(s);
 }
 
@@ -1077,6 +1108,34 @@ function _parseClockOnDate(timeTxt, dateStr, airportCode) {
   if (ap === 'PM' && hh < 12) hh += 12;
   if (ap === 'AM' && hh === 12) hh = 0;
   return c4LocalDateTimeToMs(dateStr, `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`, airportCode);
+}
+
+// Fetch AviationStack via local proxy (if serve_c4.py is running) or direct HTTPS with HTTP fallback
+async function _fetchAvstackFlights(queryParams) {
+  await c4DetectLocalProxy();
+  if (_c4HasLocalProxy) {
+    const r = await fetchTimeout(`/api/aviationstack?${queryParams}`, {}, 10000);
+    const j = await r.json().catch(() => null);
+    return { r, j };
+  }
+  const httpsUrl = `https://api.aviationstack.com/v1/flights?${queryParams}`;
+  try {
+    const r = await fetchTimeout(httpsUrl, {}, 9000);
+    const j = await r.json().catch(() => null);
+    if (j?.error?.code === 'https_access_restricted' && typeof location !== 'undefined' && location.protocol !== 'https:') {
+      const r2 = await fetchTimeout(`http://api.aviationstack.com/v1/flights?${queryParams}`, {}, 9000);
+      const j2 = await r2.json().catch(() => null);
+      return { r: r2, j: j2 };
+    }
+    return { r, j };
+  } catch (e) {
+    if (typeof location !== 'undefined' && location.protocol !== 'https:') {
+      const r2 = await fetchTimeout(`http://api.aviationstack.com/v1/flights?${queryParams}`, {}, 9000);
+      const j2 = await r2.json().catch(() => null);
+      return { r: r2, j: j2 };
+    }
+    throw e;
+  }
 }
 
 // Parse Bright Data SERP JSON payload for Google Flights (strictly real extracted records, ZERO invented fields)
@@ -1093,19 +1152,20 @@ function _extractBrightDataFlights(payload, fromCode, toCode, dt, fromMs) {
     obj = obj.body;
   }
   const candidates = [];
-  const collect = (node) => {
-    if (!node || typeof node !== 'object') return;
+  const collect = (node, depth = 0) => {
+    if (!node || typeof node !== 'object' || depth > 6) return;
     if (Array.isArray(node)) {
       for (const item of node) {
-        if (item && typeof item === 'object' && (item.flights || item.price || item.departure_airport || item.departure_time || item.airline)) {
+        if (item && typeof item === 'object' && (item.flights || item.price || item.departure_airport || item.departure_time || item.airline || item.departure)) {
           candidates.push(item);
         }
-        collect(item);
+        collect(item, depth + 1);
       }
       return;
     }
-    for (const k of ['best_flights', 'other_flights', 'flights', 'flight_results', 'results', 'items']) {
-      if (Array.isArray(node[k])) collect(node[k]);
+    for (const k of ['best_flights', 'other_flights', 'flights', 'flight_results', 'results', 'items', 'organic', 'travel', 'flights_results']) {
+      if (Array.isArray(node[k])) collect(node[k], depth + 1);
+      else if (node[k] && typeof node[k] === 'object') collect(node[k], depth + 1);
     }
   };
   collect(obj);
@@ -1114,17 +1174,17 @@ function _extractBrightDataFlights(payload, fromCode, toCode, dt, fromMs) {
   for (const item of candidates) {
     const seg = Array.isArray(item.flights) ? (item.flights.length === 1 ? item.flights[0] : null) : item;
     if (!seg) continue;
-    const rawPrice = item.price ?? seg.price;
+    const rawPrice = item.price ?? seg.price ?? item.total_price;
     const priceNum = typeof rawPrice === 'number' ? Math.round(rawPrice) : Number(String(rawPrice || '').replace(/[^0-9.]/g, ''));
-    const depRaw = seg.departure_airport?.time || seg.departure_time || seg.dep_time || '';
-    const arrRaw = seg.arrival_airport?.time || seg.arrival_time || seg.arr_time || '';
+    const depRaw = seg.departure_airport?.time || seg.departure_time || seg.dep_time || seg.departure?.time || '';
+    const arrRaw = seg.arrival_airport?.time || seg.arrival_time || seg.arr_time || seg.arrival?.time || '';
     let depMs = _parseApiTimeToMs(depRaw, fromCode);
     if (!Number.isFinite(depMs)) depMs = _parseClockOnDate(depRaw, dt, fromCode);
     let arrMs = _parseApiTimeToMs(arrRaw, toCode);
     if (!Number.isFinite(arrMs)) arrMs = _parseClockOnDate(arrRaw, dt, toCode);
     if (!Number.isFinite(depMs) || !Number.isFinite(arrMs)) continue;
     if (arrMs <= depMs) arrMs += 86400000;
-    if (depMs < fromMs + 15 * 60000) continue;
+    if (depMs < fromMs - 5 * 60000) continue;
     const fltNum = String(seg.flight_number || seg.flight_iata || '').replace(/\s+/g, '').toUpperCase();
     const airline = String(seg.airline || seg.airline_name || (fltNum ? c4ParseFlightCode(fltNum).airline : '') || 'Airline').trim();
     const durMins = Math.max(20, Math.round((arrMs - depMs) / 60000));
@@ -1149,60 +1209,125 @@ function _extractBrightDataFlights(payload, fromCode, toCode, dt, fromMs) {
   return out;
 }
 
+const _MAINLINE_CARRIERS = new Set(['UA', 'AA', 'DL', 'WN', 'AS', 'B6', 'NK', 'F9', 'G4', 'SY', 'HA', 'MX', 'XP']);
+
+function _parseAvstackRecords(rows, orig, fromCode, toFilter, fromMs, allUsScope) {
+  const byFlight = new Map();
+  for (const f of (rows || [])) {
+    const dstCode = (f.arrival?.iata || '').toUpperCase();
+    const dst = C4_AIRPORT_MAP[dstCode];
+    if (!dst || dst.c === fromCode) continue;
+    if (toFilter && dst.c !== toFilter) continue;
+    const depTz = f.departure?.timezone || orig.tz;
+    const arrTz = f.arrival?.timezone || dst.tz;
+    const depMs = _parseAvstackTimeToMs(f.departure?.estimated || f.departure?.scheduled, fromCode, depTz);
+    const schedMs = _parseAvstackTimeToMs(f.departure?.scheduled, fromCode, depTz);
+    let arrMs = _parseAvstackTimeToMs(f.arrival?.estimated || f.arrival?.scheduled, dstCode, arrTz);
+    if (!Number.isFinite(depMs) || !Number.isFinite(arrMs)) continue;
+    if (arrMs <= depMs && (arrMs + 86400000 - depMs) <= 16 * 3600000) arrMs += 86400000;
+    if (arrMs <= depMs) continue;
+    if (depMs < fromMs - 5 * 60000) continue;
+
+    const fltNum = (f.flight?.iata || ((f.airline?.iata || '') + (f.flight?.number || ''))).replace(/\s+/g, '').toUpperCase();
+    if (!fltNum) continue;
+    const cCode = (f.airline?.iata || fltNum.slice(0, 2)).toUpperCase();
+    const opCode = (f.flight?.codeshared?.flight_iata || fltNum).replace(/\s+/g, '').toUpperCase();
+    const dedupKey = `${opCode}|${Math.round(depMs / 180000)}|${dst.c}`;
+    const isCodeshare = !!f.flight?.codeshared;
+    const isMainline = _MAINLINE_CARRIERS.has(cCode);
+    const rank = (isMainline ? 2 : 0) + (isCodeshare ? 0 : 1);
+
+    const rec = {
+      id: `as:${fltNum}:${depMs}`,
+      fltNum,
+      airline: f.airline?.name || C4_CARRIER_INFO[cCode]?.name || cCode,
+      carrierCode: cCode,
+      from: fromCode, to: dst.c,
+      fromName: orig.n, toName: dst.n,
+      fromLL: orig.ll, toLL: dst.ll,
+      dep: depMs, schedDep: Number.isFinite(schedMs) ? schedMs : depMs, arr: arrMs,
+      durMins: Math.max(20, Math.round((arrMs - depMs) / 60000)),
+      distMi: Math.round(miles(orig.ll, dst.ll)),
+      price: null, // NEVER fabricate ticket price!
+      delayMins: Number(f.departure?.delay) || 0,
+      gate: f.departure?.gate || '', terminal: f.departure?.terminal || '',
+      westDest: !!dst.west,
+      _rank: rank,
+      source: 'AviationStack (Live)'
+    };
+    const prev = byFlight.get(dedupKey);
+    if (!prev || rec._rank > prev._rank) byFlight.set(dedupKey, rec);
+  }
+  let out = [...byFlight.values()];
+  if (!toFilter && !allUsScope) {
+    const westOnly = out.filter(f => f.westDest);
+    if (westOnly.length) out = westOnly;
+  }
+  out.sort((a, b) => a.dep - b.dep || a.to.localeCompare(b.to));
+  return out;
+}
+
 // Primary Real-Data Flight & Price Fetcher — NEVER fabricates schedules, flight numbers, durations, or prices!
-async function c4FetchFlights(fromCode, toFilter, fromMs, ttOnly) {
+async function c4FetchFlights(fromCode, toFilter, fromMs, ttOnly, allUsScope) {
   const orig = C4_AIRPORT_MAP[fromCode];
   if (!orig) return { flights: [], mode: 'none', providerLabel: 'Invalid airport', warning: '' };
 
+  await c4DetectLocalProxy();
   const keys = c4GetApiKeys();
   const warnings = [];
   const dt = c4AirportDateStr(fromMs, fromCode);
 
-  // 1. Bright Data SERP API — Live Google Flights schedules & USD prices (when destination is selected)
+  // 1. Bright Data SERP API — Live Google Flights schedules & USD prices
+  //    Runs when destination is selected AND local proxy (`python3 serve_c4.py`) or custom proxy URL is active
+  //    (avoids stalling 11s on browser CORS preflight rejections when opened without proxy).
   if (keys.brightdataKey && toFilter && C4_AIRPORT_MAP[toFilter]) {
-    try {
-      c4CountApiReq('brightdata');
-      const endpoint = keys.brightdataProxy || 'https://ub.api.brightdata.com/request';
-      const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(`one way nonstop flights from ${fromCode} to ${toFilter} on ${dt}`)}&hl=en&gl=us&brd_json=1`;
-      const r = await fetchTimeout(endpoint, {
-        method: 'POST',
-        headers: {
-          'Authorization': 'Bearer ' + keys.brightdataKey,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          zone: keys.brightdataZone || 'serp_api1',
-          url: searchUrl,
-          format: 'json',
-          country: 'us'
-        })
-      }, 11000);
-      const brdErr = r.headers?.get('x-brd-err-code') || r.headers?.get('x-luminati-error') || '';
-      if (r.ok) {
-        const j = await r.json();
-        const liveOut = _extractBrightDataFlights(j, fromCode, toFilter, dt, fromMs);
-        if (liveOut.length) {
-          liveOut.sort((a, b) => a.dep - b.dep || (a.price || 99999) - (b.price || 99999));
-          const hasP = liveOut.some(f => f.price != null);
-          return {
-            flights: liveOut,
-            mode: hasP ? 'live_priced' : 'live_sched',
-            providerLabel: hasP ? 'Bright Data SERP (Live Flights & Prices)' : 'Bright Data SERP (Live Flights)',
-            warning: ''
-          };
-        }
-        warnings.push('Bright Data SERP returned 0 parsed nonstop flights for this pair');
-      } else {
-        const errBody = await r.text().catch(() => '');
-        if (_c4IsLimitStatus(r.status, brdErr, errBody)) {
-          c4ReportApiLimit('brightdata', 'Bright Data SERP API', brdErr || `HTTP ${r.status}`, errBody.slice(0, 140) || 'Quota/rate limit reached.');
-          warnings.push(`Bright Data SERP LIMIT REACHED (HTTP ${r.status}${brdErr ? ' ' + brdErr : ''})`);
+    const endpoint = keys.brightdataProxy || (_c4HasLocalProxy ? '/api/brightdata' : '');
+    if (endpoint) {
+      try {
+        c4CountApiReq('brightdata');
+        const searchUrl = `https://www.google.com/travel/flights?q=${encodeURIComponent(`One way nonstop flights from ${fromCode} to ${toFilter} on ${dt}`)}&hl=en&gl=us&curr=USD&brd_json=1`;
+        const r = await fetchTimeout(endpoint, {
+          method: 'POST',
+          headers: {
+            'Authorization': 'Bearer ' + keys.brightdataKey,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            zone: keys.brightdataZone || 'serp_api1',
+            url: searchUrl,
+            format: 'json',
+            country: 'us'
+          })
+        }, 16000);
+        const brdErr = r.headers?.get('x-brd-err-code') || r.headers?.get('x-luminati-error') || '';
+        if (r.ok) {
+          const j = await r.json().catch(() => null);
+          const liveOut = _extractBrightDataFlights(j, fromCode, toFilter, dt, fromMs);
+          if (liveOut.length) {
+            liveOut.sort((a, b) => a.dep - b.dep || (a.price || 99999) - (b.price || 99999));
+            const hasP = liveOut.some(f => f.price != null);
+            return {
+              flights: liveOut,
+              mode: hasP ? 'live_priced' : 'live_sched',
+              providerLabel: hasP ? 'Bright Data SERP (Live Flights & Prices)' : 'Bright Data SERP (Live Flights)',
+              warning: ''
+            };
+          }
+          warnings.push('Bright Data SERP returned 0 parsed nonstop flights for this pair');
         } else {
-          warnings.push(`Bright Data SERP HTTP ${r.status}${brdErr ? ' (' + brdErr + ')' : ''}`);
+          const errBody = await r.text().catch(() => '');
+          if (_c4IsLimitStatus(r.status, brdErr, errBody)) {
+            c4ReportApiLimit('brightdata', 'Bright Data SERP API', brdErr || `HTTP ${r.status}`, errBody.slice(0, 140) || 'Quota/rate limit reached.');
+            warnings.push(`Bright Data SERP LIMIT REACHED (HTTP ${r.status}${brdErr ? ' ' + brdErr : ''})`);
+          } else {
+            warnings.push(`Bright Data SERP HTTP ${r.status}${brdErr ? ' (' + brdErr + ')' : ''}`);
+          }
         }
+      } catch (e) {
+        warnings.push(`Bright Data SERP: ${e?.message || 'proxy request failed'}`);
       }
-    } catch (e) {
-      warnings.push(`Bright Data SERP: ${e?.message || 'CORS blocked by browser (configure proxy URL in API Keys or use Google Flights link)'}`);
+    } else {
+      warnings.push('Bright Data SERP skipped in direct browser mode (run `python3 serve_c4.py` for CORS-free live Google Flights prices)');
     }
   }
 
@@ -1226,7 +1351,7 @@ async function c4FetchFlights(fromCode, toFilter, fromMs, ttOnly) {
             const seg = f.flights[0];
             const depMs = _parseApiTimeToMs(seg.departure_airport?.time, fromCode);
             const arrMs = _parseApiTimeToMs(seg.arrival_airport?.time, toFilter);
-            if (!Number.isFinite(depMs) || !Number.isFinite(arrMs) || depMs < fromMs + 20 * 60000) continue;
+            if (!Number.isFinite(depMs) || !Number.isFinite(arrMs) || depMs < fromMs - 5 * 60000) continue;
             const fltNum = String(seg.flight_number || '').replace(/\s+/g, '');
             const durMins = Number(seg.duration) || Math.round((arrMs - depMs) / 60000);
             const pNum = Number(f.price);
@@ -1275,7 +1400,7 @@ async function c4FetchFlights(fromCode, toFilter, fromMs, ttOnly) {
           if (!seg || off.itineraries[0].segments.length > 1) continue;
           const depMs = _parseApiTimeToMs(seg.departure?.at, fromCode);
           const arrMs = _parseApiTimeToMs(seg.arrival?.at, toFilter);
-          if (!Number.isFinite(depMs) || !Number.isFinite(arrMs) || depMs < fromMs + 20 * 60000) continue;
+          if (!Number.isFinite(depMs) || !Number.isFinite(arrMs) || depMs < fromMs - 5 * 60000) continue;
           const fltNum = (seg.carrierCode || '') + (seg.number || '');
           const durMins = _parseIsoDurMins(seg.duration) || Math.max(20, Math.round((arrMs - depMs) / 60000));
           const price = Math.round(Number(off.price?.grandTotal || off.price?.total) || 0);
@@ -1305,13 +1430,12 @@ async function c4FetchFlights(fromCode, toFilter, fromMs, ttOnly) {
     } catch (e) { warnings.push('Amadeus: ' + (e?.message || 'failed')); }
   }
 
-  // 4. AviationStack — Live real flight departures & times (NEVER invents fares!)
+  // 4. AviationStack — Live real scheduled departures & airport-local timezone parsing (NEVER invents fares!)
   if (keys.avstackKey) {
     try {
       c4CountApiReq('aviationstack');
-      const u = `https://api.aviationstack.com/v1/flights?access_key=${encodeURIComponent(keys.avstackKey)}&dep_iata=${encodeURIComponent(fromCode)}${toFilter ? '&arr_iata=' + encodeURIComponent(toFilter) : ''}&limit=50`;
-      const r = await fetchTimeout(u, {}, 8000);
-      const j = await r.json().catch(() => null);
+      const baseQs = `access_key=${encodeURIComponent(keys.avstackKey)}&dep_iata=${encodeURIComponent(fromCode)}${toFilter ? '&arr_iata=' + encodeURIComponent(toFilter) : ''}&flight_status=scheduled&limit=100`;
+      const { r, j } = await _fetchAvstackFlights(baseQs);
       if (j?.error) {
         const ec = j.error.code || `HTTP ${r.status}`;
         const em = j.error.message || 'API error';
@@ -1322,52 +1446,33 @@ async function c4FetchFlights(fromCode, toFilter, fromMs, ttOnly) {
           warnings.push(`AviationStack (${ec}): ${em}`);
         }
       } else if (r.ok && j) {
-        const liveOut = [];
-        for (const f of (j.data || [])) {
-          if (f.flight?.codeshared) continue;
-          const dstCode = (f.arrival?.iata || '').toUpperCase();
-          const dst = C4_AIRPORT_MAP[dstCode];
-          if (!dst || dst.c === fromCode) continue;
-          if (toFilter && dst.c !== toFilter) continue;
-          const depMs = _parseApiTimeToMs(f.departure?.estimated || f.departure?.scheduled, fromCode);
-          const schedMs = _parseApiTimeToMs(f.departure?.scheduled, fromCode);
-          const arrMs = _parseApiTimeToMs(f.arrival?.estimated || f.arrival?.scheduled, dstCode);
-          if (!Number.isFinite(depMs) || !Number.isFinite(arrMs) || arrMs <= depMs) continue;
-          if (depMs < fromMs + 10 * 60000) continue;
-          const fltNum = (f.flight?.iata || ((f.airline?.iata || '') + (f.flight?.number || ''))).toUpperCase();
-          if (!fltNum) continue;
-          const durMins = Math.max(20, Math.round((arrMs - depMs) / 60000));
-          liveOut.push({
-            id: `as:${fltNum}:${depMs}`,
-            fltNum,
-            airline: f.airline?.name || 'Airline',
-            carrierCode: (f.airline?.iata || fltNum.slice(0, 2)).toUpperCase(),
-            from: fromCode, to: dst.c,
-            fromName: orig.n, toName: dst.n,
-            fromLL: orig.ll, toLL: dst.ll,
-            dep: depMs, schedDep: Number.isFinite(schedMs) ? schedMs : depMs, arr: arrMs,
-            durMins, distMi: Math.round(miles(orig.ll, dst.ll)),
-            price: null, // NEVER fabricate ticket price!
-            delayMins: Number(f.departure?.delay) || 0,
-            gate: f.departure?.gate || '', terminal: f.departure?.terminal || '',
-            source: 'AviationStack (Live)'
-          });
+        let liveOut = _parseAvstackRecords(j.data, orig, fromCode, toFilter, fromMs, allUsScope);
+        // If specific destination had 0 scheduled rows, check once without status filter (e.g. boarding/delayed flights)
+        if (!liveOut.length && toFilter) {
+          c4CountApiReq('aviationstack');
+          const fbQs = `access_key=${encodeURIComponent(keys.avstackKey)}&dep_iata=${encodeURIComponent(fromCode)}&arr_iata=${encodeURIComponent(toFilter)}&limit=50`;
+          const fb = await _fetchAvstackFlights(fbQs).catch(() => null);
+          if (fb?.r?.ok && fb?.j && !fb.j.error) {
+            liveOut = _parseAvstackRecords(fb.j.data, orig, fromCode, toFilter, fromMs, allUsScope);
+          }
         }
         if (liveOut.length) {
-          liveOut.sort((a, b) => a.dep - b.dep);
           return {
             flights: liveOut,
             mode: 'live_sched',
-            providerLabel: 'AviationStack Live Departures (Enter real fare on booking)',
+            providerLabel: `AviationStack Live Departures (${liveOut.length} real flights · enter real $ on booking)`,
             warning: warnings.length ? warnings.join(' · ') : ''
           };
         }
-        warnings.push(`AviationStack returned 0 upcoming nonstops from ${fromCode}${toFilter ? ' to ' + toFilter : ''}`);
+        const rawCount = (j.data || []).length;
+        warnings.push(rawCount > 0
+          ? `AviationStack returned ${rawCount} flight(s) from ${fromCode}${toFilter ? ' to ' + toFilter : ''}, none upcoming after ${c4AirportTime(fromMs, fromCode)}${ttOnly ? ' (virtual clock ahead of today’s live board)' : ''}`
+          : `No nonstop scheduled flights found on AviationStack from ${fromCode}${toFilter ? ' to ' + toFilter : ''} (try + Book Real Flight for connecting flights!)`);
       } else {
         if (_c4IsLimitStatus(r.status, '', '')) c4ReportApiLimit('aviationstack', 'AviationStack', `HTTP ${r.status}`, 'Monthly/rate request limit reached.');
         warnings.push(`AviationStack HTTP ${r.status}`);
       }
-    } catch (e) { warnings.push('AviationStack: ' + (e?.message || 'network error')); }
+    } catch (e) { warnings.push('AviationStack: ' + (e?.message || 'network/CORS error — run `python3 serve_c4.py` if browser blocked it')); }
   }
 
   // 5. AirLabs API v9 (optional, if configured)
@@ -1392,7 +1497,7 @@ async function c4FetchFlights(fromCode, toFilter, fromMs, ttOnly) {
           const depMs = (f.dep_estimated_ts || f.dep_time_ts) ? (f.dep_estimated_ts || f.dep_time_ts) * 1000 : _parseApiTimeToMs(f.dep_estimated || f.dep_time, fromCode);
           const schedDepMs = f.dep_time_ts ? f.dep_time_ts * 1000 : _parseApiTimeToMs(f.dep_time, fromCode);
           const arrMs = (f.arr_estimated_ts || f.arr_time_ts) ? (f.arr_estimated_ts || f.arr_time_ts) * 1000 : _parseApiTimeToMs(f.arr_estimated || f.arr_time, dstCode);
-          if (!Number.isFinite(depMs) || !Number.isFinite(arrMs) || arrMs <= depMs || depMs < fromMs + 10 * 60000) continue;
+          if (!Number.isFinite(depMs) || !Number.isFinite(arrMs) || arrMs <= depMs || depMs < fromMs - 5 * 60000) continue;
           const fltNum = (f.flight_iata || ((f.airline_iata || '') + (f.flight_number || ''))).toUpperCase();
           if (!fltNum) continue;
           const durMins = Number(f.duration) || Math.max(20, Math.round((arrMs - depMs) / 60000));
@@ -1444,7 +1549,7 @@ async function c4FetchFlights(fromCode, toFilter, fromMs, ttOnly) {
           const depMs = _parseApiTimeToMs(depStr, fromCode);
           const schedMs = _parseApiTimeToMs(schedStr, fromCode);
           const arrMs = _parseApiTimeToMs(arrStr, dstCode);
-          if (!Number.isFinite(depMs) || !Number.isFinite(arrMs) || arrMs <= depMs || depMs < fromMs + 10 * 60000) continue;
+          if (!Number.isFinite(depMs) || !Number.isFinite(arrMs) || arrMs <= depMs || depMs < fromMs - 5 * 60000) continue;
           const fltNum = String(f.number || '').replace(/\s+/g, '').toUpperCase();
           if (!fltNum) continue;
           liveOut.push({
@@ -1477,8 +1582,8 @@ async function c4FetchFlights(fromCode, toFilter, fromMs, ttOnly) {
 
   // ZERO fabricated/estimated schedules or prices!
   const warnText = warnings.length
-    ? `${warnings.join(' · ')}. Click “+ Book Real Flight” to enter verified Google Flights times & price.`
-    : 'No live flight data returned. Select a destination or click “+ Book Real Flight” to enter verified Google Flights times & price.';
+    ? `${warnings.join(' · ')}. Click “+ Book Real Flight” to enter nonstop or connecting Google Flights times & price.`
+    : 'No live flight data returned. Select a destination or click “+ Book Real Flight” to enter nonstop or connecting Google Flights times & price.';
   return {
     flights: [],
     mode: 'none',
@@ -1534,22 +1639,23 @@ async function c4TrackFlightNumber(rawCode) {
     if (keys.avstackKey) {
       try {
         c4CountApiReq('aviationstack');
-        const r = await fetchTimeout(`https://api.aviationstack.com/v1/flights?access_key=${encodeURIComponent(keys.avstackKey)}&flight_iata=${encodeURIComponent(parsed.iata)}&limit=3`, {}, 7000);
-        const j = await r.json().catch(() => null);
+        const qs = `access_key=${encodeURIComponent(keys.avstackKey)}&flight_iata=${encodeURIComponent(parsed.iata)}&limit=5`;
+        const { r, j } = await _fetchAvstackFlights(qs);
         if (j?.error && _c4IsLimitStatus(r.status, j.error.code, j.error.message)) {
           c4ReportApiLimit('aviationstack', 'AviationStack', j.error.code || `HTTP ${r.status}`, j.error.message);
         } else if (r.ok && j) {
-          const f = (j.data || [])[0];
-          if (f && f.departure?.iata && f.arrival?.iata) {
+          const list = (j.data || []).filter(x => x.departure?.iata && x.arrival?.iata);
+          const f = list.find(x => x.flight_status === 'scheduled' || x.flight_status === 'active') || list[0];
+          if (f) {
             const from = f.departure.iata.toUpperCase(), to = f.arrival.iata.toUpperCase();
             return {
               source: 'AviationStack (Live)',
               fltNum: f.flight?.iata || parsed.iata,
               airline: f.airline?.name || parsed.airline,
               from, to,
-              depMs: _parseApiTimeToMs(f.departure.estimated || f.departure.scheduled, from),
-              schedDepMs: _parseApiTimeToMs(f.departure.scheduled, from),
-              arrMs: _parseApiTimeToMs(f.arrival.estimated || f.arrival.scheduled, to),
+              depMs: _parseAvstackTimeToMs(f.departure.estimated || f.departure.scheduled, from, f.departure.timezone),
+              schedDepMs: _parseAvstackTimeToMs(f.departure.scheduled, from, f.departure.timezone),
+              arrMs: _parseAvstackTimeToMs(f.arrival.estimated || f.arrival.scheduled, to, f.arrival.timezone),
               status: f.flight_status || '',
               gate: f.departure.gate || '', terminal: f.departure.terminal || '',
               aircraft: f.aircraft?.iata || ''

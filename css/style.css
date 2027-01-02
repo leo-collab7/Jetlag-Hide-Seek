@@ -268,3 +268,12 @@ figure{margin:12px 0}figure img{max-width:100%}
 .c4-limit-toast{position:fixed;top:56px;left:50%;transform:translateX(-50%);z-index:2000;max-width:min(480px,92vw);display:flex;align-items:flex-start;gap:12px;padding:10px 14px;background:var(--bg);color:var(--ink);border:2px solid var(--red);border-left-width:6px;box-shadow:0 8px 24px rgba(0,0,0,.32);font-size:13px}
 .c4-limit-toast[hidden]{display:none}
 .c4-limit-toast button{padding:0 6px;font-size:16px;line-height:1.2;border:0}
+
+.c4-leg-card{border:1px solid var(--line);border-left:4px solid #0284c7;padding:8px 9px;margin:0 0 8px;background:var(--bg);border-radius:2px}
+.c4-leg-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;font-size:12px}
+
+/* Unofficial fan app badge & upfront lobby disclaimer banner */
+.badge-unofficial{color:#9a5b00;border-color:#d99b00;background:color-mix(in srgb,#ffb000 14%,var(--bg));vertical-align:middle;margin-left:4px;font-size:10px;padding:3px 6px}
+@media(prefers-color-scheme:dark){.badge-unofficial{color:#fde047;border-color:#facc15;background:color-mix(in srgb,#facc15 16%,var(--bg))}}
+.unofficial-banner{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:10px 14px;margin:0 0 14px;border:1px solid #d99b00;border-left:5px solid #d99b00;border-radius:2px;background:color-mix(in srgb,#ffb000 10%,var(--bg));font-size:13px;line-height:1.4}
+.unofficial-banner .badge-unofficial{margin-left:0;flex:none}
