@@ -192,7 +192,7 @@ const C4_STATE_MAP = Object.fromEntries(C4_STATES.map(s => [s.code, s]));
 
 // =========================================================================
 // Geometric Point-in-State & True Connect 4 Win / Threat Detection
-// Checks East-West (horizontal), North-South (vertical), and Diagonal straight lines!
+// Checks strictly East-West (horizontal) and North-South (vertical) straight lines — NO diagonal lines!
 // =========================================================================
 function c4Pip(lat, lon, poly) {
   let hit = false;
@@ -256,24 +256,16 @@ function _scanRay(lat0, lon0, lat1, lon1, steps, claims, team, targetLen) {
 function c4CheckWin(claims, team) {
   const owned = Object.keys(claims || {}).filter(c => claims[c]?.team === team);
   if (owned.length < 4) return null;
-  // 1. North-South vertical lines (longitude sweep -124.5 to -89.5)
-  for (let lon = -124.4; lon <= -89.6; lon += 0.25) {
-    const hit = _scanRay(49.0, lon, 26.0, lon, 140, claims, team, 4);
+  // Strictly North–South (vertical) and East–West (horizontal) straight lines only — no diagonal wins.
+  // 1. North–South vertical lines (longitude sweep -124.5 to -89.5)
+  for (let lon = -124.5; lon <= -89.5; lon += 0.2) {
+    const hit = _scanRay(49.0, lon, 25.8, lon, 160, claims, team, 4);
     if (hit) return { ...hit, dir: 'North–South' };
   }
-  // 2. East-West horizontal lines (latitude sweep 26.5 to 48.8)
-  for (let lat = 26.5; lat <= 48.8; lat += 0.25) {
-    const hit = _scanRay(lat, -124.7, lat, -89.4, 180, claims, team, 4);
+  // 2. East–West horizontal lines (latitude sweep 26.0 to 49.0)
+  for (let lat = 26.0; lat <= 49.0; lat += 0.2) {
+    const hit = _scanRay(lat, -124.8, lat, -89.2, 200, claims, team, 4);
     if (hit) return { ...hit, dir: 'East–West' };
-  }
-  // 3. NW-SE and SW-NE diagonal lines
-  for (let b = -140; b <= -55; b += 0.7) {
-    const h1 = _scanRay(49.0, b - 49.0 * 0.85, 26.0, b - 26.0 * 0.85, 160, claims, team, 4);
-    if (h1) return { ...h1, dir: 'Diagonal (NW–SE)' };
-  }
-  for (let b = -175; b <= -95; b += 0.7) {
-    const h2 = _scanRay(26.0, b + 26.0 * 0.85, 49.0, b + 49.0 * 0.85, 160, claims, team, 4);
-    if (h2) return { ...h2, dir: 'Diagonal (SW–NE)' };
   }
   return null;
 }

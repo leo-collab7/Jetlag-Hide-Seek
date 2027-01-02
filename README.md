@@ -1,3 +1,14 @@
+## v63 — Connect 4 Across America Fixes (No Diagonals + Blank Screen Fix)
+* **Fixed Connect 4 Blank Screen Crash:** Resolved the fatal global identifier collision (`SyntaxError: Identifier 'nowMs' has already been declared` between `js/core.js` and `js/c4-game.js`), moved `km()` into `js/core.js` so `connect4.html` never hits `ReferenceError: km is not defined`, added a null-safe team-state guard on reconnect/co-op join, and added automatic MapLibre GL → OpenStreetMap tile fallback if WebGL fails.
+* **Removed Diagonal Wins in Connect 4 Across America:** Updated `c4CheckWin()` in `js/c4-data.js` and lobby/game text so only **North–South (vertical)** and **East–West (horizontal)** 4-in-a-row straight lines win — matching official *Connect 4 Across America* rules.
+
+## v62 — Multi-Player Teams & Dual-Channel Cloud Chat (Hide + Seek & Connect 4)
+* **Teams in Hide + Seek & Connect 4:** Multiple players can team up on the **Hider Team** or **Seeker Team** (and on **Team Red** or **Team Yellow** in Connect 4 Across America) with live online team rosters, customizable **Player Display Names**, and one-click **Invite teammate** links.
+* **Dual-Channel Cloud Chat (`js/chat.js`):** Non-blocking floating **Team & Chat** drawer with unread counters and two channels:
+  * **Private Team Chat:** Only visible to teammates on your side (**AES-256-GCM encrypted** with the Hider PIN for Hide + Seek Hiders).
+  * **All Chat:** Room-wide chat between both teams.
+  * Syncs in real time across HiveMQ + EMQX MQTT, optional Firebase Realtime Database, and same-PC `BroadcastChannel`.
+
 # Jet-lag online
 
 Plain HTML, CSS, and JavaScript multiplayer travel game suite with zero build step and built-in async cloud sync.
@@ -9,7 +20,7 @@ Plain HTML, CSS, and JavaScript multiplayer travel game suite with zero build st
    - **Car Routing & Pricing:** Real highway routing via **OSRM / OpenStreetMap** with **UberX** pricing (allowed during No Driving debuffs) vs **Rental Car** ($68/day + fuel, $55 one-way drop-off) + **Google Maps** & **Uber** deep links.
    - **Western US Amtrak:** Live GPS tracking via CORS-enabled **`amtrak.io` / `Amtraker`** feeds + published timetables strictly for Western US Amtrak routes (Empire Builder, California Zephyr, Southwest Chief, Texas Eagle, Sunset Limited, Coast Starlight, Cascades, Capitol Corridor, Pacific Surfliner, Missouri River Runner, Heartland Flyer).
    - **18-Card Capitol Challenge Deck (same deck for each player, 2 Vetoes):** Travel to any unclaimed State Capitol building to draw a card, detour to a real OSM venue, and complete browser-enforced mini-games (Canvas Bowling, Bug Catching, State Song Rhythm, Busking, Newspaper Wordle with 15% auto-redraw, State Museum Quiz, Face/Landscape Painting Canvas, Spicy Meter, Buried $50 Treasure pins, Get Intoxicated 3h no-driving debuff, etc.).
-   - **Geographic Connect 4 Win Detection:** Real straight-line North–South, East–West, and Diagonal line detection across all 22 state polygons, plus 3-in-a-row threat alerts, overnight Rest Period (with mutual Skip Night), Mutual Pause, and Mutual Speed-Up up to 60×.
+   - **Geographic Connect 4 Win Detection:** Real straight-line North–South (vertical) and East–West (horizontal) line detection across all 22 state polygons (no diagonal lines), plus 3-in-a-row threat alerts, overnight Rest Period (with mutual Skip Night), Mutual Pause, and Mutual Speed-Up up to 60×.
 
 ## v59 — Mutual Speed-Up (1× Live or 2×–60× Timetable-Only)
 * **1× Live runs 100% as normal:** By default every match runs at `1× Live` with real-time departures, live delays, MTA Bus Time / GTFS-RT live feeds, and standard pause/resume.

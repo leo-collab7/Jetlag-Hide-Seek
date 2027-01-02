@@ -487,6 +487,7 @@ async function claimSeekerWithPin(pinInput,opts={}){
     cloudPushSeeker(SDOC,true);
   }
   updatePinBtn();
+  teamChat?.publishMember(true);teamChat?.refreshUi();
   if(typeof render==='function')render(true);
 }
 async function unlockSeekerWithPin(pinInput,authOverride,opts={}){
@@ -576,6 +577,7 @@ async function unlockSeekerWithPin(pinInput,authOverride,opts={}){
       if(MASTER_KEY&&!auth.rec)rewrapSeekerAuthMaster();
     }
     updatePinBtn();
+    teamChat?.publishMember(true);teamChat?.refreshUi();
     if(typeof render==='function')render(true);
     return true;
   }
@@ -764,6 +766,7 @@ async function handleIncomingHiderSlot(data){
       if(resolvedPin)saveHiderPin(resolvedPin);
       hiderLocked=false;pendingEncHider=null;hiderPinErr='';
       updatePinBtn();
+      teamChat?.publishMember(true);teamChat?.refreshUi();flushPendingTeamChat();
       if(typeof onCloudHider==='function')onCloudHider(plain);
       if(MASTER_KEY&&!data.rec&&G)cloudPushHider(G,true);
       markCloudChecked();
@@ -833,6 +836,7 @@ async function unlockHiderWithPin(pinInput){
       if(viaMaster){
         pinBanner=`Unlocked via <b>Master Recovery Key</b>! Restored Hider PIN: <b class="mono">${esc(resolvedPin)}</b>.`;
       }
+      teamChat?.publishMember(true);teamChat?.refreshUi();flushPendingTeamChat();
       if(typeof onCloudHider==='function')onCloudHider(plain);
       if(MASTER_KEY&&!hadRec&&G)cloudPushHider(G,true);
       if(typeof render==='function')render(true);
@@ -1074,6 +1078,7 @@ if(ROLE==='H'&&META_KEY){
 let bc=null, brokers=[], fbConnected=false, fbSources=[], fbPollTimer=null;
 let cloudChecked=false, cloudCheckTimer=null, lobbyHost=null, roomFull=false;
 let partnerOnline=false, partnerSeenAt=0, localPartnerSeenAt=0, presenceTimer=null;
+let teamChat=null, pendingTeamChatEnc=[];
 const pendingWrites={}, lastSentJson={}, knownShadeIds=new Set(); let lastShadeBulkPush=0;
 
 function setConn(text,state,tip){
@@ -1086,7 +1091,7 @@ function setConn(text,state,tip){
 const connectedBrokers=()=>brokers.filter(b=>b.connected);
 const isCloudOnline=()=>CLOUD_DB?fbConnected:connectedBrokers().length>0;
 const isLocalLive=()=>Date.now()-localPartnerSeenAt<45000;
-const isPartnerLive=()=>(partnerOnline&&(Date.now()-partnerSeenAt<95000))||isLocalLive();
+const isPartnerLive=()=>(partnerOnline&&(Date.now()-partnerSeenAt<95000))||isLocalLive()||!!teamChat?.hasOnline(ROLE==='H'?'S':'H');
 
 function brokerTip(){
   if(CLOUD_DB)return(fbConnected?'Firebase connected':'Firebase offline')+' — click to force sync';
@@ -1108,7 +1113,12 @@ function updateConnUi(){
     setConn(`Same PC · ${other} online`,'ok',brokerTip());
     return;
   }
-  if(isPartnerLive()){
+  const hCnt=teamChat?teamChat.countOnline('H'):(ROLE==='H'?1:(isPartnerLive()?1:0));
+  const sCnt=teamChat?teamChat.countOnline('S'):(ROLE==='S'?1:(isPartnerLive()?1:0));
+  const multi=hCnt>1||sCnt>1;
+  if(multi){
+    setConn(`${mode} · Hiders ${hCnt} · Seekers ${sCnt}`,'ok',brokerTip());
+  }else if(isPartnerLive()){
     setConn(`${mode} synced · ${other} online`,'ok',brokerTip());
   }else{
     setConn(`${mode} synced · ${other} offline`,'ok',brokerTip());
@@ -1456,6 +1466,55 @@ function writeSlot(slot,obj,force){
     mqttWriteAll(slot,str);
   }
 }
+function publishTeamChatSlot(slot,obj,opts={}){
+  if(!ROOM)return;
+  const retain=opts.retain!==false;
+  const str=obj===null?'':JSON.stringify(obj);
+  if(bc)try{bc.postMessage({type:'slot',slot,data:obj,role:ROLE,from:CLIENT_ID,live:!!opts.live})}catch{}
+  if(CLOUD_DB){
+    if(slot.startsWith('chatmsg/')){
+      const ch=slot.slice(8), mid=opts.msgId||('m'+utcNow().toString(36));
+      fbWrite(`chat_msgs/${ch}/${mid}`,obj);
+    }else if(!slot.startsWith('chat/')){
+      fbWrite(slot,obj);
+    }
+  }else{
+    if(retain){
+      mqttWriteAll(slot,str);
+    }else{
+      for(const b of brokers){
+        if(b.connected&&b.client)try{b.client.publish(topicOf(slot),str,{retain:false,qos:0})}catch{}
+      }
+    }
+  }
+}
+function copyTeammateInviteUrl(btn){
+  if(!ROOM)return;
+  const isH=ROLE==='H';
+  const page=isH?'hider.html':'seeker.html';
+  const pin=isH?ensureHiderPin(false):SEEKER_PIN;
+  if(!isH&&!seekerClaimed&&hasWebCrypto){
+    window.alert('Click "Join as Seeker" to set a Seeker PIN first, then copy the teammate invite link so your co-Seeker joins your team unlocked.');
+    return;
+  }
+  const qsOut=new URLSearchParams({room:ROOM});
+  if(CLOUD_DB&&CLOUD_DB!==DEFAULT_CLOUD_DB)qsOut.set('db',CLOUD_DB);
+  const url=new URL(page+'?'+qsOut.toString(),location.href).href+(pin?'#pin='+encodeURIComponent(pin):'');
+  navigator.clipboard?.writeText(url).then(()=>{
+    if(btn){
+      const orig=btn.textContent;
+      btn.textContent='Teammate link copied!';
+      setTimeout(()=>{btn.textContent=orig},1800);
+    }
+  }).catch(()=>window.prompt(`Share this ${isH?'Hider':'Seeker'} Teammate link:`,url));
+}
+async function flushPendingTeamChat(){
+  if(!teamChat||!pendingTeamChatEnc.length)return;
+  const list=pendingTeamChatEnc.splice(0);
+  for(const item of list){
+    await teamChat.ingestSlot(item.slot,item.data,item.meta);
+  }
+}
 
 function cloudPushHider(g,force){
   if(ROLE!=='H'||!ROOM||hiderLocked)return;
@@ -1522,6 +1581,11 @@ function cloudClearRoom(){
   writeSlot('hider',clr,true);
   writeSlot('seeker',clr,true);
   writeSlot('photos',clr,true);
+  writeSlot('chat/all',clr,true);
+  writeSlot('chat/team_H',clr,true);
+  writeSlot('chat/team_S',clr,true);
+  if(CLOUD_DB)fbWrite('chat_msgs',null);
+  teamChat?.clearAllLocal();
   if(typeof clearShadeStorage==='function')clearShadeStorage();
   for(const slot of Object.keys(pendingWrites)){
     if(slot.startsWith('shade/'))delete pendingWrites[slot];
@@ -1581,6 +1645,17 @@ function dispatchSlot(slot,data,meta){
     else if(data?.sid)knownShadeIds.add(data.sid);
     if(typeof onCloudShade==='function')onCloudShade(data);
   }
+  else if(slot.startsWith('member/')||slot.startsWith('chat/')||slot.startsWith('chatmsg/')){
+    if(ROLE==='H'&&slot.includes('team_H')&&data?.enc===1&&(!HIDER_PIN||hiderLocked)){
+      pendingTeamChatEnc.push({slot,data,meta:{retained:!(meta&&meta.live)}});
+      return;
+    }
+    teamChat?.ingestSlot(slot,data,{retained:!(meta&&meta.live)});
+    if(slot.startsWith('member/')){
+      if(data?.team&&data.team!==ROLE&&data.online!==false)notePartnerSeen(data.ts);
+      updateConnUi();syncLobby();
+    }
+  }
 }
 
 function markCloudChecked(){
@@ -1634,6 +1709,7 @@ function mqttSendPingOn(b){
 function publishPresenceAll(){
   if(!ROOM)return;
   if(bc)try{bc.postMessage({type:'presence',role:ROLE,ts:utcNow(),from:CLIENT_ID})}catch{}
+  teamChat?.publishMember(true);
   if(CLOUD_DB){fbPublishPresence();return}
   for(const b of brokers)mqttPublishPresenceOn(b);
 }
@@ -1645,9 +1721,10 @@ function initMqttCloud(){
     return;
   }
   const other=ROLE==='H'?'S':'H';
+  const chatTopics=[topicOf('member/+/+'),topicOf('chat/all'),topicOf('chatmsg/all'),topicOf('chat/team_'+ROLE),topicOf('chatmsg/team_'+ROLE)];
   const subTopics=ROLE==='H'
-    ?[topicOf('hider'),topicOf('pub'),topicOf('seeker'),topicOf('photos'),topicOf('shade/+'),topicOf('presence/'+other),topicOf('ping')]
-    :[topicOf('pub'),topicOf('seeker'),topicOf('photos'),topicOf('shade/+'),topicOf('presence/'+other),topicOf('ping')];
+    ?[topicOf('hider'),topicOf('pub'),topicOf('seeker'),topicOf('photos'),topicOf('shade/+'),topicOf('presence/'+other),topicOf('ping'),...chatTopics]
+    :[topicOf('pub'),topicOf('seeker'),topicOf('photos'),topicOf('shade/+'),topicOf('presence/'+other),topicOf('ping'),...chatTopics];
 
   brokers=CLOUD_BROKERS.map((cfg,idx)=>{
     const b={name:cfg.name,url:cfg.url,client:null,connected:false,syncTimer:null};
@@ -1672,6 +1749,8 @@ function initMqttCloud(){
         b.syncTimer=setTimeout(()=>{
           markCloudChecked();
           mqttFlushBroker(b);
+          teamChat?.publishMember(true);
+          teamChat?.pushAllHistory();
           if(typeof onCloudReady==='function')onCloudReady(true);
         },250);
       });
@@ -1725,7 +1804,7 @@ async function fbFlush(){
 }
 async function fbFetchAll(){
   const other=ROLE==='H'?'S':'H';
-  const slots=ROLE==='H'?['hider','pub','seeker','photos','shade','presence/'+other]:['pub','seeker','photos','shade','presence/'+other];
+  const slots=ROLE==='H'?['hider','pub','seeker','photos','shade','member','chat_msgs/all','chat_msgs/team_H','presence/'+other]:['pub','seeker','photos','shade','member','chat_msgs/all','chat_msgs/team_S','presence/'+other];
   let anyOk=false;
   await Promise.all(slots.map(async s=>{
     try{
@@ -1738,6 +1817,13 @@ async function fbFetchAll(){
         for(const[sid,item]of Object.entries(d)){
           if(item&&typeof item==='object')dispatchSlot('shade/'+sid,item);
         }
+      }else if(s==='member'&&d&&typeof d==='object'){
+        for(const[tm,grp]of Object.entries(d)){
+          if(grp&&typeof grp==='object')for(const[cid,m]of Object.entries(grp))if(m)dispatchSlot(`member/${tm}/${cid}`,m);
+        }
+      }else if(s.startsWith('chat_msgs/')&&d&&typeof d==='object'){
+        const ch=s.slice(10);
+        for(const item of Object.values(d))if(item)dispatchSlot('chat/'+ch,item);
       }else if(d)dispatchSlot(s,d);
     }catch{}
   }));
@@ -1787,7 +1873,7 @@ function fbWatchSlot(slot){
 }
 function initFirebaseCloud(){
   const other=ROLE==='H'?'S':'H';
-  const slots=ROLE==='H'?['hider','pub','seeker','photos','shade','presence/'+other]:['pub','seeker','photos','shade','presence/'+other];
+  const slots=ROLE==='H'?['hider','pub','seeker','photos','shade','member','chat_msgs/all','chat_msgs/team_H','presence/'+other]:['pub','seeker','photos','shade','member','chat_msgs/all','chat_msgs/team_S','presence/'+other];
   fbFetchAll().then(()=>{
     fbPublishPresence();
     slots.forEach(fbWatchSlot);
@@ -1833,7 +1919,25 @@ function initNet(){
       const b=$('copyLink');b.textContent='Copied!';setTimeout(()=>b.textContent='Copy link',1800);
     }).catch(()=>window.prompt('Share this Seeker link:',url));
   };
+  if($('copyMateLink'))$('copyMateLink').onclick=()=>copyTeammateInviteUrl($('copyMateLink'));
   if($('pinBtn')){updatePinBtn();$('pinBtn').onclick=openPinDialog}
+  if(typeof createTeamChat==='function'&&ROOM){
+    teamChat=createTeamChat({
+      room:ROOM,game:'hs',team:ROLE,otherTeam:ROLE==='H'?'S':'H',clientId:CLIENT_ID,
+      defaultName:ROLE==='H'?(roomMeta.host||'Hider'):'Seeker',
+      teamLabel:t=>t==='H'?'Hider Team':'Seeker Team',
+      teamColor:t=>t==='H'?'#c8102e':'#007a78',
+      formatTime:ts=>uk(ts).replace(/^[A-Za-z]+,\s*/,''),
+      isLocked:()=>ROLE==='H'?hiderLocked:seekerBlocked(),
+      isTeamEncrypted:()=>ROLE==='H'&&hasWebCrypto&&!!HIDER_PIN,
+      encryptTeam:ROLE==='H'&&hasWebCrypto?async obj=>encryptHiderDoc(obj,ensureHiderPin(false)):null,
+      decryptTeam:ROLE==='H'&&hasWebCrypto?async env=>decryptHiderEnvelope(env,HIDER_PIN):null,
+      publish:publishTeamChatSlot,
+      copyTeammateInvite:copyTeammateInviteUrl,
+      onRosterChange:()=>{updateConnUi();syncLobby();if(typeof render==='function'&&G)render()},
+      onNameChange:n=>{if(ROLE==='H'&&n){roomMeta.host=n;try{if(META_KEY)localStorage.setItem(META_KEY,JSON.stringify(roomMeta))}catch{};syncLobby()}}
+    });
+  }
   if($('pubBtn')&&ROLE==='H'){
     updatePubBtn();
     $('pubBtn').onclick=()=>{
@@ -1858,6 +1962,8 @@ function initNet(){
       if(d.role&&d.role!==ROLE){localPartnerSeenAt=Date.now();updateConnUi();syncLobby()}
       if(d.type==='probe'){
         try{bc.postMessage({type:'presence',role:ROLE,ts:utcNow(),from:CLIENT_ID})}catch{}
+        teamChat?.publishMember(true);
+        teamChat?.pushAllHistory();
         if(typeof onCloudReady==='function')onCloudReady(true);
         return;
       }
@@ -1875,7 +1981,7 @@ function initNet(){
         }
         return;
       }
-      if(d.type==='slot')dispatchSlot(d.slot,d.data,{live:true});
+      if(d.type==='slot')dispatchSlot(d.slot,d.data,{live:d.live!==false});
     };
     try{bc.postMessage({type:'probe',role:ROLE,from:CLIENT_ID})}catch{}
   }

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Jet-lag online — Hide + Seek &amp; Connect 4 Across America</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&family=Overpass+Mono:wght@400;700&display=swap">
-<link rel="stylesheet" href="css/style.css?v=61">
+<link rel="stylesheet" href="css/style.css?v=63">
 </head>
 <body class="lobby-page">
 <header>
@@ -13,6 +13,10 @@
   <span id="lobbyStatus" class="conn conn-wait">Connecting to lobby…</span>
 </header>
 <div class="lobby-wrap">
+  <div class="player-name-bar">
+    <label for="globalPlayerName"><b>Your Player Name</b> <span class="mut">(shown on your team roster &amp; in chat)</span></label>
+    <input id="globalPlayerName" maxlength="24" placeholder="e.g. Alex, Sam, Ben, Adam" autocomplete="nickname">
+  </div>
   <div class="game-switch" id="gameSwitch" role="tablist" aria-label="Select game type">
     <button type="button" class="game-tab active" data-game="HS">
       <span class="game-tab-head"><span>Hide + Seek</span><span class="badge badge-s">4 MAPS</span></span>
@@ -36,7 +40,7 @@
           <button id="c4RefreshLobby">Refresh</button>
         </div>
       </div>
-      <p class="mut" style="margin:6px 0 12px">Start at <b>Chicago O’Hare (ORD)</b> with <b>$5,000</b> each. Claim 4 Western states in a straight North–South, East–West, or Diagonal line by completing challenges from the shared <b>18-card Capitol deck</b>.</p>
+      <p class="mut" style="margin:6px 0 12px">Start at <b>Chicago O’Hare (ORD)</b> with <b>$5,000</b> each. Claim 4 Western states in a straight North–South or East–West line (no diagonals) by completing challenges from the shared <b>18-card Capitol deck</b>.</p>
       <div id="c4OpenList" class="open-list"><p class="mut">Scanning for open Connect 4 races…</p></div>
       <div class="pub-host-bar">
         <input id="c4HostNameIn" maxlength="24" placeholder="Your team name (e.g. Sam &amp; Brian)" autocomplete="nickname">
@@ -48,8 +52,8 @@
     <div class="lobby-grid">
       <section class="lobby-card lobby-h">
         <div class="badge badge-h">TEAM RED · HOST</div>
-        <h2>Host or resume Team Red</h2>
-        <p class="mut">Create a Connect 4 room or resume an existing room code on any device. Both teams get $5,000, 2 vetoes, and the full 18-card Capitol challenge deck.</p>
+        <h2>Host or join Team Red</h2>
+        <p class="mut">Create a Connect 4 room or join an existing Team Red (supports 1v1, 2v2, or larger teams with private Team Chat + All Chat). Both teams get $5,000, 2 vetoes, and the 18-card Capitol deck.</p>
         <label class="lobby-field">Room code <input id="c4HostCode" class="mono" maxlength="10" autocomplete="off" spellcheck="false"></label>
         <div class="lobby-actions">
           <button id="goC4Red" class="btn-h">Open Team Red</button>
@@ -57,12 +61,13 @@
         </div>
       </section>
       <section class="lobby-card" style="border-top-color:#d99b00">
-        <div class="badge badge-y">TEAM YELLOW · OPPONENT</div>
-        <h2>Join or resume Team Yellow</h2>
-        <p class="mut">Enter the room code shared by Team Red to join the race across the 22 Western states.</p>
+        <div class="badge badge-y">JOIN ANY TEAM · MULTI-PLAYER</div>
+        <h2>Join a Connect 4 room &amp; team</h2>
+        <p class="mut">Enter a room code and pick <b>Team Red</b> or <b>Team Yellow</b> to join as a teammate or opponent with live team roster &amp; chat.</p>
         <label class="lobby-field">Room code <input id="c4JoinCode" class="mono" maxlength="10" placeholder="e.g. K7M2P9" autocomplete="off" spellcheck="false"></label>
+        <label class="lobby-field">Team <select id="c4JoinTeam"><option value="Y" selected>Team Yellow</option><option value="R">Team Red (co-host / teammate)</option></select></label>
         <div class="lobby-actions">
-          <button id="goC4Yellow" class="btn-s">Open Team Yellow</button>
+          <button id="goC4Yellow" class="btn-s">Join Connect 4 Team</button>
         </div>
       </section>
     </div>
@@ -126,8 +131,8 @@
   <div class="lobby-grid" style="margin-top:18px">
     <section class="lobby-card lobby-h">
       <div class="badge badge-h">HIDER · CLOUD SYNC</div>
-      <h2>Host or resume as Hider</h2>
-      <p class="mut">Game state saves automatically to the cloud. Enter a new code to host, or type an existing room code on <b>any device</b> to resume your Hider game from the cloud.</p>
+      <h2>Host or join Hider Team</h2>
+      <p class="mut">Supports solo Hiders or multi-player <b>Hider Teams</b> (share the room code + Hider PIN or click <b>Invite teammate</b> inside the room). Includes encrypted private Team Chat + All Chat.</p>
       <label class="lobby-field">Game map <select id="hostModeLobby"><option value="GB" selected>Great Britain (100-card deck, 2 km zone)</option><option value="CH">Switzerland (Coin Shop, 30-Spot Curse Dice, 800 m zone)</option><option value="JP">Japan (~9,000 stations, 62 questions, 100 cards, 2 km zone)</option><option value="NYC">New York City (5 Boroughs, 72 questions, 100 cards, 402 m zone)</option></select></label>
       <label class="lobby-field">Room code <input id="hostCode" class="mono" maxlength="10" autocomplete="off" spellcheck="false"></label>
       <label class="lobby-field">Hider PIN <span class="mut">(auto-generated for new rooms; enter PIN to resume on another device)</span> <input id="hostPin" class="mono" maxlength="32" placeholder="Auto (or enter PIN)" autocomplete="off" spellcheck="false"></label>
@@ -139,8 +144,8 @@
     </section>
     <section class="lobby-card lobby-s">
       <div class="badge badge-s">SEEKER · CLOUD SYNC</div>
-      <h2>Join or resume as Seeker</h2>
-      <p class="mut">Enter the room code on <b>any device</b> to join or continue seeking — you can travel, book trains, clear curses and send questions even while the Hider is offline.</p>
+      <h2>Join or co-op on Seeker Team</h2>
+      <p class="mut">Multiple Seekers can team up in the same room! Enter the room code (and Seeker PIN if joining an existing Seeker team) to share live travel, questions, private Seeker Team Chat &amp; All Chat.</p>
       <label class="lobby-field">Room code <input id="joinCode" class="mono" maxlength="10" placeholder="e.g. K7M2P9" autocomplete="off" spellcheck="false"></label>
       <label class="lobby-field">Seeker PIN <span class="mut">(blank for new game; enter PIN to resume on another device)</span> <input id="joinPin" class="mono" maxlength="32" placeholder="Optional (for switching devices)" autocomplete="off" spellcheck="false"></label>
       <div class="lobby-actions">
@@ -219,8 +224,8 @@
 </div>
 <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.2/dist/mqtt.min.js"></script>
 <script>if(!window.mqtt)document.write('<script src="https://unpkg.com/mqtt@5.10.2/dist/mqtt.min.js"><\/script>');</script>
-<script src="js/core.js?v=61"></script>
-<script src="js/lobby.js?v=61"></script>
+<script src="js/core.js?v=63"></script>
+<script src="js/lobby.js?v=63"></script>
 <script>
 const chars='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const genCode=()=>Array.from({length:6},()=>chars[Math.random()*chars.length|0]).join('');
@@ -230,8 +235,22 @@ const nameInput=document.getElementById('hostName'), noteInput=document.getEleme
 const openList=document.getElementById('openList'), statusEl=document.getElementById('lobbyStatus');
 const qmBtn=document.getElementById('quickMatch');
 hostInput.value=genCode();
-try{nameInput.value=localStorage.getItem('hideseek6_name')||''}catch{}
-nameInput.oninput=()=>{try{localStorage.setItem('hideseek6_name',nameInput.value.trim())}catch{}};
+const globalNameIn=document.getElementById('globalPlayerName');
+function syncGlobalName(v){
+  const n=(v||'').trim().slice(0,24);
+  try{localStorage.setItem('jetlagonline_player_name',n);localStorage.setItem('hideseek6_name',n)}catch{}
+  if(globalNameIn&&globalNameIn.value!==v)globalNameIn.value=v;
+  if(nameInput&&nameInput.value!==v)nameInput.value=v;
+  const c4n=document.getElementById('c4HostNameIn');
+  if(c4n&&c4n.value!==v)c4n.value=v;
+}
+try{
+  const initN=localStorage.getItem('jetlagonline_player_name')||localStorage.getItem('hideseek6_name')||'';
+  if(globalNameIn)globalNameIn.value=initN;
+  nameInput.value=initN;
+}catch{}
+if(globalNameIn)globalNameIn.oninput=()=>syncGlobalName(globalNameIn.value);
+nameInput.oninput=()=>syncGlobalName(nameInput.value);
 
 // Optional Firebase RTDB setting
 const dbInput=document.getElementById('cloudDbInput'), dbLabel=document.getElementById('cloudModeLabel'), dbMsg=document.getElementById('cloudDbMsg');
@@ -590,7 +609,7 @@ try{const sg=new URLSearchParams(location.search).get('game')||localStorage.getI
 const c4HostCode=document.getElementById('c4HostCode'), c4JoinCode=document.getElementById('c4JoinCode');
 const c4NameIn=document.getElementById('c4HostNameIn'), c4NoteIn=document.getElementById('c4HostNoteIn');
 if(c4HostCode)c4HostCode.value=genCode();
-if(c4NameIn)try{c4NameIn.value=localStorage.getItem('hideseek6_name')||''}catch{}
+if(c4NameIn){try{c4NameIn.value=localStorage.getItem('jetlagonline_player_name')||localStorage.getItem('hideseek6_name')||''}catch{}c4NameIn.oninput=()=>syncGlobalName(c4NameIn.value)}
 if(c4OpenList)c4OpenList.onclick=e=>{const b=e.target.closest('[data-joinc4]');if(b)location.href='connect4.html?room='+encodeURIComponent(b.dataset.joinc4)+'&team=Y'};
 if(document.getElementById('c4RefreshLobby'))document.getElementById('c4RefreshLobby').onclick=()=>lobby.refresh();
 function openPublicC4(){
@@ -603,7 +622,8 @@ if(document.getElementById('c4HostPublic'))document.getElementById('c4HostPublic
 if(c4QmBtn)c4QmBtn.onclick=()=>{if(currentC4Rooms.length)location.href='connect4.html?room='+encodeURIComponent(currentC4Rooms[0].room)+'&team=Y';else openPublicC4()};
 if(document.getElementById('goC4Red'))document.getElementById('goC4Red').onclick=()=>{const c=clean(c4HostCode.value)||genCode();location.href='connect4.html?room='+encodeURIComponent(c)+'&team=R'};
 if(document.getElementById('goC4Both'))document.getElementById('goC4Both').onclick=()=>{const c=clean(c4HostCode.value)||genCode();window.open('connect4.html?room='+encodeURIComponent(c)+'&team=Y','_blank');location.href='connect4.html?room='+encodeURIComponent(c)+'&team=R'};
-const joinC4=()=>{const c=clean(c4JoinCode?.value);if(!c){c4JoinCode?.focus();return}location.href='connect4.html?room='+encodeURIComponent(c)+'&team=Y'};
+const c4JoinTeamSel=document.getElementById('c4JoinTeam');
+const joinC4=()=>{const c=clean(c4JoinCode?.value);if(!c){c4JoinCode?.focus();return}const tm=c4JoinTeamSel?.value==='R'?'R':'Y';location.href='connect4.html?room='+encodeURIComponent(c)+'&team='+tm};
 if(document.getElementById('goC4Yellow'))document.getElementById('goC4Yellow').onclick=joinC4;
 if(c4JoinCode)c4JoinCode.onkeydown=e=>{if(e.key==='Enter')joinC4()};
 

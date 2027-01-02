@@ -934,7 +934,7 @@ function start(){
   log(useCarry
     ?`Round ${G.round} started at ${startObj.n} (${modeTitle}) — Carry & Release active. Hiding clock (${hrs} hr${hrs===1?'':'s'}) starts only when the Hider lets go of the Seeker!`
     :`Hiding period started at ${startObj.n} (${modeTitle}, up to ${hrs} hr${hrs===1?'':'s'}).`);
-  save(true);render();syncLobby();
+  save(true);if(typeof teamChat!=='undefined'&&teamChat){teamChat.publishMember(true);teamChat.refreshUi()}render();syncLobby();
 }
 function releaseSeeker(){
   if(ROLE!=='H'||!G||G.phase!=='carry'||G.paused||G.pausing||G.over)return;
@@ -3776,7 +3776,8 @@ function render(forceDom){
   const hider=ROLE==='H', p=me, mine=!G.paused&&!G.pausing&&ROLE===active(), q=G.pending, off=G.paused||G.pausing||q||p.trip?'disabled':'';
   const pinBox=pinBanner?`<div class="pin-banner"><p style="margin:0 0 6px">${pinBanner}</p><div class="q" style="margin:0"><button data-do="copypin">Copy PIN</button><button data-do="dismisspin">Dismiss</button></div></div>`:'';
   const spdBadge=isTimetableOnly()?`<span class="speed-badge">${gameSpeed()}× TIMETABLE</span>`:'';
-  let h=`<p class="mut">${isNYC()?'NYC time':isJP()?'Japan time':isCH()?'Swiss time':'UTC time'} <span id="ukTime" class="mono"></span><span id="utcSync"></span>${spdBadge}${G.pausedTotal?` · Total paused ${durText(G.pausedTotal)}`:''}</p>`+pinBox+pauseBanner()+speedBanner()+`<h2>${hider?'Hider':'Seeker'}</h2>`;
+  const rosterHtml=typeof teamChat!=='undefined'&&teamChat?teamChat.renderCompactRosterHtml():'';
+  let h=`<p class="mut">${isNYC()?'NYC time':isJP()?'Japan time':isCH()?'Swiss time':'UTC time'} <span id="ukTime" class="mono"></span><span id="utcSync"></span>${spdBadge}${G.pausedTotal?` · Total paused ${durText(G.pausedTotal)}`:''}</p>`+pinBox+rosterHtml+pauseBanner()+speedBanner()+`<h2>${hider?'Hider Team':'Seeker Team'}</h2>`;
   if(G.over){
     const nextR=(G.round||1)+1, newRole=hider?'Seeker':'Hider';
     const pSw=hider?G.partnerRematch:G.rematch;
@@ -4095,6 +4096,8 @@ $('panel').onclick=e=>{
   }
   if(act==='importvault'){const inp=$('vaultFileInput');if(inp){inp.value='';inp.click()}return}
   if(act==='forceresetroom'&&ROLE==='H')return forceResetLockedRoom();
+  if(act==='openchat'){if(typeof teamChat!=='undefined'&&teamChat)teamChat.toggle(true);return}
+  if(act==='invmate'){if(typeof copyTeammateInviteUrl==='function')copyTeammateInviteUrl(b);return}
   if(act==='copypin'){const p=activeRolePin()||'';return navigator.clipboard?.writeText(p).then(()=>{b.textContent='Copied!';setTimeout(()=>b.textContent='Copy PIN',1500)}).catch(()=>window.prompt(`${ROLE==='H'?'Hider':'Seeker'} PIN:`,p))}
   if(act==='dismisspin'){pinBanner='';return render(true)}
   if(act==='retrycloud'){wakeCloud(false);return render(true)}

@@ -22,6 +22,7 @@ PLY,Plymouth,50.378,-4.143,England,6`.split('\n').map(r=>{const[c,n,a,o,k,p]=r.s
 
 const $=id=>document.getElementById(id), esc=t=>String(t).replace(/[&<>"]/g,c=>`&#${c.charCodeAt(0)};`);
 const miles=(a,b)=>{const r=Math.PI/180,h=Math.sin((b[0]-a[0])*r/2)**2+Math.cos(a[0]*r)*Math.cos(b[0]*r)*Math.sin((b[1]-a[1])*r/2)**2;return 7917.5*Math.asin(Math.min(1,Math.sqrt(Math.max(0,h))))};
+const km=(a,b)=>miles(a,b)*1.609344;
 const near=ll=>Object.values(S).reduce((a,b)=>miles(ll,b.ll)<miles(ll,a.ll)?b:a);
 
 // Network-synced UTC clock (prevents phone/PC clock drift or timezone/clock skew between players)
