@@ -212,3 +212,20 @@ figure{margin:12px 0}figure img{max-width:100%}
 .speed-presets button{padding:7px 4px;font-weight:700}
 .speed-presets button.on{background:var(--teal);border-color:var(--teal);color:#fff}
 .speed-badge{display:inline-block;padding:1px 6px;border-radius:4px;font-size:11px;font-weight:700;background:var(--teal);color:#fff;margin-left:4px;vertical-align:middle}
+
+/* Jet-lag online Game Switcher & Connect 4 Across America */
+.game-switch{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:0 0 18px}
+.game-tab{display:flex;flex-direction:column;gap:4px;text-align:left;padding:14px 16px;border:2px solid var(--line);border-radius:3px;background:var(--bg);cursor:pointer;transition:border-color .15s,background .15s}
+.game-tab:hover{border-color:var(--ink)}
+.game-tab.active{border-color:var(--red);background:color-mix(in srgb,var(--red) 7%,var(--bg))}
+.game-tab.active[data-game="C4"]{border-color:#d99b00;background:color-mix(in srgb,#ffb000 10%,var(--bg))}
+.game-tab-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:800;font-size:16px}
+@media(max-width:640px){.game-switch{grid-template-columns:1fr}}
+.badge-y{color:#b47b00;border-color:#d99b00}
+@media(prefers-color-scheme:dark){.badge-y{color:#fbbf24;border-color:#fbbf24}}
+.c4-cap-star{display:flex;align-items:center;justify-content:center;color:#ffb000;font-size:15px;font-weight:800;text-shadow:0 0 3px #000,0 0 2px #000;pointer-events:auto}
+.c4-score{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+.c4-sc-col{border:1px solid var(--line);padding:8px 10px;background:var(--bg);border-radius:2px}
+.c4-st-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.c4-st-grid button{display:flex;flex-direction:column;align-items:flex-start;padding:6px 8px;text-align:left}
+.c4-st-grid small{font-size:11px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}

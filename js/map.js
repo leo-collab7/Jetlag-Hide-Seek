@@ -307,8 +307,8 @@ function syncMapMode(forceCenter){
   if(changed||forceCenter){
     const brand=document.querySelector('header .brand');
     const titleStr=m==='NYC'?'Hide + Seek: New York City':m==='JP'?'Hide + Seek: Japan':(m==='CH'?'Hide + Seek: Switzerland':'Hide + Seek: Great Britain');
-    if(brand)brand.textContent=titleStr;
-    document.title=(window.ROLE==='H'?'Hider — ':window.ROLE==='S'?'Seeker — ':'')+titleStr;
+    if(brand)brand.innerHTML=`Jet-lag online <span class="mut" style="font-weight:600">· ${titleStr}</span>`;
+    document.title=(window.ROLE==='H'?'Hider — ':window.ROLE==='S'?'Seeker — ':'')+titleStr+' — Jet-lag online';
     if(m==='NYC')map.setView([40.7128,-73.96],11);
     else if(m==='JP')map.setView([36.2,138.2],5.5);
     else if(m==='CH')map.setView([46.82,8.23],8);

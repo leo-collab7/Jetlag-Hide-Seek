@@ -1,0 +1,1416 @@
+// Connect 4 Across America — Multiplayer Cloud Engine, Map, Flights, OSRM Driving, Uber/Rental, Western Amtrak & 18-Card Capitol Challenges
+// Part of Jet-lag online.
+
+const qs = new URLSearchParams(location.search);
+const cleanRoom = s => (s || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
+const randRoom = () => { const ch = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; return Array.from({ length: 6 }, () => ch[Math.random() * ch.length | 0]).join(''); };
+const TEAM = (qs.get('team') || 'R').toUpperCase() === 'Y' ? 'Y' : 'R';
+const OTHER = TEAM === 'R' ? 'Y' : 'R';
+const TEAM_NAME = t => t === 'R' ? 'Team Red' : 'Team Yellow';
+const TEAM_COL = t => t === 'R' ? '#c8102e' : '#d99b00';
+
+let ROOM = cleanRoom(qs.get('room'));
+if (TEAM === 'R' && !ROOM) {
+  ROOM = randRoom();
+  try { history.replaceState(null, '', `?room=${ROOM}&team=R`); } catch {}
+}
+
+const cleanDbUrl = u => { const s = (u || '').trim().replace(/\/+$/, ''); return /^https:\/\/[a-z0-9.-]+(\/[a-z0-9._~/-]*)?$/i.test(s) ? s : ''; };
+let CLOUD_DB = cleanDbUrl(qs.get('db')) || '';
+if (!CLOUD_DB) { try { CLOUD_DB = cleanDbUrl(localStorage.getItem('hideseek_cloud_db')); } catch {} }
+
+const C4_PREFIX = 'c4-cloud/v1/';
+const C4_BROKERS = [
+  { name: 'HiveMQ', url: 'wss://broker.hivemq.com:8884/mqtt' },
+  { name: 'EMQX', url: 'wss://broker.emqx.io:8084/mqtt' }
+];
+const CLIENT_ID = 'c4_' + Math.random().toString(36).slice(2, 10);
+const SAVE_KEY = ROOM ? `c4_v1_${TEAM}_${ROOM}` : 'c4_v1_tmp';
+const META_KEY = ROOM ? `c4_meta_${ROOM}` : '';
+const SPEED_PRESETS = [1, 2, 5, 10, 15, 30, 60];
+
+// Helper formatters (US Central clock for Connect 4)
+const c4Time = ms => new Date(ms).toLocaleString('en-US', { timeZone: 'America/Chicago', weekday: 'short', hour: 'numeric', minute: '2-digit' });
+const c4ClockSec = ms => new Date(ms).toLocaleTimeString('en-US', { timeZone: 'America/Chicago', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const c4DayKey = ms => new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/Chicago' });
+const c4HourCT = ms => {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).formatToParts(new Date(ms));
+  const h = +parts.find(p => p.type === 'hour').value, m = +parts.find(p => p.type === 'minute').value;
+  return h + m / 60;
+};
+const roundLL = ll => ll ? [+ll[0].toFixed(5), +ll[1].toFixed(5)] : null;
+const logObj = (t, ts) => ({ id: (ts || nowMs()).toString(36) + Math.random().toString(36).slice(2, 6), ts: ts || nowMs(), t: `${c4Time(ts || nowMs())} · ${t}` });
+
+// Global Game State (Split for Async Cloud Sync)
+let META = null;       // { gid, rev, updatedAt, startedAt, restPeriod, paused, pausedReal, pausedTotal, speed, timetableOnly, speedBaseReal, speedBaseGame, winner, winLine, winStates, winDir, hostName }
+let MY = null;         // My team's authoritative doc (R or Y)
+let OPP = null;        // Opponent team's synced doc
+let cloudChecked = false, cloudCheckTimer = null;
+let brokers = [], bc = null, lobbyHost = null, fbPoll = null, fbOk = false;
+let partnerOnline = false, partnerSeenAt = 0, localPartnerAt = 0;
+const pendingWrites = {}, lastSent = {};
+
+let roomMeta = { pub: qs.get('pub') === '1', host: (qs.get('host') || 'Team Red').slice(0, 24), note: (qs.get('note') || '').slice(0, 60), createdAt: utcNow() };
+if (TEAM === 'R' && META_KEY) {
+  try { const sv = JSON.parse(localStorage.getItem(META_KEY)); if (sv) roomMeta = { ...sv, ...roomMeta }; } catch {}
+  try { localStorage.setItem(META_KEY, JSON.stringify(roomMeta)); } catch {}
+}
+
+// Virtual / Live Game Clock (reuses core.js gameNow logic)
+function c4Speed() { return Math.max(1, Math.min(60, Math.round(Number(META?.speed) || 1))); }
+function c4TT() { return !!(META && (META.timetableOnly || c4Speed() > 1)); }
+function nowMs() {
+  if (!META) return utcNow();
+  if (META.paused) return META.paused;
+  const spd = c4Speed();
+  if (!META.timetableOnly && spd === 1) return utcNow();
+  const br = META.speedBaseReal || META.startedAt || utcNow();
+  const bg = META.speedBaseGame || br;
+  return Math.round(bg + Math.max(0, utcNow() - br) * spd);
+}
+function isRestTime(ms = nowMs()) {
+  if (!META?.restPeriod) return false;
+  const h = c4HourCT(ms);
+  return h >= 21.5 || h < 4.5; // 9:30 PM – 4:30 AM US Central
+}
+function nextMorning430(ms = nowMs()) {
+  const h = c4HourCT(ms);
+  let addHrs = h >= 21.5 ? (24 - h + 4.5) : (4.5 - h);
+  if (addHrs < 0.05) addHrs = 0.05;
+  return Math.round(ms + addHrs * 3600000);
+}
+
+// Deterministic claim resolution across both teams (earliest completion timestamp wins!)
+function computeClaims() {
+  const out = {};
+  const all = [];
+  for (const doc of [MY, OPP]) {
+    if (!doc || !doc.claims) continue;
+    for (const [code, info] of Object.entries(doc.claims)) {
+      if (info && info.at) all.push({ code, team: doc.team, at: info.at, card: info.card || '' });
+    }
+  }
+  all.sort((a, b) => a.at - b.at || a.team.localeCompare(b.team));
+  for (const item of all) {
+    if (!out[item.code]) out[item.code] = { team: item.team, at: item.at, card: item.card };
+  }
+  return out;
+}
+function computeTreasures() {
+  const list = [];
+  const dugIds = new Set([...(MY?.dugTreasures || []), ...(OPP?.dugTreasures || [])]);
+  for (const doc of [MY, OPP]) {
+    for (const tr of (doc?.treasures || [])) {
+      if (!dugIds.has(tr.id)) list.push({ ...tr, owner: doc.team });
+    }
+  }
+  return list;
+}
+function teamPos(doc, t = nowMs()) {
+  if (!doc) return C4_AIRPORT_MAP.ORD.ll;
+  const tr = doc.trip;
+  if (!tr || !tr.path?.length) return doc.pos || C4_AIRPORT_MAP.ORD.ll;
+  const P = tr.path, i = P.findIndex(x => x.t > t);
+  if (i < 1) return i ? P.at(-1).ll : P[0].ll;
+  const a = P[i - 1], b = P[i], f = (t - a.t) / (b.t - a.t || 1);
+  return [a.ll[0] + (b.ll[0] - a.ll[0]) * f, a.ll[1] + (b.ll[1] - a.ll[1]) * f];
+}
+function makeTeamDoc(team, gid) {
+  return {
+    v: 1, gid, team, rev: 1, updatedAt: utcNow(),
+    name: team === 'R' ? (roomMeta.host || 'Team Red') : (qs.get('host') || 'Team Yellow'),
+    pos: C4_AIRPORT_MAP.ORD.ll,
+    locName: "Chicago O'Hare (ORD)",
+    budget: C4_START_BUDGET,
+    spent: 0,
+    vetoes: C4_VETOES_PER_TEAM,
+    deck: c4NewDeck(),
+    discard: [],
+    claims: {},
+    treasures: [],
+    dugTreasures: [],
+    trip: null,
+    challenge: null, // { stateCode, cardId, venue:{name,ll,distMi}, stage:'travel'|'minigame'|'dwell', dwellEnd, dwellHrs, note }
+    rental: null,    // { originCode, originName, rentedAt }
+    noDriveUntil: 0,
+    nextFlightTax: 0,
+    nextMoveDelayUntil: 0,
+    mealDays: [],
+    flightsTaken: 0,
+    trainsTaken: 0,
+    drivesTaken: 0,
+    pauseIntent: null,
+    pauseDeclineTs: 0,
+    speedIntent: null,
+    speedDeclineTs: 0,
+    skipNightIntent: 0,
+    log: []
+  };
+}
+
+// =========================================================================
+// Map Initialization (Leaflet + MapLibre GL + 22 States + Airports + Live Amtrak + Live Radar)
+// =========================================================================
+const map = L.map('map', { zoomSnap: 0.25 }).setView([39.8, -106.2], 4.75);
+const basePane = map.createPane('basePane'); basePane.style.zIndex = 150;
+
+(function initBaseMap() {
+  const bases = {};
+  if (window.maplibregl && L.maplibreGL) {
+    for (const [label, style] of [['Light grey', 'positron'], ['Streets', 'bright'], ['Detailed', 'liberty'], ['Dark', 'dark']]) {
+      const layer = bases[label] = L.maplibreGL({ style: 'https://tiles.openfreemap.org/styles/' + style, pane: 'basePane' });
+      layer.on('add', () => {
+        const glEl = layer._glContainer || layer.getContainer?.();
+        if (glEl && glEl.parentNode !== basePane) basePane.appendChild(glEl);
+      });
+    }
+  }
+  bases['OpenStreetMap'] = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { pane: 'basePane', maxZoom: 19, attribution: '© OpenStreetMap' });
+  const first = bases['Light grey'] || bases['OpenStreetMap'];
+  try { first.addTo(map); } catch { bases['OpenStreetMap'].addTo(map); }
+
+  const statesLayer = L.layerGroup().addTo(map);
+  const capitolsLayer = L.layerGroup().addTo(map);
+  const airportsLayer = L.layerGroup().addTo(map);
+  const amtrakStLayer = L.layerGroup().addTo(map);
+  const liveAmtrakLayer = L.layerGroup().addTo(map);
+  const liveRadarLayer = L.layerGroup(); // opt-in toggle so map stays super clean
+
+  const ctl = L.control.layers(bases, {
+    '22 Western States': statesLayer,
+    'State Capitols': capitolsLayer,
+    'Commercial Airports': airportsLayer,
+    'Western Amtrak Stations': amtrakStLayer,
+    'Live Amtrak Trains (GPS)': liveAmtrakLayer,
+    'Live Aircraft Radar (OpenSky)': liveRadarLayer
+  }, { collapsed: true }).addTo(map);
+  const a = ctl.getContainer().querySelector('.leaflet-control-layers-toggle');
+  if (a) { a.textContent = 'Layers'; a.title = 'Map layers'; }
+  L.control.scale({ metric: false }).addTo(map);
+
+  window._c4Layers = { statesLayer, capitolsLayer, airportsLayer, amtrakStLayer, liveAmtrakLayer, liveRadarLayer };
+  map.on('overlayadd', e => {
+    if (e.layer === liveRadarLayer) refreshLiveRadar();
+    if (e.layer === liveAmtrakLayer) refreshLiveAmtrak();
+  });
+})();
+
+const dynamicLayer = L.layerGroup().addTo(map);
+const teamDots = {
+  R: L.circleMarker([41.9742, -87.9073], { radius: 9, color: '#fff', weight: 2.5, fillColor: '#c8102e', fillOpacity: 1 }).bindTooltip('Team Red'),
+  Y: L.circleMarker([41.9742, -87.9073], { radius: 9, color: '#111', weight: 2.5, fillColor: '#ffb000', fillOpacity: 1 }).bindTooltip('Team Yellow')
+};
+
+const statePolys = {};
+function buildStaticLayers() {
+  const { statesLayer, capitolsLayer, airportsLayer, amtrakStLayer } = window._c4Layers;
+  statesLayer.clearLayers(); capitolsLayer.clearLayers(); airportsLayer.clearLayers(); amtrakStLayer.clearLayers();
+
+  // 1. 22 Western States polygons + Capitol stars
+  for (const s of C4_STATES) {
+    const poly = L.polygon(s.poly, { color: '#334155', weight: 1.8, fillColor: '#64748b', fillOpacity: 0.12 }).addTo(statesLayer);
+    poly.bindTooltip(`<b>${s.name} (${s.code})</b><br>Capitol: ${s.capital}`, { sticky: true });
+    poly.on('click', () => openStatePopup(s));
+    statePolys[s.code] = poly;
+
+    const capIcon = L.divIcon({ className: 'c4-cap-star', html: `<span>★</span>`, iconSize: [18, 18], iconAnchor: [9, 9] });
+    L.marker(s.capitolLL, { icon: capIcon })
+      .bindTooltip(`<b>★ ${s.capitolName}</b><br>${s.capital}, ${s.code} (Draw challenge here)`)
+      .on('click', () => openCapitolPopup(s))
+      .addTo(capitolsLayer);
+  }
+
+  // 2. Airports
+  for (const ap of C4_AIRPORTS) {
+    const isStart = ap.c === 'ORD', isHub = ap.tier === 'hub';
+    L.circleMarker(ap.ll, {
+      radius: isStart ? 7 : isHub ? 5.5 : 4,
+      color: isStart ? '#7b2cbf' : '#005BAC', weight: 2,
+      fillColor: isStart ? '#f3e8ff' : '#e0f2fe', fillOpacity: 1, bubblingMouseEvents: false
+    })
+      .bindTooltip(`✈️ <b>${ap.c}</b> · ${ap.n}${isStart ? ' (Start Hub)' : ''}`)
+      .on('click', () => openAirportBoard(ap.c))
+      .addTo(airportsLayer);
+  }
+
+  // 3. Western Amtrak Stations
+  for (const st of C4_AMTRAK_STATIONS) {
+    L.circleMarker(st.ll, {
+      radius: 4, color: '#007a78', weight: 1.8, fillColor: '#ccfbf1', fillOpacity: 1, bubblingMouseEvents: false
+    })
+      .bindTooltip(`🚆 <b>${st.c}</b> · ${st.n} (${st.st})`)
+      .on('click', () => openAmtrakBoard(st.c))
+      .addTo(amtrakStLayer);
+  }
+}
+buildStaticLayers();
+
+let liveAmtrakList = [], liveRadarList = [];
+async function refreshLiveAmtrak() {
+  if (c4TT()) { window._c4Layers.liveAmtrakLayer.clearLayers(); return; }
+  liveAmtrakList = await c4FetchLiveAmtrak();
+  const lyr = window._c4Layers.liveAmtrakLayer;
+  lyr.clearLayers();
+  for (const tr of liveAmtrakList) {
+    L.circleMarker(tr.ll, { radius: 5, color: '#fff', weight: 1.5, fillColor: '#007a78', fillOpacity: 0.95 })
+      .bindTooltip(`🚆 <b>${esc(tr.route)} #${esc(tr.num)}</b><br>${tr.dest ? 'To ' + esc(tr.dest) + '<br>' : ''}${tr.spd} mph${tr.status ? ' · ' + esc(tr.status) : ''} (${tr.src})`)
+      .addTo(lyr);
+  }
+}
+async function refreshLiveRadar() {
+  if (c4TT() || !map.hasLayer(window._c4Layers.liveRadarLayer)) return;
+  liveRadarList = await c4FetchLiveAircraft();
+  const lyr = window._c4Layers.liveRadarLayer;
+  lyr.clearLayers();
+  for (const ac of liveRadarList) {
+    L.circleMarker(ac.ll, { radius: 3.5, color: '#005BAC', weight: 1, fillColor: '#38bdf8', fillOpacity: 0.85 })
+      .bindTooltip(`✈️ <b>${esc(ac.callsign)}</b> · ${ac.kts} kt · hdg ${ac.hdg}° (OpenSky Live)`)
+      .addTo(lyr);
+  }
+}
+refreshLiveAmtrak();
+setInterval(refreshLiveAmtrak, 90000);
+setInterval(refreshLiveRadar, 60000);
+
+// =========================================================================
+// Map Popups & Travel Planning (Flights, OSRM Driving / Uber / Rental, Amtrak)
+// =========================================================================
+let uiTab = 'travel', flightOrigin = 'ORD', flightDestFilter = '', flightCache = null, amtrakOrigin = 'CHI';
+
+function openStatePopup(s) {
+  const claims = computeClaims(), cl = claims[s.code];
+  const nearAps = C4_AIRPORTS.filter(a => a.c !== 'ORD').map(a => ({ a, d: miles(s.capitolLL, a.ll) })).sort((x, y) => x.d - y.d).slice(0, 2);
+  const nearTr = C4_AMTRAK_STATIONS.filter(a => a.c !== 'CHI').map(a => ({ a, d: miles(s.capitolLL, a.ll) })).sort((x, y) => x.d - y.d)[0];
+  const box = document.createElement('div'); box.className = 'pop pop-wide';
+  box.innerHTML = `<b>${esc(s.name)} (${s.code})</b>
+    <div class="mut" style="margin-bottom:6px">Status: ${cl ? `<b style="color:${TEAM_COL(cl.team)}">Claimed by ${TEAM_NAME(cl.team)}</b>` : '<b>Unclaimed</b>'}<br>
+    Capitol: <b>${esc(s.capitolName)}</b> (${esc(s.capital)})<br>
+    Nearest airports: ${nearAps.map(x => `<b>${x.a.c}</b> (${Math.round(x.d)} mi)`).join(', ')}<br>
+    Nearest Amtrak: <b>${nearTr.a.c}</b> (${Math.round(nearTr.d)} mi)</div>
+    <div class="pop-list">
+      <button id="pDriveCap"><span>🚗 Drive / Uber to ${esc(s.capital)} Capitol</span><span class="mono">OSRM</span></button>
+      <button id="pFlyNear"><span>✈️ Check flights to ${nearAps[0].a.c}</span><span class="mono">${Math.round(nearAps[0].d)} mi</span></button>
+    </div>`;
+  L.popup({ minWidth: 270, maxWidth: 360 }).setLatLng(s.capitolLL).setContent(box).openOn(map);
+  box.querySelector('#pDriveCap').onclick = () => { map.closePopup(); offerDriveTo(s.capitolLL, s.capitolName, { stateCode: s.code }); };
+  box.querySelector('#pFlyNear').onclick = () => {
+    map.closePopup();
+    const myAp = nearestAirportTo(teamPos(MY));
+    flightOrigin = myAp.d <= 2.5 ? myAp.ap.c : flightOrigin;
+    flightDestFilter = nearAps[0].a.c;
+    uiTab = 'flights'; flightCache = null; render(true);
+  };
+}
+function openCapitolPopup(s) { openStatePopup(s); }
+function openAirportBoard(code) {
+  flightOrigin = code; flightDestFilter = ''; uiTab = 'flights'; flightCache = null;
+  document.body.classList.remove('closed');
+  render(true);
+}
+function openAmtrakBoard(code) {
+  amtrakOrigin = code; uiTab = 'amtrak';
+  document.body.classList.remove('closed');
+  render(true);
+}
+function nearestAirportTo(ll) {
+  let best = C4_AIRPORTS[0], bd = Infinity;
+  for (const a of C4_AIRPORTS) { const d = miles(ll, a.ll); if (d < bd) { bd = d; best = a; } }
+  return { ap: best, d: bd };
+}
+function nearestAmtrakTo(ll) {
+  let best = C4_AMTRAK_STATIONS[0], bd = Infinity;
+  for (const a of C4_AMTRAK_STATIONS) { const d = miles(ll, a.ll); if (d < bd) { bd = d; best = a; } }
+  return { st: best, d: bd };
+}
+function nearestCapitolTo(ll) {
+  let best = C4_STATES[0], bd = Infinity;
+  for (const s of C4_STATES) { const d = km(ll, s.capitolLL); if (d < bd) { bd = d; best = s; } }
+  return { st: best, d: bd };
+}
+
+function canMoveNow() {
+  if (!META || !MY || META.winner || META.paused) return { ok: false, why: META?.paused ? 'Game is paused.' : 'Game not active.' };
+  if (isRestTime()) return { ok: false, why: 'Rest Period (9:30 PM – 4:30 AM CT) — wait or skip night.' };
+  if (MY.trip) return { ok: false, why: 'Already in transit.' };
+  if (MY.challenge?.stage === 'dwell') return { ok: false, why: 'Finish your active challenge timer first.' };
+  if (MY.nextMoveDelayUntil && nowMs() < MY.nextMoveDelayUntil) {
+    return { ok: false, why: `Spicy Food recovery cooldown until ${c4Time(MY.nextMoveDelayUntil)} (-0.5 hrs next move).` };
+  }
+  return { ok: true, why: '' };
+}
+
+async function offerDriveTo(toLL, label, opts = {}) {
+  if (!META || !MY) return;
+  const from = teamPos(MY);
+  const box = document.createElement('div'); box.className = 'pop pop-wide';
+  box.innerHTML = `<b>🚗 ${esc(label || 'Drive Destination')}</b><span class="mut">Calculating OSRM highway route &amp; Uber / Rental pricing…</span>`;
+  const pop = L.popup({ minWidth: 300, maxWidth: 380 }).setLatLng(toLL).setContent(box).openOn(map);
+
+  const rt = await c4RouteDrive(from, toLL);
+  const fromAp = nearestAirportTo(from).d <= 2.5;
+  const uber = c4EstimateUber(rt.distMi, rt.durMins, fromAp);
+  const hasRental = !!MY.rental;
+  const rent = c4EstimateRental(rt.distMi, hasRental);
+  const drunkBlocked = (MY.noDriveUntil || 0) > nowMs();
+  const walkMi = rt.distMi, walkMins = Math.max(2, Math.round(walkMi / 3.0 * 60));
+  const moveOk = canMoveNow();
+
+  box.innerHTML = `<b>🚗 ${esc(label || 'Destination')}</b>
+    <div class="mut" style="margin-bottom:6px">${rt.distMi} mi · ${durText(rt.durMins * 60000)} (${esc(rt.src)})</div>
+    ${!moveOk.ok ? `<p class="mut" style="color:var(--red);margin:0 0 6px">${esc(moveOk.why)}</p>` : ''}
+    ${drunkBlocked ? `<p class="mut" style="color:var(--amber);margin:0 0 6px">🍺 Get Intoxicated: driving rental cars blocked until ${c4Time(MY.noDriveUntil)} (Uber &amp; flights OK!)</p>` : ''}
+    <div class="pop-list">
+      <button id="goUber" ${!moveOk.ok || !uber.maxAllowed || MY.budget < uber.price ? 'disabled' : ''}>
+        <span>🚕 UberX (${uber.pickupMins}m pickup)</span><span class="mono">$${uber.price} · ${durText((rt.durMins + uber.pickupMins) * 60000)}</span>
+      </button>
+      <button id="goRent" ${!moveOk.ok || drunkBlocked || MY.budget < rent.price ? 'disabled' : ''}>
+        <span>🚙 ${hasRental ? 'Drive Rental Car (fuel)' : 'Rent Car ($68/d + fuel)'}</span><span class="mono">$${rent.price} · ${durText((rt.durMins + rent.pickupMins) * 60000)}</span>
+      </button>
+      ${walkMi <= 3.5 ? `<button id="goWalk" ${!moveOk.ok ? 'disabled' : ''}><span>🚶 Walk (${walkMi} mi)</span><span class="mono">$0 · ${durText(walkMins * 60000)}</span></button>` : ''}
+    </div>
+    <div class="q" style="margin:6px 0 0;font-size:11px">
+      <a href="${c4GmapsDriveUrl(from, toLL)}" target="_blank" rel="noopener">Google Maps ↗</a>
+      <a href="${c4UberDeepLink(from, toLL, label)}" target="_blank" rel="noopener">Uber Price ↗</a>
+    </div>`;
+  pop.update();
+
+  const launchTrip = (mode, cost, totalMins, pickupMins, extraFn) => {
+    map.closePopup();
+    if (!canMoveNow().ok) return;
+    if (MY.budget < cost) { window.alert(`Not enough budget ($${MY.budget} remaining).`); return; }
+    const t0 = nowMs();
+    const geom = rt.geom.length >= 2 ? rt.geom : [from, toLL];
+    const startMove = t0 + pickupMins * 60000;
+    const endMove = startMove + Math.max(1, totalMins - pickupMins) * 60000;
+    const run = [0];
+    for (let i = 1; i < geom.length; i++) run.push(run[i - 1] + miles(geom[i - 1], geom[i]));
+    const tot = run.at(-1) || 1;
+    const path = [];
+    if (pickupMins > 0) path.push({ ll: roundLL(from), t: t0 });
+    for (let i = 0; i < geom.length; i++) {
+      path.push({ ll: roundLL(geom[i]), t: Math.round(startMove + (endMove - startMove) * (run[i] / tot)) });
+    }
+    mutateMy(m => {
+      m.budget -= cost; m.spent += cost;
+      if (mode !== 'walk') m.drivesTaken = (m.drivesTaken || 0) + 1;
+      if (extraFn) extraFn(m, t0);
+      m.trip = { kind: mode, label: label || 'Destination', dep: startMove, arr: endMove, cost, distMi: rt.distMi, path };
+    }, `${TEAM_NAME(TEAM)} took ${mode === 'uber' ? 'UberX' : mode === 'rental' ? 'Rental Car' : 'a walk'} to ${label || 'destination'} ($${cost}, ${rt.distMi} mi, arr ${c4Time(endMove)}).`);
+  };
+
+  box.querySelector('#goUber').onclick = () => launchTrip('uber', uber.price, rt.durMins + uber.pickupMins, uber.pickupMins);
+  box.querySelector('#goRent').onclick = () => launchTrip('rental', rent.price, rt.durMins + rent.pickupMins, rent.pickupMins, (m, t0) => {
+    if (!m.rental) {
+      const nAp = nearestAirportTo(from);
+      m.rental = { originCode: nAp.ap.c, originName: nAp.ap.n, rentedAt: t0 };
+    }
+  });
+  if (box.querySelector('#goWalk')) box.querySelector('#goWalk').onclick = () => launchTrip('walk', 0, walkMins, 0);
+}
+
+// Book a Domestic US Flight
+async function bookFlight(flt) {
+  const mv = canMoveNow();
+  if (!mv.ok) { window.alert(mv.why); return; }
+  const myAp = nearestAirportTo(teamPos(MY));
+  if (myAp.ap.c !== flt.from || myAp.d > 2.5) {
+    window.alert(`You must be at ${flt.from} (${C4_AIRPORT_MAP[flt.from]?.n}) to board this flight. Drive/Uber to ${flt.from} first!`);
+    return;
+  }
+  const tax = MY.nextFlightTax || 0;
+  let dropFee = 0;
+  if (MY.rental) {
+    dropFee = MY.rental.originCode === flt.from ? 0 : 55;
+  }
+  const totalCost = flt.price + tax + dropFee;
+  if (MY.budget < totalCost) { window.alert(`Not enough budget! Flight + fees = $${totalCost} (you have $${MY.budget}).`); return; }
+
+  // Taboo-code booking prompt when Claim Immediately, But… (+$150 flight surcharge) is active!
+  if (tax > 0) {
+    const ans = window.prompt(`Claim Immediately, But… surcharge (+$${tax})!\nType the exact 3-letter destination airport code (${flt.to}) to confirm your booking (total $${totalCost}):`);
+    if (!ans || ans.trim().toUpperCase() !== flt.to) { window.alert('Booking cancelled — airport code did not match.'); return; }
+  } else {
+    const extraNote = dropFee ? ` (includes $${dropFee} one-way rental car drop-off)` : (MY.rental ? ' (returns rental car at airport)' : '');
+    if (!window.confirm(`Book ${flt.airline} ${flt.fltNum} (${flt.from} → ${flt.to}) departing ${c4Time(flt.dep)} for $${totalCost}${extraNote}?`)) return;
+  }
+
+  // Smooth great-circle curved flight arc with 24 waypoints
+  const t0 = nowMs(), a = flt.fromLL, b = flt.toLL, pts = [{ ll: roundLL(a), t: t0 }];
+  const steps = 24;
+  for (let i = 0; i <= steps; i++) {
+    const f = i / steps;
+    const arch = Math.sin(f * Math.PI) * Math.min(3.2, flt.distMi / 450);
+    const ll = [+(a[0] + (b[0] - a[0]) * f + arch).toFixed(5), +(a[1] + (b[1] - a[1]) * f).toFixed(5)];
+    pts.push({ ll, t: Math.round(flt.dep + (flt.arr - flt.dep) * f) });
+  }
+  mutateMy(m => {
+    m.budget -= totalCost; m.spent += totalCost;
+    m.nextFlightTax = 0;
+    m.rental = null; // rental returned at airport before flying
+    m.flightsTaken = (m.flightsTaken || 0) + 1;
+    m.trip = {
+      kind: 'flight', id: flt.id, fltNum: flt.fltNum, airline: flt.airline,
+      from: flt.from, to: flt.to, label: `${flt.to} (${flt.toName})`,
+      dep: flt.dep, arr: flt.arr, cost: totalCost, distMi: flt.distMi, path: pts
+    };
+  }, `${TEAM_NAME(TEAM)} booked ${flt.airline} ${flt.fltNum} (${flt.from} → ${flt.to}) for $${totalCost}${tax ? ' (incl. +$150 surcharge)' : ''} — arr ${c4Time(flt.arr)}.`);
+}
+
+// Board a Western Amtrak Train
+function bookAmtrak(train, stop) {
+  const mv = canMoveNow();
+  if (!mv.ok) { window.alert(mv.why); return; }
+  const mySt = nearestAmtrakTo(teamPos(MY));
+  if (mySt.st.c !== train.from || mySt.d > 3.0) {
+    window.alert(`You must be within 3 miles of ${train.fromName} to board this Amtrak train. Drive/Uber there first!`);
+    return;
+  }
+  if (MY.budget < stop.price) { window.alert(`Not enough budget! Amtrak fare = $${stop.price} (you have $${MY.budget}).`); return; }
+  if (!window.confirm(`Board ${train.route} from ${train.from} to ${stop.name} (${stop.code}) departing ${c4Time(train.dep)} for $${stop.price}?`)) return;
+  const t0 = nowMs();
+  const stopIdx = train.nextStops.findIndex(x => x.code === stop.code);
+  const path = [{ ll: roundLL(train.fromLL), t: t0 }, { ll: roundLL(train.fromLL), t: train.dep }];
+  for (let i = 0; i <= stopIdx; i++) {
+    const ns = train.nextStops[i];
+    path.push({ ll: roundLL(ns.ll), t: ns.arr });
+  }
+  mutateMy(m => {
+    m.budget -= stop.price; m.spent += stop.price;
+    m.rental = null;
+    m.trainsTaken = (m.trainsTaken || 0) + 1;
+    m.trip = {
+      kind: 'amtrak', id: train.id, route: train.route,
+      from: train.from, to: stop.code, label: `${stop.name} (${stop.code})`,
+      dep: train.dep, arr: stop.arr, cost: stop.price, path
+    };
+  }, `${TEAM_NAME(TEAM)} boarded Amtrak ${train.route} (${train.from} → ${stop.code}) for $${stop.price} — arr ${c4Time(stop.arr)}.`);
+}
+
+// =========================================================================
+// Capitol Challenge Flow (18-Card Deck, Same Deck Per Team, Vetoes & Claims)
+// =========================================================================
+let drawingBusy = false;
+async function drawCapitolChallenge(stateCode) {
+  if (drawingBusy || !META || !MY || META.winner || META.paused) return;
+  if (isRestTime()) { window.alert('Rest Period is active (9:30 PM – 4:30 AM CT).'); return; }
+  const claims = computeClaims();
+  if (claims[stateCode]) { window.alert(`${C4_STATE_MAP[stateCode].name} is already claimed!`); return; }
+  if (MY.trip) { window.alert('Arrive at the State Capitol before drawing a challenge.'); return; }
+  if (MY.challenge) { window.alert('You already have an active challenge in progress.'); return; }
+  const stObj = C4_STATE_MAP[stateCode];
+  if (km(teamPos(MY), stObj.capitolLL) > C4_CAPITOL_RADIUS_KM) {
+    window.alert(`Travel within 0.4 mi of the ${stObj.capitolName} to draw a challenge card.`);
+    return;
+  }
+  drawingBusy = true; render(true);
+  try {
+    let deck = [...(MY.deck || [])];
+    let discard = [...(MY.discard || [])];
+    if (!deck.length) { deck = c4NewDeck(); discard = []; }
+    const cardId = deck.shift();
+    const card = C4_CARD_MAP[cardId];
+
+    // Instant Claim card (Claim Immediately, But… x2)
+    if (card.mode === 'instant_tax') {
+      const now = nowMs();
+      mutateMy(m => {
+        m.deck = deck; m.discard = [...discard, cardId];
+        m.nextFlightTax = (m.nextFlightTax || 0) + 150;
+        m.claims[stateCode] = { at: now, card: card.name };
+      }, `${TEAM_NAME(TEAM)} drew “${card.name}” at ${stObj.capitolName} — CLAIMED ${stObj.name} immediately! (+$150 next flight surcharge)`);
+      checkWinAfterClaim();
+      return;
+    }
+
+    // Locate real OSM venue within 20 miles of the State Capitol
+    const venue = await c4FindChallengeVenue(stObj.capitolLL, card);
+    mutateMy(m => {
+      m.deck = deck;
+      m.challenge = {
+        stateCode, cardId, venue,
+        stage: venue.distMi <= 0.15 ? 'ready' : 'travel',
+        dwellEnd: 0, dwellHrs: card.hrs, note: ''
+      };
+    }, `${TEAM_NAME(TEAM)} drew “${card.name}” at ${stObj.capitolName} (${stObj.code}) — target: ${venue.name} (${venue.distMi} mi).`);
+  } finally {
+    drawingBusy = false; render(true);
+  }
+}
+
+async function vetoActiveChallenge() {
+  if (!MY?.challenge || MY.challenge.stage === 'dwell' || META?.paused) return;
+  if ((MY.vetoes || 0) <= 0) { window.alert('You have used all 2 vetoes!'); return; }
+  const oldCard = C4_CARD_MAP[MY.challenge.cardId], sc = MY.challenge.stateCode;
+  if (!window.confirm(`Use 1 of your ${MY.vetoes} remaining vetoes to discard “${oldCard.name}” and draw a new challenge for ${C4_STATE_MAP[sc].name}?`)) return;
+  mutateMy(m => {
+    m.vetoes = Math.max(0, (m.vetoes || 0) - 1);
+    m.discard = [...(m.discard || []), m.challenge.cardId];
+    m.challenge = null;
+  }, `${TEAM_NAME(TEAM)} VETOED “${oldCard.name}” (${MY.vetoes - 1} vetoes left).`);
+  // If still at capitol, draw replacement automatically
+  if (km(teamPos(MY), C4_STATE_MAP[sc].capitolLL) <= C4_CAPITOL_RADIUS_KM) {
+    drawCapitolChallenge(sc);
+  }
+}
+
+async function beginActiveChallenge() {
+  if (!MY?.challenge || MY.challenge.stage === 'dwell' || META?.paused) return;
+  if (isRestTime()) { window.alert('Rest Period is active (9:30 PM – 4:30 AM CT).'); return; }
+  const ch = MY.challenge, card = C4_CARD_MAP[ch.cardId], stObj = C4_STATE_MAP[ch.stateCode];
+  if (computeClaims()[ch.stateCode]) {
+    mutateMy(m => { m.discard = [...(m.discard || []), ch.cardId]; m.challenge = null; }, `${stObj.name} was already claimed by the opponent — challenge cancelled.`);
+    return;
+  }
+  const distToVenue = miles(teamPos(MY), ch.venue.ll);
+  if (distToVenue > 0.45) {
+    window.alert(`Travel within 0.4 mi of ${ch.venue.name} first (currently ${distToVenue.toFixed(1)} mi away).`);
+    return;
+  }
+  if (MY.budget < card.cost) {
+    window.alert(`You need $${card.cost} for “${card.name}” (only $${MY.budget} left). Use a Veto or abandon!`);
+    return;
+  }
+  // Local Paper Puzzle: exact 15% chance no local newspaper is available -> free auto-redraw!
+  if (card.mode === 'paper' && !ch.paperChecked && Math.random() < 0.15) {
+    window.alert('📰 Local Paper Puzzle (15% RNG): No local newspaper in stock! Free automatic redraw — no veto spent.');
+    mutateMy(m => {
+      m.discard = [...(m.discard || []), ch.cardId];
+      m.challenge = null;
+    }, `${TEAM_NAME(TEAM)} hit the 15% “No Paper” auto-redraw on Local Paper Puzzle in ${stObj.name}!`);
+    return;
+  }
+
+  // Run browser-enforced interactive mini-game (Bowling, Bugs, Dance, Busk, Paper Wordle, Museum Trivia, Painting, Spicy)
+  const res = await c4PlayMiniGame(card, stObj);
+  if (!res?.ok || !MY?.challenge) return;
+
+  const now = nowMs();
+  const hrs = res.hrsOverride != null ? res.hrsOverride : card.hrs;
+  const dwellEnd = Math.round(now + hrs * 3600000);
+  const netCost = card.cost - (res.cashDelta || 0);
+
+  mutateMy(m => {
+    m.budget -= netCost;
+    if (card.cost > 0) m.spent += card.cost;
+    m.challenge = { ...m.challenge, stage: 'dwell', dwellStart: now, dwellEnd, dwellHrs: hrs, note: res.note || '', cashDelta: res.cashDelta || 0 };
+  }, `${TEAM_NAME(TEAM)} started “${card.name}” in ${stObj.name} (${hrs} hrs, ${card.cost ? '$' + card.cost : res.cashDelta ? '+$' + res.cashDelta : '$0'}${res.note ? ' · ' + res.note : ''}) — completes ${c4Time(dwellEnd)}.`);
+}
+
+function abandonChallenge() {
+  if (!MY?.challenge || META?.paused) return;
+  const card = C4_CARD_MAP[MY.challenge.cardId];
+  if (!window.confirm(`Abandon “${card.name}” without claiming the state? (Card goes to discard.)`)) return;
+  mutateMy(m => {
+    m.discard = [...(m.discard || []), m.challenge.cardId];
+    m.challenge = null;
+  }, `${TEAM_NAME(TEAM)} abandoned “${card.name}”.`);
+}
+
+function takeDailyMealStop() {
+  const mv = canMoveNow();
+  if (!mv.ok) { window.alert(mv.why); return; }
+  const day = c4DayKey(nowMs());
+  if ((MY.mealDays || []).includes(day)) { window.alert('You already ate your daily meal today!'); return; }
+  if (MY.budget < 25) { window.alert('Not enough budget ($25).'); return; }
+  const end = nowMs() + 30 * 60000;
+  mutateMy(m => {
+    m.budget -= 25; m.spent += 25;
+    m.mealDays = [...new Set([...(m.mealDays || []), day])];
+    m.trip = { kind: 'meal', label: 'Daily Meal Stop', dep: nowMs(), arr: end, cost: 25, path: [{ ll: roundLL(teamPos(m)), t: nowMs() }, { ll: roundLL(teamPos(m)), t: end }] };
+  }, `${TEAM_NAME(TEAM)} took a 30-min Daily Meal stop ($25).`);
+}
+
+function digOpponentTreasure(tr) {
+  if (!MY || !tr || tr.owner === TEAM || META?.paused) return;
+  if (miles(teamPos(MY), tr.ll) > 0.5) { window.alert('Travel within 0.5 mi of the treasure spot to dig it up!'); return; }
+  mutateMy(m => {
+    m.budget += 50;
+    m.dugTreasures = [...new Set([...(m.dugTreasures || []), tr.id])];
+  }, `${TEAM_NAME(TEAM)} dug up ${TEAM_NAME(tr.owner)}’s buried treasure in ${tr.stateCode} for +$50!`);
+}
+
+function checkWinAfterClaim() {
+  if (!META || META.winner) return;
+  const claims = computeClaims();
+  for (const t of ['R', 'Y']) {
+    const win = c4CheckWin(claims, t);
+    if (win) {
+      if (TEAM === 'R') {
+        META.winner = t; META.winDir = win.dir; META.winStates = win.states; META.winLine = win.line; META.overAt = nowMs();
+        pushMeta(true);
+      } else {
+        // Also display immediately on Team Y
+        META = { ...META, winner: t, winDir: win.dir, winStates: win.states, winLine: win.line, overAt: nowMs() };
+      }
+      showVictoryDialog();
+      return;
+    }
+  }
+}
+
+function showVictoryDialog() {
+  const d = $('c4Dlg'); if (!d || !META?.winner) return;
+  const claims = computeClaims();
+  const rCnt = Object.values(claims).filter(x => x.team === 'R').length;
+  const yCnt = Object.values(claims).filter(x => x.team === 'Y').length;
+  d.innerHTML = `<h2>🏆 ${TEAM_NAME(META.winner)} Wins Connect 4!</h2>
+    <p class="big" style="color:${TEAM_COL(META.winner)}">${META.winStates.join(' → ')}</p>
+    <p><b>${esc(META.winDir)}</b> straight line across 4 Western states!</p>
+    <p class="mut">States claimed: Red ${rCnt} · Yellow ${yCnt}<br>
+    Elapsed race time: ${hms((META.overAt || nowMs()) - META.startedAt)}</p>
+    <div class="dice-act">${TEAM === 'R' ? '<button id="c4NewGame" class="btn-h">New Race</button>' : ''}<button id="c4CloseWin">Close</button></div>`;
+  if ($('c4NewGame')) $('c4NewGame').onclick = () => { d.close(); resetRace(); };
+  $('c4CloseWin').onclick = () => d.close();
+  if (!d.open) d.showModal();
+}
+
+// =========================================================================
+// Mutual Speed-Up (1x Live or 2x–60x Timetable-Only), Pause & Skip Night
+// =========================================================================
+function applySpeedChange(targetSpd, realNow = utcNow()) {
+  if (TEAM !== 'R' || !META || META.winner || META.paused) return;
+  const spd = Math.max(1, Math.min(60, Math.round(Number(targetSpd) || 1)));
+  const curGame = nowMs();
+  META.speed = spd;
+  if (spd > 1) META.timetableOnly = true;
+  if (META.timetableOnly) { META.speedBaseReal = realNow; META.speedBaseGame = curGame; }
+  flightCache = null;
+  mutateMy(m => { m.speedIntent = null; }, `Game speed set to ${spd}× by mutual agreement (${META.timetableOnly ? 'Timetable-Only mode' : 'Live mode'}).`);
+  pushMeta(true);
+  if (META.timetableOnly) { window._c4Layers.liveAmtrakLayer.clearLayers(); window._c4Layers.liveRadarLayer.clearLayers(); }
+  render(true);
+}
+
+function sendSpeedIntent(kind, val) {
+  if (!META || !MY || META.winner || META.paused) return;
+  const realNow = utcNow(), curSpd = c4Speed();
+  const spd = Math.max(1, Math.min(60, Math.round(Number(val) || 1)));
+  const oppSpd = OPP?.speedIntent?.speed || 0;
+  if (kind === 'req') {
+    if (spd === curSpd) return;
+    if (TEAM === 'R' && (oppSpd === spd || !OPP)) return applySpeedChange(spd, realNow);
+    mutateMy(m => { m.speedIntent = { speed: spd, ts: realNow }; }, `${TEAM_NAME(TEAM)} proposed ${spd}× game speed${spd > 1 ? ' (Timetable-Only)' : ''}.`);
+  } else if (kind === 'cancel') {
+    mutateMy(m => { m.speedIntent = null; }, `${TEAM_NAME(TEAM)} cancelled the speed request.`);
+  } else if (kind === 'decline') {
+    mutateMy(m => { m.speedDeclineTs = realNow; m.speedIntent = null; }, `${TEAM_NAME(TEAM)} declined the speed request.`);
+  }
+}
+
+function openSpeedDialog() {
+  const d = $('speedDlg'); if (!d || !META || META.winner || META.paused) return;
+  const curSpd = c4Speed(), tt = c4TT(), oppSpd = OPP?.speedIntent?.speed || 0;
+  let picked = oppSpd && oppSpd !== curSpd ? oppSpd : (curSpd === 1 ? 15 : curSpd);
+  const draw = () => {
+    const same = picked === curSpd, agree = oppSpd === picked && !same;
+    d.innerHTML = `<h2>Game Speed (Mutual Agreement)</h2>
+      <p class="mut">${tt ? `Currently running at <b>${curSpd}× Timetable-Only</b> (scheduled flights, OSRM drives &amp; Amtrak).` : 'Currently running at <b>1× Live</b> (real-time Amtrak GPS, live aircraft radar &amp; live flight status). Setting 2×–60× switches to <b>Timetable-Only</b> once both teams agree.'}</p>
+      <div class="speed-presets">${SPEED_PRESETS.map(v => `<button type="button" data-sp="${v}" class="${picked === v ? 'on' : ''}">${v}×${v === 1 && !tt ? ' Live' : ''}</button>`).join('')}</div>
+      <label class="lobby-field">Custom speed (1–60×) <input id="customSpeedIn" class="mono" type="number" min="1" max="60" step="1" value="${picked}"></label>
+      <div class="dice-act">
+        <button id="spGo" class="btn-fill-s" ${same ? 'disabled' : ''}>${same ? `Already ${curSpd}×` : agree ? `Agree & Set ${picked}×` : `Propose ${picked}×`}</button>
+        <button id="spClose">Close</button>
+      </div>`;
+    d.querySelectorAll('[data-sp]').forEach(b => b.onclick = () => { picked = +b.dataset.sp; draw(); });
+    $('customSpeedIn').oninput = e => { picked = Math.max(1, Math.min(60, Math.round(Number(e.target.value) || 1))); const pb = $('spGo'); pb.disabled = picked === curSpd; pb.textContent = picked === curSpd ? `Already ${curSpd}×` : `Propose ${picked}×`; };
+    $('spGo').onclick = () => { d.close(); sendSpeedIntent('req', picked); };
+    $('spClose').onclick = () => d.close();
+  };
+  draw();
+  if (!d.open) d.showModal();
+}
+
+function sendPauseIntent(kind) {
+  if (!META || !MY || META.winner) return;
+  const realNow = utcNow(), want = META.paused ? 'resume' : 'pause';
+  const oppWants = OPP?.pauseIntent?.kind === want;
+  if (kind === 'req') {
+    if (TEAM === 'R' && (oppWants || !OPP)) {
+      if (META.paused) {
+        const realDt = Math.max(0, realNow - (META.pausedReal || realNow));
+        META.speedBaseReal = realNow; META.speedBaseGame = META.paused;
+        META.timetableOnly = true; // preserve exact virtual clock across pauses cleanly
+        META.paused = 0; META.pausedReal = 0; META.pausedTotal = (META.pausedTotal || 0) + realDt;
+        mutateMy(m => { m.pauseIntent = null; }, `Race resumed after ${durText(realDt)}.`);
+        pushMeta(true);
+      } else {
+        META.paused = nowMs(); META.pausedReal = realNow;
+        mutateMy(m => { m.pauseIntent = null; }, `Race paused at ${c4Time(META.paused)}.`);
+        pushMeta(true);
+      }
+      render(true);
+      return;
+    }
+    mutateMy(m => { m.pauseIntent = { kind: want, ts: realNow }; }, `${TEAM_NAME(TEAM)} requested to ${want} the race.`);
+  } else if (kind === 'cancel') {
+    mutateMy(m => { m.pauseIntent = null; }, `${TEAM_NAME(TEAM)} cancelled the ${want} request.`);
+  } else if (kind === 'decline') {
+    mutateMy(m => { m.pauseDeclineTs = realNow; m.pauseIntent = null; }, `${TEAM_NAME(TEAM)} declined the ${want} request.`);
+  }
+}
+
+function skipNightMutual() {
+  if (!META || !MY || !isRestTime() || META.paused || META.winner) return;
+  const target = nextMorning430(nowMs()), realNow = utcNow();
+  if (TEAM === 'R' && (!OPP || (OPP.skipNightIntent && Math.abs(OPP.skipNightIntent - target) < 3600000))) {
+    META.timetableOnly = true; META.speedBaseReal = realNow; META.speedBaseGame = target;
+    flightCache = null;
+    mutateMy(m => { m.skipNightIntent = 0; }, `Both teams skipped the Rest Period straight to 4:30 AM CT (${c4Time(target)})!`);
+    pushMeta(true); render(true);
+    return;
+  }
+  mutateMy(m => { m.skipNightIntent = target; }, `${TEAM_NAME(TEAM)} voted to skip Rest Period to 4:30 AM CT.`);
+}
+
+// =========================================================================
+// Cloud Sync (Dual-Broker MQTT + Optional Firebase RTDB + BroadcastChannel)
+// =========================================================================
+function setConn(text, cls) {
+  const el = $('conn'); if (!el) return;
+  el.textContent = text; el.className = 'conn' + (cls ? ' conn-' + cls : '');
+}
+function updateConnUi() {
+  const up = CLOUD_DB ? fbOk : brokers.some(b => b.connected);
+  const local = Date.now() - localPartnerAt < 45000;
+  const oppUp = (partnerOnline && Date.now() - partnerSeenAt < 95000) || local;
+  if (!up && !local) setConn('Connecting to cloud…', 'wait');
+  else setConn(`${CLOUD_DB ? 'Firebase' : 'Cloud'} synced · ${TEAM_NAME(OTHER)} ${oppUp ? 'online' : 'offline'}`, 'ok');
+}
+function writeSlot(slot, obj, force) {
+  if (!ROOM) return;
+  const str = JSON.stringify(obj);
+  if (!force && lastSent[slot] === str) return;
+  lastSent[slot] = str;
+  if (bc) try { bc.postMessage({ type: 'slot', slot, data: obj, from: CLIENT_ID, team: TEAM }); } catch {}
+  if (CLOUD_DB) {
+    fetch(`${CLOUD_DB}/c4v1/${encodeURIComponent(ROOM)}/${slot}.json`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: str })
+      .then(r => { fbOk = r.ok; updateConnUi(); }).catch(() => { fbOk = false; updateConnUi(); });
+  } else {
+    pendingWrites[slot] = str;
+    for (const b of brokers) if (b.connected && b.client) try { b.client.publish(`${C4_PREFIX}${ROOM}/${slot}`, str, { retain: true, qos: 0 }); } catch {}
+  }
+}
+function pushMeta(force) {
+  if (TEAM !== 'R' || !META) return;
+  META.rev = (META.rev || 0) + 1; META.updatedAt = utcNow(); META.by = CLIENT_ID;
+  try { localStorage.setItem(SAVE_KEY + '_meta', JSON.stringify(META)); } catch {}
+  writeSlot('meta', META, force);
+}
+function mutateMy(fn, logMsg, force) {
+  if (!MY) return;
+  if (fn) fn(MY);
+  if (logMsg) {
+    (MY.log || (MY.log = [])).unshift(logObj(logMsg, nowMs()));
+    if (MY.log.length > 100) MY.log.length = 100;
+  }
+  MY.rev = (MY.rev || 0) + 1; MY.updatedAt = utcNow(); MY.by = CLIENT_ID;
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(MY)); } catch {}
+  writeSlot('team' + TEAM, MY, !!force);
+  render();
+}
+function dispatchSlot(slot, data) {
+  if (!data || data.by === CLIENT_ID) return;
+  if (slot === 'meta') {
+    if (data.cleared) {
+      META = MY = OPP = null;
+      try { localStorage.removeItem(SAVE_KEY); localStorage.removeItem(SAVE_KEY + '_meta'); } catch {}
+      render(true); return;
+    }
+    if (!META || data.gid !== META.gid || (data.rev || 0) > (META.rev || 0)) {
+      const newGame = !META || data.gid !== META.gid;
+      META = data;
+      try { localStorage.setItem(SAVE_KEY + '_meta', JSON.stringify(META)); } catch {}
+      if (TEAM === 'Y' && (!MY || MY.gid !== META.gid)) {
+        MY = makeTeamDoc('Y', META.gid);
+        mutateMy(null, 'Team Yellow joined at Chicago O’Hare (ORD) with $5,000!', true);
+      }
+      if (newGame) flightCache = null;
+      if (META.winner) showVictoryDialog();
+      render(true);
+    }
+  } else if (slot === 'team' + OTHER) {
+    if (data.cleared) return;
+    if (META && data.gid !== META.gid) return;
+    if (OPP && OPP.gid === data.gid && (data.rev || 0) <= (OPP.rev || 0)) return;
+    OPP = data;
+    partnerOnline = true; partnerSeenAt = Date.now(); updateConnUi();
+    // Host reconciles mutual intents (speed, pause, skip-night, win check)
+    if (TEAM === 'R' && META && !META.winner) {
+      const realNow = utcNow();
+      if (MY?.speedIntent?.speed && OPP.speedIntent?.speed === MY.speedIntent.speed && OPP.speedIntent.speed !== c4Speed()) {
+        applySpeedChange(OPP.speedIntent.speed, realNow);
+      }
+      const want = META.paused ? 'resume' : 'pause';
+      if (MY?.pauseIntent?.kind === want && OPP.pauseIntent?.kind === want) {
+        sendPauseIntent('req');
+      }
+      if (isRestTime() && MY?.skipNightIntent && OPP.skipNightIntent) {
+        skipNightMutual();
+      }
+      checkWinAfterClaim();
+    }
+    render();
+  } else if (slot === 'team' + TEAM) {
+    if (data.cleared) return;
+    if (MY && MY.gid === data.gid && (data.rev || 0) <= (MY.rev || 0)) return;
+    MY = data;
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify(MY)); } catch {}
+    render();
+  }
+}
+
+function initCloud() {
+  if ($('roomCode')) $('roomCode').textContent = ROOM || '—';
+  const badge = $('c4TeamBadge');
+  if (badge) {
+    badge.textContent = TEAM === 'R' ? 'TEAM RED' : 'TEAM YELLOW';
+    badge.className = 'badge ' + (TEAM === 'R' ? 'badge-h' : 'badge-y');
+  }
+  if ($('copyLink')) $('copyLink').onclick = () => {
+    const q = new URLSearchParams({ room: ROOM, team: OTHER });
+    if (CLOUD_DB) q.set('db', CLOUD_DB);
+    const url = new URL('connect4.html?' + q.toString(), location.href).href;
+    navigator.clipboard?.writeText(url).then(() => { $('copyLink').textContent = 'Copied!'; setTimeout(() => { $('copyLink').textContent = 'Copy invite'; }, 1600); }).catch(() => window.prompt('Share opponent link:', url));
+  };
+  if ($('pubBtn') && TEAM === 'R') {
+    $('pubBtn').hidden = false;
+    const updP = () => { $('pubBtn').textContent = roomMeta.pub ? 'Public' : 'Private'; $('pubBtn').className = roomMeta.pub ? 'pub-on' : ''; };
+    updP();
+    $('pubBtn').onclick = () => { roomMeta.pub = !roomMeta.pub; try { localStorage.setItem(META_KEY, JSON.stringify(roomMeta)); } catch {} updP(); lobbyHost?.sync(); };
+  }
+  if (!ROOM) { cloudChecked = true; render(true); return; }
+
+  // Restore local cache
+  try {
+    const rm = localStorage.getItem(SAVE_KEY + '_meta'), rt = localStorage.getItem(SAVE_KEY);
+    if (rm) META = JSON.parse(rm);
+    if (rt) MY = JSON.parse(rt);
+    if (META && MY && MY.gid !== META.gid) MY = null;
+  } catch {}
+
+  if (typeof BroadcastChannel === 'function') {
+    bc = new BroadcastChannel('c4-v1-' + ROOM);
+    bc.onmessage = e => {
+      const d = e.data; if (!d || d.from === CLIENT_ID) return;
+      if (d.team && d.team !== TEAM) { localPartnerAt = Date.now(); updateConnUi(); }
+      if (d.type === 'probe') {
+        if (TEAM === 'R' && META) bc.postMessage({ type: 'slot', slot: 'meta', data: META, from: CLIENT_ID, team: TEAM });
+        if (MY) bc.postMessage({ type: 'slot', slot: 'team' + TEAM, data: MY, from: CLIENT_ID, team: TEAM });
+        return;
+      }
+      if (d.type === 'slot') dispatchSlot(d.slot, d.data);
+    };
+    try { bc.postMessage({ type: 'probe', from: CLIENT_ID, team: TEAM }); } catch {}
+  }
+
+  if (TEAM === 'R' && typeof hostLobby === 'function') {
+    lobbyHost = hostLobby(ROOM, () => ({
+      open: !!roomMeta.pub && !partnerOnline && !META?.winner && !META?.paused,
+      host: roomMeta.host || 'Team Red',
+      note: roomMeta.note || 'Connect 4 Across America ($5,000)',
+      mode: 'C4',
+      phase: META ? 'racing' : 'waiting',
+      createdAt: roomMeta.createdAt
+    }));
+  }
+
+  cloudCheckTimer = setTimeout(() => { cloudChecked = true; render(true); }, 1800);
+  if (CLOUD_DB) {
+    const fetchFb = async () => {
+      for (const s of ['meta', 'teamR', 'teamY']) {
+        try {
+          const r = await fetch(`${CLOUD_DB}/c4v1/${encodeURIComponent(ROOM)}/${s}.json`, { cache: 'no-store' });
+          if (r.ok) { fbOk = true; const d = await r.json(); if (d) dispatchSlot(s, d); }
+        } catch {}
+      }
+      cloudChecked = true; updateConnUi(); render();
+    };
+    fetchFb();
+    fbPoll = setInterval(fetchFb, 6000);
+  } else if (typeof window.mqtt?.connect === 'function') {
+    const subs = [`${C4_PREFIX}${ROOM}/meta`, `${C4_PREFIX}${ROOM}/teamR`, `${C4_PREFIX}${ROOM}/teamY`];
+    brokers = C4_BROKERS.map((cfg, idx) => {
+      const b = { name: cfg.name, client: null, connected: false };
+      const c = window.mqtt.connect(cfg.url, { clientId: `c4-${TEAM}-${ROOM}-${CLIENT_ID}-${idx}`, clean: true, connectTimeout: 5000, reconnectPeriod: 3500 });
+      b.client = c;
+      c.on('connect', () => {
+        b.connected = true; updateConnUi();
+        c.subscribe(subs, { qos: 0 }, () => {
+          setTimeout(() => {
+            cloudChecked = true;
+            for (const sl of Object.keys(pendingWrites)) try { c.publish(`${C4_PREFIX}${ROOM}/${sl}`, pendingWrites[sl], { retain: true, qos: 0 }); } catch {}
+            if (TEAM === 'R' && META) pushMeta(true);
+            if (MY) writeSlot('team' + TEAM, MY, true);
+            render();
+          }, 300);
+        });
+      });
+      c.on('message', (topic, buf) => {
+        const sl = topic.slice((C4_PREFIX + ROOM + '/').length);
+        try { dispatchSlot(sl, JSON.parse(buf.toString())); } catch {}
+      });
+      c.on('offline', () => { b.connected = false; updateConnUi(); });
+      c.on('close', () => { b.connected = false; updateConnUi(); });
+      return b;
+    });
+  } else {
+    cloudChecked = true;
+  }
+}
+
+function startNewRace() {
+  if (TEAM !== 'R') return;
+  const now = utcNow();
+  const restOn = $('c4RestChk') ? $('c4RestChk').checked : true;
+  const tName = ($('c4HostName')?.value || roomMeta.host || 'Team Red').trim().slice(0, 24);
+  roomMeta.host = tName;
+  META = {
+    v: 1, gid: now, rev: 1, updatedAt: now, startedAt: now,
+    restPeriod: restOn, paused: 0, pausedReal: 0, pausedTotal: 0,
+    speed: 1, timetableOnly: false, speedBaseReal: 0, speedBaseGame: 0,
+    winner: null, winDir: '', winStates: [], winLine: null, overAt: 0
+  };
+  MY = makeTeamDoc('R', now);
+  MY.name = tName;
+  OPP = null; flightCache = null;
+  mutateMy(null, `Connect 4 Across America started at Chicago O’Hare (ORD)! Both teams have $5,000, 2 vetoes, and the 18-card Capitol deck.`, true);
+  pushMeta(true);
+  lobbyHost?.sync();
+  render(true);
+}
+function resetRace() {
+  if (TEAM !== 'R') return;
+  const clr = { cleared: true, ts: utcNow(), by: CLIENT_ID };
+  writeSlot('meta', clr, true); writeSlot('teamR', clr, true); writeSlot('teamY', clr, true);
+  META = MY = OPP = null; flightCache = null;
+  try { localStorage.removeItem(SAVE_KEY); localStorage.removeItem(SAVE_KEY + '_meta'); } catch {}
+  render(true);
+}
+
+// =========================================================================
+// Main Loop (Tick) & Rendering
+// =========================================================================
+function tick() {
+  updateClock();
+  if (!META || !MY || META.paused || META.winner) return;
+  const now = nowMs();
+  let dirty = false;
+
+  // 1. Complete active trip (flight / Uber / rental / walk / Amtrak / meal)
+  if (MY.trip && now >= MY.trip.arr) {
+    const tr = MY.trip, destLL = tr.path.at(-1).ll;
+    MY.pos = destLL;
+    MY.locName = tr.label;
+    MY.trip = null;
+    if (MY.challenge && MY.challenge.stage === 'travel' && miles(destLL, MY.challenge.venue.ll) <= 0.45) {
+      MY.challenge.stage = 'ready';
+    }
+    (MY.log || (MY.log = [])).unshift(logObj(`${TEAM_NAME(TEAM)} arrived at ${tr.label}.`, tr.arr));
+    dirty = true;
+  }
+
+  // 2. Complete active challenge dwell timer -> CLAIM STATE!
+  if (MY.challenge?.stage === 'dwell' && now >= MY.challenge.dwellEnd) {
+    const ch = MY.challenge, card = C4_CARD_MAP[ch.cardId], stObj = C4_STATE_MAP[ch.stateCode];
+    const claims = computeClaims();
+    const alreadyTaken = claims[ch.stateCode] && claims[ch.stateCode].team !== TEAM;
+    MY.discard = [...(MY.discard || []), ch.cardId];
+    if (card.meal) MY.mealDays = [...new Set([...(MY.mealDays || []), c4DayKey(ch.dwellEnd)])];
+    if (card.noDriveHrs) MY.noDriveUntil = ch.dwellEnd + card.noDriveHrs * 3600000;
+    if (card.nextMoveDelayHrs) MY.nextMoveDelayUntil = ch.dwellEnd + card.nextMoveDelayHrs * 3600000;
+    if (card.mode === 'treasure') {
+      (MY.treasures || (MY.treasures = [])).push({ id: 'tr_' + ch.dwellEnd.toString(36), stateCode: ch.stateCode, ll: roundLL(ch.venue.ll), name: ch.venue.name });
+    }
+    MY.challenge = null;
+    if (!alreadyTaken) {
+      MY.claims[ch.stateCode] = { at: ch.dwellEnd, card: card.name };
+      (MY.log || (MY.log = [])).unshift(logObj(`🏁 ${TEAM_NAME(TEAM)} completed “${card.name}” and CLAIMED ${stObj.name} (${stObj.code})!`, ch.dwellEnd));
+    } else {
+      (MY.log || (MY.log = [])).unshift(logObj(`${TEAM_NAME(TEAM)} finished “${card.name}”, but ${stObj.name} was already claimed!`, ch.dwellEnd));
+    }
+    dirty = true;
+  }
+
+  if (dirty) {
+    mutateMy(null, null, false);
+    checkWinAfterClaim();
+  } else {
+    updateMapDots();
+  }
+}
+
+function updateClock() {
+  const el = $('clock'); if (!el) return;
+  if (!META) { el.textContent = '00:00:00'; el.className = ''; return; }
+  const now = nowMs();
+  const elapsed = hms((META.overAt || now) - META.startedAt);
+  const spdTag = c4Speed() > 1 ? `${c4Speed()}× · ` : '';
+  el.textContent = META.paused ? 'PAUSED · ' + elapsed : spdTag + elapsed;
+  el.className = META.paused ? 'clock-paused' : '';
+  const clkEl = $('c4LocalClk');
+  if (clkEl) clkEl.textContent = c4ClockSec(now) + ' CT';
+}
+
+function updateMapDots() {
+  if (!META) return;
+  const rDoc = TEAM === 'R' ? MY : OPP;
+  const yDoc = TEAM === 'Y' ? MY : OPP;
+  if (rDoc) teamDots.R.setLatLng(teamPos(rDoc)).addTo(map);
+  if (yDoc) teamDots.Y.setLatLng(teamPos(yDoc)).addTo(map);
+}
+
+function updateMapVisuals() {
+  const claims = computeClaims();
+  for (const s of C4_STATES) {
+    const p = statePolys[s.code], cl = claims[s.code];
+    if (!p) continue;
+    if (cl?.team === 'R') p.setStyle({ color: '#c8102e', weight: 2.4, fillColor: '#c8102e', fillOpacity: 0.34 });
+    else if (cl?.team === 'Y') p.setStyle({ color: '#b47b00', weight: 2.4, fillColor: '#ffb000', fillOpacity: 0.36 });
+    else p.setStyle({ color: '#475569', weight: 1.5, fillColor: '#64748b', fillOpacity: 0.09 });
+  }
+  dynamicLayer.clearLayers();
+  if (!META) { teamDots.R.remove(); teamDots.Y.remove(); return; }
+  updateMapDots();
+
+  // Draw active trips for both teams
+  for (const doc of [MY, OPP]) {
+    if (!doc?.trip?.path?.length) continue;
+    const col = TEAM_COL(doc.team), isFlt = doc.trip.kind === 'flight';
+    L.polyline(doc.trip.path.map(x => x.ll), { color: col, weight: isFlt ? 3 : 4, dashArray: isFlt ? '7 6' : null, opacity: 0.9, interactive: false }).addTo(dynamicLayer);
+  }
+
+  // Draw my active challenge venue pin
+  if (MY?.challenge?.venue?.ll) {
+    const v = MY.challenge.venue;
+    L.circleMarker(v.ll, { radius: 8, color: '#fff', weight: 2, fillColor: '#7b2cbf', fillOpacity: 0.95 })
+      .bindTooltip(`🎯 Challenge Venue: ${esc(v.name)}`)
+      .on('click', () => offerDriveTo(v.ll, v.name))
+      .addTo(dynamicLayer);
+  }
+
+  // Draw buried $50 treasures (yours visible; opponent's visible if within 25 miles so you can hunt/dig it!)
+  const myLL = teamPos(MY);
+  for (const tr of computeTreasures()) {
+    if (tr.owner === TEAM || miles(myLL, tr.ll) <= 25) {
+      L.circleMarker(tr.ll, { radius: 6, color: '#854d0e', weight: 2, fillColor: '#facc15', fillOpacity: 0.95 })
+        .bindTooltip(tr.owner === TEAM ? `💰 Your Buried $50 Treasure (${tr.stateCode})` : `💰 Opponent’s Buried $50 Treasure! Drive within 0.5 mi to dig up!`)
+        .on('click', () => tr.owner !== TEAM ? offerDriveTo(tr.ll, 'Buried Treasure ($50)') : null)
+        .addTo(dynamicLayer);
+    }
+  }
+
+  // Draw winning Connect 4 line!
+  if (META.winLine?.length === 2) {
+    L.polyline(META.winLine, { color: '#fff', weight: 9, opacity: 0.85, interactive: false }).addTo(dynamicLayer);
+    L.polyline(META.winLine, { color: TEAM_COL(META.winner), weight: 5, opacity: 1, interactive: false }).addTo(dynamicLayer);
+  }
+}
+
+function updateHeaderBtns() {
+  const sb = $('speedBtn'), pb = $('pauseBtn');
+  if (!META || META.winner) { if (sb) sb.hidden = true; if (pb) pb.hidden = true; return; }
+  if (sb) {
+    sb.hidden = false; sb.disabled = !!META.paused;
+    const spd = c4Speed(), tt = c4TT(), oppS = OPP?.speedIntent?.speed, myS = MY?.speedIntent?.speed;
+    if (oppS && oppS !== spd && myS !== oppS) { sb.textContent = `Agree ${oppS}×?`; sb.className = 'speed-btn pause-alert'; }
+    else if (myS && myS !== spd) { sb.textContent = `Req ${myS}×…`; sb.className = 'speed-btn pause-wait'; }
+    else if (spd > 1) { sb.textContent = `${spd}× TT`; sb.className = 'speed-btn speed-fast'; }
+    else if (tt) { sb.textContent = '1× TT'; sb.className = 'speed-btn speed-tt'; }
+    else { sb.textContent = '1× Live'; sb.className = 'speed-btn'; }
+  }
+  if (pb) {
+    pb.hidden = false;
+    const want = META.paused ? 'resume' : 'pause';
+    const oppW = OPP?.pauseIntent?.kind === want, myW = MY?.pauseIntent?.kind === want;
+    if (oppW && !myW) { pb.textContent = META.paused ? 'Agree & Resume' : 'Agree & Pause'; pb.className = 'pause-btn pause-alert'; }
+    else if (myW) { pb.textContent = 'Cancel ' + want; pb.className = 'pause-btn pause-wait'; }
+    else { pb.textContent = META.paused ? 'Resume' : 'Pause'; pb.className = 'pause-btn' + (META.paused ? ' pause-ready' : ''); }
+  }
+}
+
+let lastHtml = '', lastLog = '';
+function render(force) {
+  updateClock(); updateHeaderBtns(); updateMapVisuals();
+  let h = '';
+  if (!META) {
+    if (TEAM === 'R') {
+      h = `<h2>Connect 4 Across America · <span class="mono">${esc(ROOM)}</span></h2>
+        <p class="mut">Race across all <b>22 contiguous US states west of the Mississippi River</b> from <b>Chicago O’Hare (ORD)</b>. Claim 4 states in a straight North–South, East–West, or Diagonal line by visiting each state’s Capitol building and completing a card from your 18-card challenge deck!</p>
+        <div class="alert" style="border-color:var(--teal);margin:10px 0">
+          <b>Rules &amp; Starting Setup</b>
+          <ul style="margin:6px 0 0;padding-left:18px;font-size:12px">
+            <li><b>$5,000</b> travel &amp; challenge budget for each team</li>
+            <li><b>18-card Capitol challenge deck</b> (same 18 cards for each team) + <b>2 Vetoes</b></li>
+            <li><b>Flights</b> (Google Flights / FlightRadar links &amp; optional APIs), <b>OSRM Driving</b> (Uber vs Rental Car), &amp; <b>Western Amtrak</b> (live GPS via amtrak.io)</li>
+            <li><b>1× Live</b> or <b>Mutual Speed-Up up to 60×</b></li>
+          </ul>
+        </div>
+        <label class="lobby-field">Your Team Name <input id="c4HostName" maxlength="24" value="${esc(roomMeta.host || 'Team Red')}"></label>
+        <label class="chk" style="margin:8px 0 12px"><input type="checkbox" id="c4RestChk" checked> Enforce overnight Rest Period (9:30 PM – 4:30 AM CT, with mutual Skip Night)</label>
+        <div class="q"><button class="btn-h" data-do="startc4">Start Connect 4 Race ($5,000)</button><button data-do="openopp">Open Team Yellow tab (test both)</button></div>
+        <p class="mut" style="margin-top:10px"><a href="index.html">Back to Jet-lag online lobby</a></p>`;
+    } else {
+      h = `<h2>Join Connect 4 · <span class="mono">${esc(ROOM || '—')}</span></h2>
+        <p>${cloudChecked ? 'Waiting for Team Red to start the race in this room…' : 'Checking cloud for room ' + esc(ROOM) + '…'}</p>
+        <p class="mut"><a href="index.html">Back to Jet-lag online lobby</a></p>`;
+    }
+    $('panel').innerHTML = h; lastHtml = h; $('log').innerHTML = ''; return;
+  }
+
+  const now = nowMs(), claims = computeClaims();
+  const rStates = Object.keys(claims).filter(c => claims[c].team === 'R');
+  const yStates = Object.keys(claims).filter(c => claims[c].team === 'Y');
+  const myPos = teamPos(MY), myAp = nearestAirportTo(myPos), myTr = nearestAmtrakTo(myPos), myCap = nearestCapitolTo(myPos);
+  const myThreats = c4FindWinningMoves(claims, TEAM), oppThreats = c4FindWinningMoves(claims, OTHER);
+  const today = c4DayKey(now), ateToday = (MY.mealDays || []).includes(today);
+  const resting = isRestTime(now);
+
+  // Header banners (pause, speed, rest, threats, winner)
+  h += `<p class="mut">US Central <span id="c4LocalClk" class="mono">${c4ClockSec(now)} CT</span>${c4TT() ? ` <span class="speed-badge">${c4Speed()}× TIMETABLE</span>` : ' · Live'}${resting ? ' · <b style="color:var(--amber)">REST PERIOD</b>' : ''}</p>`;
+
+  if (META.winner) {
+    h += `<div class="alert" style="border-color:${TEAM_COL(META.winner)}"><b>🏆 ${TEAM_NAME(META.winner)} Wins Connect 4!</b><br>Winning line (${esc(META.winDir)}): <b class="mono">${META.winStates.join(' → ')}</b><div class="q" style="margin:8px 0 0"><button data-do="showwin">Victory Summary</button>${TEAM === 'R' ? '<button class="btn-h" data-do="resetc4">New Race</button>' : ''}</div></div>`;
+  }
+
+  // Mutual Pause & Speed banners
+  const wantP = META.paused ? 'resume' : 'pause';
+  if (META.paused) {
+    h += `<div class="pause-card"><b>RACE PAUSED</b> since ${c4Time(META.paused)}.<div class="q" style="margin:6px 0 0">${OPP?.pauseIntent?.kind === 'resume' ? '<button class="btn-fill-s" data-do="pagree">Agree &amp; Resume</button>' : MY.pauseIntent?.kind === 'resume' ? '<button data-do="pcancel">Cancel resume</button>' : '<button class="btn-fill-s" data-do="preq">Request resume</button>'}</div></div>`;
+  } else if (OPP?.pauseIntent?.kind === 'pause' && MY.pauseIntent?.kind !== 'pause') {
+    h += `<div class="pause-card pause-card-ask"><b>${TEAM_NAME(OTHER)} wants to pause.</b><div class="q" style="margin:6px 0 0"><button class="btn-fill-s" data-do="pagree">Agree &amp; Pause</button><button data-do="pdecline">Decline</button></div></div>`;
+  }
+  const oppS = OPP?.speedIntent?.speed;
+  if (!META.paused && !META.winner && oppS && oppS !== c4Speed() && MY.speedIntent?.speed !== oppS) {
+    h += `<div class="speed-card speed-card-ask"><b>${TEAM_NAME(OTHER)} proposed ${oppS}× speed</b> (Timetable-Only).<div class="q" style="margin:6px 0 0"><button class="btn-fill-s" data-do="sagree" data-v="${oppS}">Agree &amp; Set ${oppS}×</button><button data-do="sdecline">Decline</button></div></div>`;
+  }
+  if (resting && !META.paused && !META.winner) {
+    h += `<div class="alert" style="border-color:var(--amber)"><b>🌙 Rest Period (9:30 PM – 4:30 AM CT)</b><br><span class="mut">Travel &amp; challenges pause overnight. Both teams can skip straight to 4:30 AM!</span><div class="q" style="margin:6px 0 0"><button class="btn-fill-s" data-do="skipnight">${MY.skipNightIntent ? 'Waiting for opponent to skip…' : 'Agree & Skip to 4:30 AM CT'}</button></div></div>`;
+  }
+
+  // Scoreboard & Budget Card
+  h += `<div class="c4-score">
+    <div class="c4-sc-col" style="border-top:3px solid #c8102e"><b>Team Red</b><div class="mono">${rStates.length} states · $${(TEAM === 'R' ? MY : OPP)?.budget ?? C4_START_BUDGET}</div><div class="mut">${rStates.join(', ') || 'None yet'}</div></div>
+    <div class="c4-sc-col" style="border-top:3px solid #d99b00"><b>Team Yellow</b><div class="mono">${yStates.length} states · $${(TEAM === 'Y' ? MY : OPP)?.budget ?? C4_START_BUDGET}</div><div class="mut">${yStates.join(', ') || 'None yet'}</div></div>
+  </div>`;
+
+  if (myThreats.length) h += `<div class="tip" style="border-left-color:var(--teal)"><b>🔥 Winning move available!</b> Claim ${myThreats.map(x => `<b>${x.code}</b>`).join(' or ')} to win Connect 4!</div>`;
+  if (oppThreats.length) h += `<div class="tip" style="border-left-color:var(--red)"><b>⚠️ Block alert!</b> ${TEAM_NAME(OTHER)} wins if they claim ${oppThreats.map(x => `<b>${x.code}</b>`).join(' or ')}!</div>`;
+
+  // Status pills for my team
+  const statusBits = [
+    `<b>$${MY.budget.toLocaleString()}</b> left`,
+    `Vetoes: <b>${MY.vetoes}/${C4_VETOES_PER_TEAM}</b>`,
+    `Deck: <b>${MY.deck.length}/18</b>`,
+    `Daily meal: <b>${ateToday ? '✓ Done' : 'Needed'}</b>`
+  ];
+  if (MY.rental) statusBits.push(`🚙 Rental (${MY.rental.originCode})`);
+  if (MY.nextFlightTax > 0) statusBits.push(`<b style="color:var(--red)">+$${MY.nextFlightTax} next flight</b>`);
+  if ((MY.noDriveUntil || 0) > now) statusBits.push(`<b style="color:var(--amber)">🍺 No Driving until ${c4Time(MY.noDriveUntil)}</b>`);
+  h += `<p class="mut" style="margin:8px 0">${statusBits.join(' · ')}</p>`;
+
+  // Nearby opponent treasure check
+  for (const tr of computeTreasures()) {
+    if (tr.owner !== TEAM && miles(myPos, tr.ll) <= 0.5) {
+      h += `<div class="alert" style="border-color:var(--amber)"><b>💰 Buried Treasure Nearby!</b> You found ${TEAM_NAME(tr.owner)}’s treasure in ${tr.stateCode}!<div class="q" style="margin:6px 0 0"><button class="btn-fill-s" data-do="dig" data-v="${esc(tr.id)}">Dig up +$50!</button></div></div>`;
+    }
+  }
+
+  // Active Trip Banner
+  if (MY.trip) {
+    const rem = Math.max(0, MY.trip.arr - now);
+    const kindIcon = MY.trip.kind === 'flight' ? '✈️' : MY.trip.kind === 'amtrak' ? '🚆' : MY.trip.kind === 'uber' ? '🚕' : MY.trip.kind === 'rental' ? '🚙' : MY.trip.kind === 'meal' ? '🍽️' : '🚶';
+    h += `<div class="alert" style="border-color:var(--teal)"><b>${kindIcon} In Transit → ${esc(MY.trip.label)}</b><br>
+      <span class="mono">${now < MY.trip.dep ? `Boarding · Departs ${c4Time(MY.trip.dep)} · ` : ''}Arrives ${c4Time(MY.trip.arr)} (${durText(rem)} left)</span>
+      ${MY.trip.fltNum ? `<br><a href="${c4FlightRadarUrl(MY.trip.fltNum, MY.trip.from, MY.trip.to)}" target="_blank" rel="noopener">Track ${esc(MY.trip.fltNum)} on FlightRadar24 ↗</a>` : ''}
+    </div>`;
+  }
+
+  // Active Capitol Challenge Panel OR Draw at Capitol button
+  if (MY.challenge) {
+    const ch = MY.challenge, card = C4_CARD_MAP[ch.cardId], stObj = C4_STATE_MAP[ch.stateCode];
+    const distM = miles(myPos, ch.venue.ll);
+    const atVenue = distM <= 0.45;
+    h += `<div class="alert" style="border-color:#7b2cbf">
+      <b>🃏 Active Challenge (${stObj.name} · ${stObj.code}): ${esc(card.name)}</b><br>
+      <span class="mut">${esc(card.summary)}</span><br>
+      <span class="mono">Base: ${card.hrs} hrs · Cost: $${card.cost}${card.meal ? ' · Counts as Meal' : ''}</span><br>
+      <span>Venue: <b>${esc(ch.venue.name)}</b> (${distM.toFixed(1)} mi away)</span>`;
+    if (ch.stage === 'dwell') {
+      const rem = Math.max(0, ch.dwellEnd - now);
+      h += `<p class="mono" style="margin:6px 0 0;color:var(--teal)"><b>Completing challenge…</b> finishes ${c4Time(ch.dwellEnd)} (${durText(rem)} left)${ch.note ? '<br>' + esc(ch.note) : ''}</p>`;
+    } else {
+      h += `<div class="q" style="margin:8px 0 0">
+        ${!atVenue ? `<button class="btn-s" data-do="routevenue">Drive / Uber to Venue (${distM.toFixed(1)} mi)</button>` : `<button class="btn-fill-s" data-do="beginchal" ${MY.trip || META.paused || resting ? 'disabled' : ''}>Start Challenge${card.cost ? ' ($' + card.cost + ')' : ''}</button>`}
+        <button data-do="vetochal" ${MY.vetoes <= 0 || META.paused ? 'disabled' : ''}>Veto (${MY.vetoes} left)</button>
+        <button data-do="abandonchal" ${META.paused ? 'disabled' : ''}>Abandon</button>
+      </div>`;
+    }
+    h += `</div>`;
+  } else if (!MY.trip && !META.winner && myCap.d <= C4_CAPITOL_RADIUS_KM && !claims[myCap.st.code]) {
+    h += `<div class="alert" style="border-color:var(--teal)">
+      <b>★ You are at the ${esc(myCap.st.capitolName)}!</b><br>
+      <span class="mut">${esc(myCap.st.name)} is unclaimed. Draw a challenge card from your 18-card deck to claim it!</span>
+      <div class="q" style="margin:8px 0 0"><button class="btn-fill-s" data-do="drawcap" data-v="${myCap.st.code}" ${drawingBusy || META.paused || resting ? 'disabled' : ''}>${drawingBusy ? 'Finding local venue…' : `Draw Challenge Card (${myCap.st.code})`}</button></div>
+    </div>`;
+  }
+
+  // Navigation Tabs: Travel / Flights / Amtrak / States (22) / Deck (18)
+  h += `<h2>Command Panel</h2>
+    <div class="q">
+      <button data-do="uitab" data-v="travel" class="${uiTab === 'travel' ? 'on' : ''}">Nearby &amp; Drive</button>
+      <button data-do="uitab" data-v="flights" class="${uiTab === 'flights' ? 'on' : ''}">✈️ Flights</button>
+      <button data-do="uitab" data-v="amtrak" class="${uiTab === 'amtrak' ? 'on' : ''}">🚆 Amtrak</button>
+      <button data-do="uitab" data-v="states" class="${uiTab === 'states' ? 'on' : ''}">🗺️ 22 States</button>
+      <button data-do="uitab" data-v="deck" class="${uiTab === 'deck' ? 'on' : ''}">🃏 Deck (${MY.deck.length})</button>
+    </div>`;
+
+  if (uiTab === 'travel') {
+    const nearCaps = C4_STATES.map(s => ({ s, d: miles(myPos, s.capitolLL) })).sort((a, b) => a.d - b.d).slice(0, 4);
+    h += `<p class="mut" style="margin:0 0 8px">Current spot: <b>${esc(MY.locName)}</b>. Click anywhere on the map for instant OSRM car routing (Uber vs Rental Car), or pick a quick destination below:</p>
+      <div class="pop-list" style="max-height:none">
+        <button data-do="driveto" data-ll="${myAp.ap.ll.join(',')}" data-lbl="${esc(myAp.ap.n)} (${myAp.ap.c})"><span>✈️ Nearest Airport: <b>${myAp.ap.c}</b> (${esc(myAp.ap.n)})</span><span class="mono">${myAp.d.toFixed(1)} mi</span></button>
+        <button data-do="driveto" data-ll="${myTr.st.ll.join(',')}" data-lbl="${esc(myTr.st.n)} (${myTr.st.c})"><span>🚆 Nearest Amtrak: <b>${myTr.st.c}</b> (${esc(myTr.st.n)})</span><span class="mono">${myTr.d.toFixed(1)} mi</span></button>
+        ${nearCaps.map(({ s, d }) => `<button data-do="driveto" data-ll="${s.capitolLL.join(',')}" data-lbl="${esc(s.capitolName)}"><span>★ ${esc(s.name)} Capitol (${esc(s.capital)})${claims[s.code] ? ` · ${TEAM_NAME(claims[s.code].team)}` : ''}</span><span class="mono">${Math.round(d)} mi</span></button>`).join('')}
+      </div>
+      <div class="q" style="margin-top:10px">
+        ${!ateToday && !MY.trip && !META.winner ? '<button data-do="mealstop">🍽️ Take Daily Meal Stop ($25 · 30m)</button>' : ''}
+        <button data-do="openflights">✈️ Flight Board (${myAp.ap.c})</button>
+      </div>`;
+  } else if (uiTab === 'flights') {
+    const atOrigin = myAp.ap.c === flightOrigin && myAp.d <= 2.5;
+    const fKey = `${flightOrigin}|${flightDestFilter}|${Math.floor(now / 120000)}|${c4TT() ? 1 : 0}`;
+    if (!flightCache || flightCache.key !== fKey) {
+      flightCache = { key: fKey, list: null };
+      c4FetchFlights(flightOrigin, flightDestFilter, now, c4TT()).then(list => {
+        if (flightCache?.key === fKey) { flightCache.list = list; render(); }
+      });
+    }
+    const apOpts = C4_AIRPORTS.map(a => `<option value="${a.c}"${a.c === flightOrigin ? ' selected' : ''}>${a.c} — ${a.n} (${a.st})</option>`).join('');
+    const dstOpts = '<option value="">All connected Western airports</option>' + C4_AIRPORTS.filter(a => a.c !== 'ORD' && a.c !== flightOrigin && c4RouteExists(flightOrigin, a.c)).map(a => `<option value="${a.c}"${a.c === flightDestFilter ? ' selected' : ''}>${a.c} — ${a.n} (${a.st})</option>`).join('');
+    h += `<div class="q" style="margin-bottom:6px">
+        <select id="fltFromSel" style="flex:1;min-width:140px">${apOpts}</select>
+        <select id="fltToSel" style="flex:1;min-width:140px">${dstOpts}</select>
+      </div>
+      <div class="q" style="margin-bottom:8px;font-size:12px">
+        <a href="${c4GoogleFlightsUrl(flightOrigin, flightDestFilter || 'DEN', now)}" target="_blank" rel="noopener">Check Google Flights ↗</a>
+        <a href="${c4FlightRadarUrl('', flightOrigin, flightDestFilter)}" target="_blank" rel="noopener">FlightRadar24 Board ↗</a>
+        ${!atOrigin ? `<button data-do="driveto" data-ll="${C4_AIRPORT_MAP[flightOrigin].ll.join(',')}" data-lbl="${esc(C4_AIRPORT_MAP[flightOrigin].n)}" style="padding:2px 7px;font-size:11px">Drive/Uber to ${flightOrigin}</button>` : '<span class="mut" style="color:var(--teal)">✓ At airport</span>'}
+      </div>`;
+    if (!flightCache.list) h += '<p class="mut">Loading flights &amp; fares…</p>';
+    else if (!flightCache.list.length) h += '<p class="mut">No direct flights found for this route right now. Try flying via a Western hub (DEN, SLC, PHX, LAS, DFW, SEA, MSP).</p>';
+    else {
+      const mv = canMoveNow().ok && atOrigin;
+      const tax = MY.nextFlightTax || 0;
+      h += `<div class="board">${flightCache.list.slice(0, 20).map((f, idx) => {
+        const tot = f.price + tax;
+        return `<button data-do="bookflt" data-v="${idx}" ${!mv || MY.budget < tot ? 'disabled' : ''}>
+          <b>${c4Time(f.dep).replace(/^[A-Za-z]+,\s*/, '')}</b>
+          <span><em>${esc(f.fltNum)}</em> → <b>${f.to}</b> (${esc(C4_AIRPORT_MAP[f.to]?.st || '')})</span>
+          <span style="color:#4ade80">$${tot}</span>
+          <small>${esc(f.airline)} · arr ${c4Time(f.arr)} (${durText(f.durMins * 60000)}, ${f.distMi} mi)${f.delayMins ? ` · +${f.delayMins}m delay` : ''} · ${esc(f.source)}</small>
+        </button>`;
+      }).join('')}</div>`;
+    }
+  } else if (uiTab === 'amtrak') {
+    const atSt = myTr.st.c === amtrakOrigin && myTr.d <= 3.0;
+    const trains = c4AmtrakDepartures(amtrakOrigin, now);
+    const stOpts = C4_AMTRAK_STATIONS.map(s => `<option value="${s.c}"${s.c === amtrakOrigin ? ' selected' : ''}>${s.c} — ${s.n} (${s.st})</option>`).join('');
+    h += `<div class="q" style="margin-bottom:6px"><select id="amtkFromSel" style="flex:1">${stOpts}</select>
+        ${!atSt ? `<button data-do="driveto" data-ll="${C4_AMTRAK_MAP[amtrakOrigin].ll.join(',')}" data-lbl="${esc(C4_AMTRAK_MAP[amtrakOrigin].n)}" style="padding:4px 8px;font-size:12px">Drive/Uber to ${amtrakOrigin}</button>` : '<span class="mut" style="color:var(--teal);align-self:center">✓ At station</span>'}
+      </div>
+      <p class="mut" style="margin:0 0 8px">Western US Amtrak routes only (live GPS trains tracked via <b>amtrak.io</b> / <b>Amtraker</b>: ${liveAmtrakList.length} live western trains).</p>`;
+    if (!trains.length) h += '<p class="mut">No westbound/western Amtrak departures found from this station in the next 36 hours.</p>';
+    else {
+      const mv = canMoveNow().ok && atSt;
+      h += trains.slice(0, 8).map((tr, ti) => `<div class="res-card" style="border-left-color:var(--teal)">
+        <div class="res-top"><b class="mono">${c4Time(tr.dep)}</b> <span><b>${esc(tr.route)}</b> → ${esc(tr.headsign)}</span></div>
+        <div class="q" style="margin:6px 0 0">${tr.nextStops.slice(0, 6).map((st, si) => `<button data-do="bookamtk" data-v="${ti}:${si}" style="padding:3px 7px;font-size:11px" ${!mv || MY.budget < st.price ? 'disabled' : ''}>${st.code} (${st.st}) · $${st.price} · ${durText(st.durMins * 60000)}</button>`).join('')}</div>
+      </div>`).join('');
+    }
+    window._lastAmtk = trains;
+  } else if (uiTab === 'states') {
+    h += `<div class="c4-st-grid">${C4_STATES.map(s => {
+      const cl = claims[s.code];
+      const bg = cl?.team === 'R' ? 'border-color:#c8102e;color:#c8102e' : cl?.team === 'Y' ? 'border-color:#d99b00;color:#b47b00' : '';
+      return `<button data-do="focusst" data-v="${s.code}" style="${bg}"><b>${s.code}</b><small>${esc(s.capital)}</small></button>`;
+    }).join('')}</div>`;
+  } else if (uiTab === 'deck') {
+    const inDeck = new Set(MY.deck || []);
+    h += `<p class="mut" style="margin:0 0 8px">Same 18-card challenge deck for each player. Travel within 0.4 mi of any unclaimed State Capitol building to draw!</p>
+      <div class="swiss-ref-list" style="max-height:360px">${C4_DECK_DEF.map(c => {
+        const rem = inDeck.has(c.id);
+        return `<div style="${rem ? '' : 'opacity:0.45;text-decoration:line-through'}"><b>${esc(c.name)}</b> <span class="mono">(${c.hrs}h · $${c.cost})</span><br><span class="mut">${esc(c.summary)}</span></div>`;
+      }).join('')}</div>`;
+  }
+
+  h += `<p class="mut" style="margin-top:14px">Map &amp; Car Routing: OpenStreetMap / OSRM · Amtrak GPS: amtrak.io · Radar: OpenSky · <a href="index.html">Lobby</a></p>`;
+
+  const logs = [...(MY.log || []), ...(OPP?.log || [])].sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(0, 100);
+  const logH = logs.map(l => `<li>${esc(l.t)}</li>`).join('');
+  if (force || h !== lastHtml) { $('panel').innerHTML = h; lastHtml = h; }
+  if (force || logH !== lastLog) { $('log').innerHTML = logH; lastLog = logH; }
+}
+
+// =========================================================================
+// UI Event Handlers & Map Click (OSRM Car Routing anywhere West of Mississippi)
+// =========================================================================
+map.on('click', e => {
+  if (!META || !MY || META.winner || META.paused) return;
+  const pt = [+e.latlng.lat.toFixed(5), +e.latlng.lng.toFixed(5)];
+  const st = c4StateAt(pt);
+  const nearChicago = miles(pt, C4_AIRPORT_MAP.ORD.ll) <= 35;
+  if (!st && !nearChicago) {
+    L.popup().setLatLng(pt).setContent('<b>Outside Play Area</b><br><span class="mut">Connect 4 Across America is played strictly in the 22 states west of the Mississippi River (+ Chicago ORD/CHI start).</span>').openOn(map);
+    return;
+  }
+  offerDriveTo(pt, st ? `${st.name} (${pt[0].toFixed(3)}, ${pt[1].toFixed(3)})` : 'Chicago area');
+});
+
+$('panel').onclick = e => {
+  const b = e.target.closest('[data-do]'); if (!b) return;
+  const { do: act, v } = b.dataset;
+  if (act === 'startc4') return startNewRace();
+  if (act === 'openopp') { window.open(`connect4.html?room=${encodeURIComponent(ROOM)}&team=Y`, '_blank'); return; }
+  if (act === 'resetc4') return window.confirm('Start a brand-new Connect 4 race?') && resetRace();
+  if (act === 'showwin') return showVictoryDialog();
+  if (act === 'uitab') { uiTab = v; return render(true); }
+  if (act === 'openflights') { flightOrigin = nearestAirportTo(teamPos(MY)).ap.c; uiTab = 'flights'; flightCache = null; return render(true); }
+  if (act === 'driveto') { const [lat, lon] = b.dataset.ll.split(',').map(Number); return offerDriveTo([lat, lon], b.dataset.lbl); }
+  if (act === 'bookflt') { const flt = flightCache?.list?.[+v]; if (flt) bookFlight(flt); return; }
+  if (act === 'bookamtk') { const [ti, si] = v.split(':').map(Number); const tr = window._lastAmtk?.[ti]; if (tr?.nextStops?.[si]) bookAmtrak(tr, tr.nextStops[si]); return; }
+  if (act === 'drawcap') return drawCapitolChallenge(v);
+  if (act === 'routevenue' && MY?.challenge?.venue) return offerDriveTo(MY.challenge.venue.ll, MY.challenge.venue.name);
+  if (act === 'beginchal') return beginActiveChallenge();
+  if (act === 'vetochal') return vetoActiveChallenge();
+  if (act === 'abandonchal') return abandonChallenge();
+  if (act === 'mealstop') return takeDailyMealStop();
+  if (act === 'dig') { const tr = computeTreasures().find(x => x.id === v); if (tr) digOpponentTreasure(tr); return; }
+  if (act === 'focusst') { const s = C4_STATE_MAP[v]; if (s) { map.setView(s.capitolLL, 6.5); openStatePopup(s); } return; }
+  if (act === 'preq' || act === 'pagree') return sendPauseIntent('req');
+  if (act === 'pcancel') return sendPauseIntent('cancel');
+  if (act === 'pdecline') return sendPauseIntent('decline');
+  if (act === 'sagree') return sendSpeedIntent('req', +v);
+  if (act === 'sdecline') return sendSpeedIntent('decline');
+  if (act === 'skipnight') return skipNightMutual();
+};
+$('panel').onchange = e => {
+  if (e.target.id === 'fltFromSel') { flightOrigin = e.target.value; flightDestFilter = ''; flightCache = null; render(true); }
+  if (e.target.id === 'fltToSel') { flightDestFilter = e.target.value; flightCache = null; render(true); }
+  if (e.target.id === 'amtkFromSel') { amtrakOrigin = e.target.value; render(true); }
+};
+$('speedBtn').onclick = openSpeedDialog;
+$('pauseBtn').onclick = () => {
+  if (!META || META.winner) return;
+  const want = META.paused ? 'resume' : 'pause';
+  sendPauseIntent(MY?.pauseIntent?.kind === want ? 'cancel' : 'req');
+};
+$('col').onclick = () => { document.body.classList.toggle('closed'); setTimeout(() => map.invalidateSize(), 50); };
+
+initCloud();
+render(true);
+let _c4LastTick = 0;
+setInterval(() => {
+  const fast = c4Speed() > 1 && !META?.paused && !META?.winner, t = Date.now();
+  if (!fast && t - _c4LastTick < 950) return;
+  _c4LastTick = t; tick();
+}, 250);

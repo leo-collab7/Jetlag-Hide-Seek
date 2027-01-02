@@ -1,3 +1,16 @@
+# Jet-lag online
+
+Plain HTML, CSS, and JavaScript multiplayer travel game suite with zero build step and built-in async cloud sync.
+
+## Game Modes
+1. **Hide + Seek** (Great Britain, Switzerland, Japan, New York City) — real transit feeds, auto map shading, PIN encryption, and mutual 1×–60× speed-up.
+2. **Connect 4 Across America (`connect4.html`)** — race across the **22 contiguous US states west of the Mississippi River** starting from **Chicago O'Hare (ORD)** with a **$5,000 budget** for each team:
+   - **Flights & Radar:** Built-in Western US commercial flight network (40 airports) with dynamic walk-up pricing, live **OpenSky** aircraft radar, direct **Google Flights** & **FlightRadar24** links, and optional **SerpApi (Google Flights)** / **AviationStack** API keys.
+   - **Car Routing & Pricing:** Real highway routing via **OSRM / OpenStreetMap** with **UberX** pricing (allowed during No Driving debuffs) vs **Rental Car** ($68/day + fuel, $55 one-way drop-off) + **Google Maps** & **Uber** deep links.
+   - **Western US Amtrak:** Live GPS tracking via CORS-enabled **`amtrak.io` / `Amtraker`** feeds + published timetables strictly for Western US Amtrak routes (Empire Builder, California Zephyr, Southwest Chief, Texas Eagle, Sunset Limited, Coast Starlight, Cascades, Capitol Corridor, Pacific Surfliner, Missouri River Runner, Heartland Flyer).
+   - **18-Card Capitol Challenge Deck (same deck for each player, 2 Vetoes):** Travel to any unclaimed State Capitol building to draw a card, detour to a real OSM venue, and complete browser-enforced mini-games (Canvas Bowling, Bug Catching, State Song Rhythm, Busking, Newspaper Wordle with 15% auto-redraw, State Museum Quiz, Face/Landscape Painting Canvas, Spicy Meter, Buried $50 Treasure pins, Get Intoxicated 3h no-driving debuff, etc.).
+   - **Geographic Connect 4 Win Detection:** Real straight-line North–South, East–West, and Diagonal line detection across all 22 state polygons, plus 3-in-a-row threat alerts, overnight Rest Period (with mutual Skip Night), Mutual Pause, and Mutual Speed-Up up to 60×.
+
 ## v59 — Mutual Speed-Up (1× Live or 2×–60× Timetable-Only)
 * **1× Live runs 100% as normal:** By default every match runs at `1× Live` with real-time departures, live delays, MTA Bus Time / GTFS-RT live feeds, and standard pause/resume.
 * **Mutual Speed-Up (up to 60×):** Either player can click **1× Live** in the top header to propose `2×`, `5×`, `10×`, `15×`, `30×`, `60×`, or any custom speed `1–60×`. Speed only changes once **both Hider and Seeker agree**.
