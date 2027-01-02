@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Jet-lag online — Hide + Seek &amp; Connect 4 Across America</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&family=Overpass+Mono:wght@400;700&display=swap">
-<link rel="stylesheet" href="css/style.css?v=63">
+<link rel="stylesheet" href="css/style.css?v=66">
 </head>
 <body class="lobby-page">
 <header>
@@ -73,14 +73,21 @@
     </div>
 
     <details class="cloud-box" id="c4ApiBox">
-      <summary>Connect 4 Flight, Radar, Uber &amp; Amtrak APIs: <b id="c4ApiLabel">Built-in (US Flights + OSRM + Live Amtrak + OpenSky Radar)</b></summary>
-      <p class="mut" style="margin:8px 0">Connect 4 works out of the box with built-in Western US commercial flight schedules &amp; walk-up fares, <b>OSRM / OpenStreetMap</b> highway driving, realistic <b>UberX &amp; Rental Car</b> pricing, live <b>Amtrak GPS</b> (<span class="mono">amtrak.io</span> / <span class="mono">Amtraker</span>), and live <b>OpenSky</b> aircraft radar. Optionally plug in live pricing/tracking API keys below:</p>
+      <summary>Connect 4 Live APIs (Zero Estimates): <b id="c4ApiLabel">TomTom Traffic ✓ + Bright Data SERP ✓ + AviationStack ✓</b></summary>
+      <p class="mut" style="margin:8px 0"><b>Zero estimated schedules, zero estimated fares, zero estimated drive times.</b> Pre-configured with your <b>TomTom Traffic</b>, <b>Bright Data SERP</b>, and <b>AviationStack</b> keys — plus live <b>Amtraker</b> GPS, live <b>OpenSky ADS-B</b> radar, and automatic alerts when any API request limit is reached.</p>
       <div class="pub-host-bar" style="border:0;padding-top:4px">
-        <input id="c4SerpKeyIn" class="mono" type="password" placeholder="Optional SerpApi key (Live Google Flights pricing)" autocomplete="off" spellcheck="false">
-        <input id="c4FltKeyIn" class="mono" type="password" placeholder="Optional AviationStack key (Live Flight departures)" autocomplete="off" spellcheck="false">
-        <input id="c4UberUrlIn" class="mono" placeholder="Optional custom Uber Estimate API URL" autocomplete="off" spellcheck="false">
+        <input id="c4TomtomIn" class="mono" type="password" placeholder="TomTom key (LIVE traffic drive times)" autocomplete="off" spellcheck="false">
+        <input id="c4BdKeyIn" class="mono" type="password" placeholder="Bright Data SERP API key" autocomplete="off" spellcheck="false">
+        <input id="c4BdZoneIn" class="mono" placeholder="Bright Data zone (default: serp_api1)" autocomplete="off" spellcheck="false">
+        <input id="c4FltKeyIn" class="mono" type="password" placeholder="AviationStack key (Live departures &amp; flight #)" autocomplete="off" spellcheck="false">
+        <input id="c4SerpKeyIn" class="mono" type="password" placeholder="Optional SerpApi key" autocomplete="off" spellcheck="false">
+        <input id="c4AirlabsIn" class="mono" type="password" placeholder="Optional AirLabs key" autocomplete="off" spellcheck="false">
+        <input id="c4AdbKeyIn" class="mono" type="password" placeholder="Optional AeroDataBox RapidAPI key" autocomplete="off" spellcheck="false">
+        <input id="c4MapboxIn" class="mono" type="password" placeholder="Optional Mapbox token" autocomplete="off" spellcheck="false">
+        <input id="c4UberUrlIn" class="mono" placeholder="Optional custom Uber API URL" autocomplete="off" spellcheck="false">
         <button id="saveC4Api" class="btn-s">Save</button>
-        <button id="clearC4Api">Reset</button>
+        <button id="restoreC4Api">Restore Defaults</button>
+        <button id="clearC4Api">Clear All</button>
       </div>
       <p id="c4ApiMsg" class="mut" style="margin:6px 0 0"></p>
     </details>
@@ -224,8 +231,8 @@
 </div>
 <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.2/dist/mqtt.min.js"></script>
 <script>if(!window.mqtt)document.write('<script src="https://unpkg.com/mqtt@5.10.2/dist/mqtt.min.js"><\/script>');</script>
-<script src="js/core.js?v=63"></script>
-<script src="js/lobby.js?v=63"></script>
+<script src="js/core.js?v=66"></script>
+<script src="js/lobby.js?v=66"></script>
 <script>
 const chars='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const genCode=()=>Array.from({length:6},()=>chars[Math.random()*chars.length|0]).join('');
@@ -627,33 +634,53 @@ const joinC4=()=>{const c=clean(c4JoinCode?.value);if(!c){c4JoinCode?.focus();re
 if(document.getElementById('goC4Yellow'))document.getElementById('goC4Yellow').onclick=joinC4;
 if(c4JoinCode)c4JoinCode.onkeydown=e=>{if(e.key==='Enter')joinC4()};
 
-// Connect 4 API settings
-const c4SerpIn=document.getElementById('c4SerpKeyIn'), c4FltIn=document.getElementById('c4FltKeyIn'), c4UberIn=document.getElementById('c4UberUrlIn'), c4ApiLbl=document.getElementById('c4ApiLabel'), c4ApiMsg=document.getElementById('c4ApiMsg');
+// Connect 4 API settings (pre-configured with built-in TomTom, Bright Data SERP & AviationStack keys)
+const C4_DEF_TT='oVcUcxA8krjyYp5HIYqIvLoXOZVj6SC4', C4_DEF_BD='50839712-0eda-4214-9b45-aca137ab90b5', C4_DEF_BDZ='serp_api1', C4_DEF_AV='33482774e0f28b7df4815035d2cd878f';
+const c4TtIn=document.getElementById('c4TomtomIn'), c4BdIn=document.getElementById('c4BdKeyIn'), c4BdZIn=document.getElementById('c4BdZoneIn');
+const c4FltIn=document.getElementById('c4FltKeyIn'), c4SerpIn=document.getElementById('c4SerpKeyIn'), c4AlIn=document.getElementById('c4AirlabsIn'), c4AdbIn=document.getElementById('c4AdbKeyIn'), c4MbIn=document.getElementById('c4MapboxIn'), c4UberIn=document.getElementById('c4UberUrlIn');
+const c4ApiLbl=document.getElementById('c4ApiLabel'), c4ApiMsg=document.getElementById('c4ApiMsg');
 function refreshC4ApiUi(){
-  let sk='', fk='', uu='';
-  try{sk=localStorage.getItem('hideseek_serpapi_key')||'';fk=localStorage.getItem('hideseek_flight_api_key')||'';uu=localStorage.getItem('hideseek_uber_api')||''}catch{}
-  if(c4SerpIn)c4SerpIn.value=sk; if(c4FltIn)c4FltIn.value=fk; if(c4UberIn)c4UberIn.value=uu;
+  const g=(k,def='')=>{try{const v=localStorage.getItem(k);if(v==='__NONE__')return'';return(v&&v.trim())?v.trim():def}catch{return def}};
+  const tt=g('c4_tomtom_key',C4_DEF_TT), bd=g('c4_brightdata_key',C4_DEF_BD), bdz=g('c4_brightdata_zone',C4_DEF_BDZ), fk=g('hideseek_flight_api_key',C4_DEF_AV);
+  const sk=g('hideseek_serpapi_key'), al=g('c4_airlabs_key'), adb=g('c4_aerodatabox_key'), mb=g('c4_mapbox_token'), uu=g('hideseek_uber_api');
+  if(c4TtIn)c4TtIn.value=tt; if(c4BdIn)c4BdIn.value=bd; if(c4BdZIn)c4BdZIn.value=bdz; if(c4FltIn)c4FltIn.value=fk;
+  if(c4SerpIn)c4SerpIn.value=sk; if(c4AlIn)c4AlIn.value=al; if(c4AdbIn)c4AdbIn.value=adb; if(c4MbIn)c4MbIn.value=mb; if(c4UberIn)c4UberIn.value=uu;
   const p=[];
-  if(sk)p.push('Google Flights (SerpApi) ✓');
+  if(tt)p.push('TomTom Traffic ✓');
+  if(bd)p.push('Bright Data SERP ✓');
   if(fk)p.push('AviationStack ✓');
-  if(uu)p.push('Custom Uber API ✓');
-  if(c4ApiLbl)c4ApiLbl.textContent=p.length?p.join(' + '):'Built-in (US Flights + OSRM + Live Amtrak + OpenSky Radar)';
+  if(sk)p.push('SerpApi ✓');
+  if(al)p.push('AirLabs ✓');
+  if(adb)p.push('AeroDataBox ✓');
+  if(mb)p.push('Mapbox Traffic ✓');
+  if(uu)p.push('Live Uber API ✓');
+  if(c4ApiLbl)c4ApiLbl.textContent=p.length?p.join(' + '):'Verified Manual Entry Only (Zero Estimates)';
 }
 refreshC4ApiUi();
 if(document.getElementById('saveC4Api'))document.getElementById('saveC4Api').onclick=()=>{
-  try{
-    const sk=(c4SerpIn.value||'').trim(), fk=(c4FltIn.value||'').trim(), uu=(c4UberIn.value||'').trim();
-    if(sk)localStorage.setItem('hideseek_serpapi_key',sk);else localStorage.removeItem('hideseek_serpapi_key');
-    if(fk)localStorage.setItem('hideseek_flight_api_key',fk);else localStorage.removeItem('hideseek_flight_api_key');
-    if(uu)localStorage.setItem('hideseek_uber_api',uu);else localStorage.removeItem('hideseek_uber_api');
-  }catch{}
+  const s=(k,v,hasDef)=>{try{if(v)localStorage.setItem(k,v);else if(hasDef)localStorage.setItem(k,'__NONE__');else localStorage.removeItem(k)}catch{}};
+  s('c4_tomtom_key',(c4TtIn?.value||'').trim(),true);
+  s('c4_brightdata_key',(c4BdIn?.value||'').trim(),true);
+  s('c4_brightdata_zone',(c4BdZIn?.value||'').trim()||'serp_api1',true);
+  s('hideseek_flight_api_key',(c4FltIn?.value||'').trim(),true);
+  s('hideseek_serpapi_key',(c4SerpIn?.value||'').trim(),false);
+  s('c4_airlabs_key',(c4AlIn?.value||'').trim(),false);
+  s('c4_aerodatabox_key',(c4AdbIn?.value||'').trim(),false);
+  s('c4_mapbox_token',(c4MbIn?.value||'').trim(),false);
+  s('hideseek_uber_api',(c4UberIn?.value||'').trim(),false);
   refreshC4ApiUi();
-  if(c4ApiMsg)c4ApiMsg.textContent='Saved Connect 4 API settings!';
+  if(c4ApiMsg)c4ApiMsg.textContent='Saved Connect 4 live API settings!';
+};
+if(document.getElementById('restoreC4Api'))document.getElementById('restoreC4Api').onclick=()=>{
+  ['c4_tomtom_key','c4_brightdata_key','c4_brightdata_zone','hideseek_flight_api_key'].forEach(k=>{try{localStorage.removeItem(k)}catch{}});
+  refreshC4ApiUi();
+  if(c4ApiMsg)c4ApiMsg.textContent='Restored built-in TomTom, Bright Data SERP & AviationStack keys.';
 };
 if(document.getElementById('clearC4Api'))document.getElementById('clearC4Api').onclick=()=>{
-  try{localStorage.removeItem('hideseek_serpapi_key');localStorage.removeItem('hideseek_flight_api_key');localStorage.removeItem('hideseek_uber_api')}catch{}
+  ['c4_tomtom_key','c4_brightdata_key','hideseek_flight_api_key'].forEach(k=>{try{localStorage.setItem(k,'__NONE__')}catch{}});
+  ['c4_brightdata_zone','c4_airlabs_key','c4_amadeus_id','c4_amadeus_secret','c4_aerodatabox_key','hideseek_serpapi_key','c4_mapbox_token','c4_ors_key','hideseek_uber_api'].forEach(k=>{try{localStorage.removeItem(k)}catch{}});
   refreshC4ApiUi();
-  if(c4ApiMsg)c4ApiMsg.textContent='Reset to built-in Western US flight, OSRM, Uber/Rental, and Amtrak pipelines.';
+  if(c4ApiMsg)c4ApiMsg.textContent='Cleared all API keys.';
 };
 </script>
 </body>

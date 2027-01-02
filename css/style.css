@@ -259,3 +259,12 @@ figure{margin:12px 0}figure img{max-width:100%}
 .chat-form{display:flex;gap:6px;padding:8px;border-top:1px solid var(--line);background:var(--bg)}
 .chat-form input{flex:1;min-width:0}
 @media(max-width:600px){.chat-drawer{right:8px;bottom:8px;width:calc(100vw - 16px);height:min(72dvh,500px)}}
+
+.c4-track-box{border:1px solid var(--line);border-left:4px solid #0284c7;padding:8px 10px;margin:0 0 8px;background:var(--bg);border-radius:2px}
+.c4-est-tag{display:inline-block;padding:0 4px;border-radius:2px;background:#854d0e;color:#fef08a;font:700 10px/1.4 "Overpass Mono",monospace;margin-right:4px}
+
+.c4-limit-banner{border:1px solid var(--red);border-left:6px solid var(--red);background:color-mix(in srgb,var(--red) 10%,var(--bg));padding:8px 10px;margin:8px 0;font-size:12px}
+.c4-limit-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px}
+.c4-limit-toast{position:fixed;top:56px;left:50%;transform:translateX(-50%);z-index:2000;max-width:min(480px,92vw);display:flex;align-items:flex-start;gap:12px;padding:10px 14px;background:var(--bg);color:var(--ink);border:2px solid var(--red);border-left-width:6px;box-shadow:0 8px 24px rgba(0,0,0,.32);font-size:13px}
+.c4-limit-toast[hidden]{display:none}
+.c4-limit-toast button{padding:0 6px;font-size:16px;line-height:1.2;border:0}

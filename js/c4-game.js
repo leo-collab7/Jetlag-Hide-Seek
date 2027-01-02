@@ -55,6 +55,33 @@ const actorLabel = () => {
   return (n && n !== TEAM_NAME(TEAM)) ? `${n} (${TEAM_NAME(TEAM)})` : TEAM_NAME(TEAM);
 };
 
+function showC4LimitToast(alertObj) {
+  if (!alertObj || typeof document === 'undefined') return;
+  let el = document.getElementById('c4LimitToast');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'c4LimitToast';
+    el.className = 'c4-limit-toast';
+    document.body.appendChild(el);
+  }
+  el.innerHTML = `<div><b>⚠️ API Request Limit Reached</b><br><span>${esc(alertObj.msg)}</span></div><button type="button" id="c4ToastX">×</button>`;
+  el.hidden = false;
+  const x = el.querySelector('#c4ToastX');
+  if (x) x.onclick = () => { el.hidden = true; };
+  clearTimeout(el._tm);
+  el._tm = setTimeout(() => { if (el) el.hidden = true; }, 12000);
+}
+if (typeof c4OnApiAlert === 'function') {
+  c4OnApiAlert(alertObj => {
+    showC4LimitToast(alertObj);
+    if (MY && META && !META.winner) {
+      (MY.log || (MY.log = [])).unshift(logObj(`⚠️ ${alertObj.msg}`, c4Now()));
+      if (MY.log.length > 100) MY.log.length = 100;
+    }
+    if (typeof render === 'function') render(true);
+  });
+}
+
 let roomMeta = { pub: qs.get('pub') === '1', host: (qs.get('host') || 'Team Red').slice(0, 24), note: (qs.get('note') || '').slice(0, 60), createdAt: utcNow() };
 if (TEAM === 'R' && META_KEY) {
   try { const sv = JSON.parse(localStorage.getItem(META_KEY)); if (sv) roomMeta = { ...sv, ...roomMeta }; } catch {}
@@ -250,18 +277,8 @@ function buildStaticLayers() {
       .addTo(capitolsLayer);
   }
 
-  // 2. Airports
-  for (const ap of C4_AIRPORTS) {
-    const isStart = ap.c === 'ORD', isHub = ap.tier === 'hub';
-    L.circleMarker(ap.ll, {
-      radius: isStart ? 7 : isHub ? 5.5 : 4,
-      color: isStart ? '#7b2cbf' : '#005BAC', weight: 2,
-      fillColor: isStart ? '#f3e8ff' : '#e0f2fe', fillOpacity: 1, bubblingMouseEvents: false
-    })
-      .bindTooltip(`✈️ <b>${ap.c}</b> · ${ap.n}${isStart ? ' (Start Hub)' : ''}`)
-      .on('click', () => openAirportBoard(ap.c))
-      .addTo(airportsLayer);
-  }
+  // 2. Commercial US Airports (zoom-aware canvas rendering for all 421–699 US airports)
+  renderAirportsLayer();
 
   // 3. Western Amtrak Stations
   for (const st of C4_AMTRAK_STATIONS) {
@@ -273,7 +290,42 @@ function buildStaticLayers() {
       .addTo(amtrakStLayer);
   }
 }
+const airportCanvas = L.canvas({ padding: 0.4 });
+function renderAirportsLayer() {
+  const { airportsLayer } = window._c4Layers;
+  if (!airportsLayer) return;
+  airportsLayer.clearLayers();
+  const z = map.getZoom(), b = map.getBounds().pad(0.25);
+  const sLat = b.getSouth(), nLat = b.getNorth(), wLon = b.getWest(), eLon = b.getEast();
+  const showAll = allUsAirportsScope;
+  for (let i = 0; i < C4_AIRPORTS.length; i++) {
+    const ap = C4_AIRPORTS[i];
+    if (!showAll && !ap.west) continue;
+    const isStart = ap.c === 'ORD' || ap.c === 'MDW';
+    const isHub = ap.tier === 'hub', isReg = ap.tier === 'reg';
+    if (!isStart && !isHub) {
+      if (z < 5.2) continue;
+      if (!isReg && z < 6.8) continue;
+      if (ap.ll[0] < sLat || ap.ll[0] > nLat || ap.ll[1] < wLon || ap.ll[1] > eLon) continue;
+    }
+    const tierTxt = isHub ? 'Major Hub' : isReg ? 'Regional Hub' : 'Commercial / Regional';
+    L.circleMarker(ap.ll, {
+      renderer: airportCanvas,
+      radius: ap.c === 'ORD' ? 7.5 : isHub ? 5.5 : isReg ? 4.3 : 3.4,
+      color: ap.c === 'ORD' ? '#7b2cbf' : ap.west ? '#005BAC' : '#64748b',
+      weight: isHub ? 2 : 1.5,
+      fillColor: ap.c === 'ORD' ? '#f3e8ff' : isHub ? '#bae6fd' : '#f0f9ff',
+      fillOpacity: 1, bubblingMouseEvents: false
+    })
+      .bindTooltip(`✈️ <b>${ap.c}</b> · ${ap.n} (${ap.st})<br><span class="mut">${tierTxt}${ap.c === 'ORD' ? ' · Start Hub' : ''}</span>`)
+      .on('click', () => openAirportBoard(ap.c))
+      .addTo(airportsLayer);
+  }
+}
+let allUsAirportsScope = false;
 buildStaticLayers();
+map.on('zoomend moveend', renderAirportsLayer);
+c4EnsureAllUsAirports(() => { renderAirportsLayer(); render(); });
 
 let liveAmtrakList = [], liveRadarList = [];
 async function refreshLiveAmtrak() {
@@ -293,8 +345,10 @@ async function refreshLiveRadar() {
   const lyr = window._c4Layers.liveRadarLayer;
   lyr.clearLayers();
   for (const ac of liveRadarList) {
+    const lbl = ac.iata ? `${ac.iata} (${ac.callsign})` : ac.callsign;
     L.circleMarker(ac.ll, { radius: 3.5, color: '#005BAC', weight: 1, fillColor: '#38bdf8', fillOpacity: 0.85 })
-      .bindTooltip(`✈️ <b>${esc(ac.callsign)}</b> · ${ac.kts} kt · hdg ${ac.hdg}° (OpenSky Live)`)
+      .bindTooltip(`✈️ <b>${esc(lbl)}</b>${ac.altFt ? ` · ${ac.altFt.toLocaleString()} ft` : ''} · ${ac.kts} kt · hdg ${ac.hdg}° (OpenSky Live)`)
+      .on('click', () => { trackQuery = ac.iata || ac.callsign; uiTab = 'flights'; runFlightTracker(trackQuery); document.body.classList.remove('closed'); })
       .addTo(lyr);
   }
 }
@@ -306,6 +360,218 @@ setInterval(refreshLiveRadar, 60000);
 // Map Popups & Travel Planning (Flights, OSRM Driving / Uber / Rental, Amtrak)
 // =========================================================================
 let uiTab = 'travel', flightOrigin = 'ORD', flightDestFilter = '', flightCache = null, amtrakOrigin = 'CHI';
+let apSearchFrom = '', apSearchTo = '', trackQuery = '', trackState = null;
+
+function filteredAirportsFor(q, mustInclude) {
+  const s = String(q || '').trim().toLowerCase();
+  const base = allUsAirportsScope ? C4_AIRPORTS : C4_AIRPORTS.filter(a => a.west);
+  let out = s
+    ? base.filter(a => a.c.toLowerCase().includes(s) || a.n.toLowerCase().includes(s) || a.st.toLowerCase() === s)
+    : base;
+  if (s && !out.length && !allUsAirportsScope) {
+    // If user types an Eastern/AK/HI airport code like JFK/ATL/ANC while in Western scope, still surface it!
+    out = C4_AIRPORTS.filter(a => a.c.toLowerCase().includes(s) || a.n.toLowerCase().includes(s) || a.st.toLowerCase() === s);
+  }
+  if (mustInclude && C4_AIRPORT_MAP[mustInclude] && !out.some(a => a.c === mustInclude)) {
+    out = [C4_AIRPORT_MAP[mustInclude], ...out];
+  }
+  return out.slice(0, 120);
+}
+
+async function runFlightTracker(raw) {
+  const q = String(raw || trackQuery || '').trim().toUpperCase();
+  if (!q) return;
+  trackQuery = q;
+  trackState = { loading: true, query: q };
+  render(true);
+  const res = await c4TrackFlightNumber(q);
+  trackState = { loading: false, query: q, ...res };
+  if (res.liveAdsb?.ll) {
+    map.setView(res.liveAdsb.ll, Math.max(map.getZoom(), 6));
+  } else if (res.schedule?.from && C4_AIRPORT_MAP[res.schedule.from] && C4_AIRPORT_MAP[res.schedule.to]) {
+    map.fitBounds([C4_AIRPORT_MAP[res.schedule.from].ll, C4_AIRPORT_MAP[res.schedule.to].ll], { padding: [40, 40] });
+  }
+  render(true);
+}
+
+function openManualFlightDialog(prefill = {}) {
+  const d = $('c4Dlg'); if (!d || !META || !MY) return;
+  const now = c4Now();
+  const myAp = nearestAirportTo(teamPos(MY));
+  const defFrom = prefill.from || (myAp.d <= 3 ? myAp.ap.c : flightOrigin) || 'ORD';
+  const defTo = prefill.to || flightDestFilter || (defFrom === 'ORD' ? 'LAX' : 'DEN');
+  const defFlt = prefill.fltNum || '';
+  const defAir = prefill.airline || (defFlt ? c4ParseFlightCode(defFlt).airline : '');
+  const hasRealDep = Number.isFinite(prefill.depMs) && prefill.depMs > now;
+  const hasRealArr = hasRealDep && Number.isFinite(prefill.arrMs) && prefill.arrMs > prefill.depMs;
+  const defPrice = Number.isFinite(prefill.price) && prefill.price > 0 ? String(Math.round(prefill.price)) : '';
+
+  const fmtTime24 = (ms, code) => {
+    try {
+      const parts = new Intl.DateTimeFormat('en-GB', { timeZone: c4AirportTz(code), hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(ms));
+      return parts.find(p => p.type === 'hour').value + ':' + parts.find(p => p.type === 'minute').value;
+    } catch { return ''; }
+  };
+  const depDate = c4AirportDateStr(hasRealDep ? prefill.depMs : now, defFrom);
+  const depTime = hasRealDep ? fmtTime24(prefill.depMs, defFrom) : '';
+  const arrDate = c4AirportDateStr(hasRealArr ? prefill.arrMs : now, defTo);
+  const arrTime = hasRealArr ? fmtTime24(prefill.arrMs, defTo) : '';
+
+  const optsHtml = (selCode) => C4_AIRPORTS.map(a => `<option value="${a.c}"${a.c === selCode ? ' selected' : ''}>${a.c} — ${esc(a.n)} (${a.st})</option>`).join('');
+  d.innerHTML = `<h2>✈️ Book Verified Real Flight</h2>
+    <p class="mut" style="margin:0 0 8px">${hasRealDep ? 'Live schedule pre-filled — enter the exact real USD fare from Google Flights or airline.' : `Enter exact real flight times &amp; USD price from <b>Google Flights</b> or <b>FlightAware</b> (works for ALL ${C4_AIRPORTS.length} US commercial airports — zero estimated defaults).`}</p>
+    <div class="q" style="margin:0 0 8px;font-size:12px">
+      <a id="mfGfLink" href="${c4GoogleFlightsUrl(defFrom, defTo, now)}" target="_blank" rel="noopener">Open Google Flights (${defFrom}→${defTo}) ↗</a>
+      <a id="mfFaLink" href="${c4FlightAwareUrl(defFlt, defFrom, defTo)}" target="_blank" rel="noopener">FlightAware ↗</a>
+    </div>
+    <label>Origin Airport <select id="mfFrom">${optsHtml(defFrom)}</select></label>
+    <label>Destination Airport <select id="mfTo">${optsHtml(defTo)}</select></label>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <label style="margin:4px 0">Flight # (e.g. UA2488) <input id="mfNum" class="mono" value="${esc(defFlt)}" placeholder="UA2488"></label>
+      <label style="margin:4px 0">Airline <input id="mfAir" value="${esc(defAir)}" placeholder="United Airlines"></label>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <label style="margin:4px 0">Dep Date (Origin Local) <input id="mfDepD" type="date" value="${depDate}"></label>
+      <label style="margin:4px 0">Dep Time (Origin Local) <input id="mfDepT" type="time" value="${depTime}"></label>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <label style="margin:4px 0">Arr Date (Dest Local) <input id="mfArrD" type="date" value="${arrDate}"></label>
+      <label style="margin:4px 0">Arr Time (Dest Local) <input id="mfArrT" type="time" value="${arrTime}"></label>
+    </div>
+    <label style="margin:6px 0">Real Ticket Price ($ USD) <input id="mfPrice" class="mono" type="number" min="1" max="5000" step="1" value="${defPrice}" placeholder="Enter exact real price from Google Flights"></label>
+    <p id="mfSummary" class="mut mono" style="margin:6px 0"></p>
+    <div class="dice-act"><button id="mfBook" class="btn-fill-s">Book This Real Flight</button><button id="mfCancel">Cancel</button></div>`;
+
+  const syncSummary = () => {
+    const fc = $('mfFrom').value, tc = $('mfTo').value, fn = $('mfNum').value.trim().toUpperCase();
+    $('mfGfLink').href = c4GoogleFlightsUrl(fc, tc, now);
+    $('mfGfLink').textContent = `Open Google Flights (${fc}→${tc}) ↗`;
+    $('mfFaLink').href = c4FlightAwareUrl(fn, fc, tc);
+    const dMs = c4LocalDateTimeToMs($('mfDepD').value, $('mfDepT').value, fc);
+    const aMs = c4LocalDateTimeToMs($('mfArrD').value, $('mfArrT').value, tc);
+    if (Number.isFinite(dMs) && Number.isFinite(aMs) && aMs > dMs) {
+      const dm = Math.round((aMs - dMs) / 60000);
+      const dist = Math.round(miles(C4_AIRPORT_MAP[fc].ll, C4_AIRPORT_MAP[tc].ll));
+      $('mfSummary').textContent = `${fc} ${c4AirportTime(dMs, fc)} → ${tc} ${c4AirportTime(aMs, tc)} · ${durText(dm * 60000)} (${dist} mi)`;
+    } else {
+      $('mfSummary').textContent = 'Check arrival date/time (must be after departure in UTC).';
+    }
+  };
+  ['mfFrom', 'mfTo', 'mfDepD', 'mfDepT', 'mfArrD', 'mfArrT'].forEach(id => { $(id).onchange = syncSummary; });
+  $('mfNum').oninput = () => {
+    const p = c4ParseFlightCode($('mfNum').value);
+    if (p.airline && !$('mfAir').value.trim()) $('mfAir').value = p.airline;
+    syncSummary();
+  };
+  syncSummary();
+
+  $('mfCancel').onclick = () => d.close();
+  $('mfBook').onclick = () => {
+    const fc = $('mfFrom').value, tc = $('mfTo').value;
+    if (fc === tc) { window.alert('Origin and destination airports must be different.'); return; }
+    const orig = C4_AIRPORT_MAP[fc], dest = C4_AIRPORT_MAP[tc];
+    const dMs = c4LocalDateTimeToMs($('mfDepD').value, $('mfDepT').value, fc);
+    const aMs = c4LocalDateTimeToMs($('mfArrD').value, $('mfArrT').value, tc);
+    const price = Math.round(Number($('mfPrice').value) || 0);
+    const fltNum = ($('mfNum').value || '').trim().toUpperCase() || `${fc}-${tc}`;
+    const airline = ($('mfAir').value || '').trim() || c4ParseFlightCode(fltNum).airline || 'Commercial Airline';
+    if (!Number.isFinite(dMs) || !Number.isFinite(aMs) || aMs <= dMs) {
+      window.alert('Arrival time must be after departure time (check date if overnight).'); return;
+    }
+    if (dMs < c4Now() + 10 * 60000) {
+      window.alert('Departure must be at least 10 minutes in the future.'); return;
+    }
+    if (price <= 0) { window.alert('Enter the real ticket price in USD.'); return; }
+    d.close();
+    bookFlight({
+      id: `real:${fltNum}:${dMs}`,
+      fltNum, airline, carrierCode: c4ParseFlightCode(fltNum).carrierIata,
+      from: fc, to: tc,
+      fromName: orig.n, toName: dest.n,
+      fromLL: orig.ll, toLL: dest.ll,
+      dep: dMs, schedDep: dMs, arr: aMs,
+      durMins: Math.round((aMs - dMs) / 60000),
+      distMi: Math.round(miles(orig.ll, dest.ll)),
+      price, delayMins: 0,
+      source: 'Verified Real Flight'
+    });
+  };
+  if (!d.open) d.showModal();
+}
+
+function openApiSettingsDialog() {
+  const d = $('c4Dlg'); if (!d) return;
+  const k = c4GetApiKeys();
+  const c = C4_API_STATE.counts;
+  const alerts = c4GetActiveApiAlerts();
+  d.innerHTML = `<h2>🔑 Live API Keys &amp; Quota Status</h2>
+    <p class="mut" style="margin:0 0 8px"><b>Zero estimates mode:</b> All flights, traffic drive times, Uber &amp; Amtrak fares come strictly from live APIs or verified manual entry. You are notified immediately if any API reaches its request limit.</p>
+    ${alerts.length ? `<div class="alert" style="margin:0 0 8px;border-color:var(--red)"><b>⚠️ Active Limit Alerts:</b><br>${alerts.map(a => esc(a.msg)).join('<br>')}</div>` : ''}
+    <p class="mut mono" style="margin:0 0 8px">Session requests — TomTom: ${c.tomtom || 0} · Bright Data: ${c.brightdata || 0} · AviationStack: ${c.aviationstack || 0}</p>
+    <label><b>TomTom Routing API Key</b> <span class="mut">(LIVE traffic drive times &amp; pedestrian routing)</span>
+      <input id="apiTomtom" class="mono" type="password" value="${esc(k.tomtomKey)}" placeholder="TomTom Routing API key"></label>
+    <label><b>Bright Data SERP API Key &amp; Zone</b> <span class="mut">(Live Google Flights &amp; prices)</span>
+      <div style="display:grid;grid-template-columns:2fr 1fr;gap:6px">
+        <input id="apiBdKey" class="mono" type="password" value="${esc(k.brightdataKey)}" placeholder="Bright Data API key">
+        <input id="apiBdZone" class="mono" value="${esc(k.brightdataZone)}" placeholder="serp_api1">
+      </div>
+      <input id="apiBdProxy" class="mono" value="${esc(k.brightdataProxy)}" placeholder="Optional CORS proxy URL for Bright Data (leave blank for direct)" style="margin-top:4px">
+    </label>
+    <label><b>AviationStack API Key</b> <span class="mut">(Live departure boards &amp; flight # tracker — HTTPS on all plans)</span>
+      <input id="apiAvs" class="mono" type="password" value="${esc(k.avstackKey)}" placeholder="AviationStack access_key"></label>
+    <hr style="border:0;border-top:1px solid var(--line);margin:10px 0">
+    <p class="mut" style="margin:0 0 6px"><b>Optional Additional Providers</b></p>
+    <label><b>SerpApi Key</b> <span class="mut">(Optional Google Flights)</span>
+      <input id="apiSerp" class="mono" type="password" value="${esc(k.serpKey)}" placeholder="SerpApi key"></label>
+    <label><b>AirLabs API Key</b> <span class="mut">(Optional live schedules)</span>
+      <input id="apiAirlabs" class="mono" type="password" value="${esc(k.airlabsKey)}" placeholder="AirLabs api_key"></label>
+    <label><b>AeroDataBox RapidAPI Key</b> <span class="mut">(Optional live FIDS)</span>
+      <input id="apiAdb" class="mono" type="password" value="${esc(k.adbKey)}" placeholder="X-RapidAPI-Key"></label>
+    <label><b>Mapbox Access Token</b> <span class="mut">(Optional live driving-traffic backup)</span>
+      <input id="apiMapbox" class="mono" type="password" value="${esc(k.mapboxToken)}" placeholder="pk.eyJ1..."></label>
+    <label><b>Custom Uber Estimate API URL</b> <span class="mut">(Optional live UberX endpoint)</span>
+      <input id="apiUber" class="mono" value="${esc(k.uberUrl)}" placeholder="https://your-proxy.example.com/uber-estimate"></label>
+    <div class="dice-act">
+      <button id="apiSave" class="btn-fill-s">Save &amp; Refresh</button>
+      <button id="apiRestore">Restore Built-in Keys</button>
+      <button id="apiClear">Clear All</button>
+      <button id="apiClose">Close</button>
+    </div>`;
+  const setK = (key, val, hasDefault) => {
+    try {
+      if (val) localStorage.setItem(key, val);
+      else if (hasDefault) localStorage.setItem(key, '__NONE__');
+      else localStorage.removeItem(key);
+    } catch {}
+  };
+  $('apiSave').onclick = () => {
+    setK('c4_tomtom_key', $('apiTomtom').value.trim(), true);
+    setK('c4_brightdata_key', $('apiBdKey').value.trim(), true);
+    setK('c4_brightdata_zone', $('apiBdZone').value.trim() || 'serp_api1', true);
+    setK('c4_brightdata_proxy', $('apiBdProxy').value.trim(), false);
+    setK('hideseek_flight_api_key', $('apiAvs').value.trim(), true);
+    setK('hideseek_serpapi_key', $('apiSerp').value.trim(), false);
+    setK('c4_airlabs_key', $('apiAirlabs').value.trim(), false);
+    setK('c4_aerodatabox_key', $('apiAdb').value.trim(), false);
+    setK('c4_mapbox_token', $('apiMapbox').value.trim(), false);
+    setK('hideseek_uber_api', $('apiUber').value.trim(), false);
+    c4ClearApiAlert();
+    flightCache = null; _routeCache.clear(); _walkCache.clear(); d.close(); render(true);
+  };
+  $('apiRestore').onclick = () => {
+    ['c4_tomtom_key', 'c4_brightdata_key', 'c4_brightdata_zone', 'hideseek_flight_api_key'].forEach(x => { try { localStorage.removeItem(x); } catch {} });
+    c4ClearApiAlert();
+    flightCache = null; _routeCache.clear(); _walkCache.clear(); d.close(); render(true);
+  };
+  $('apiClear').onclick = () => {
+    ['c4_tomtom_key', 'c4_brightdata_key', 'hideseek_flight_api_key'].forEach(x => { try { localStorage.setItem(x, '__NONE__'); } catch {} });
+    ['c4_brightdata_zone', 'c4_brightdata_proxy', 'c4_airlabs_key', 'c4_amadeus_id', 'c4_amadeus_secret', 'c4_amadeus_env', 'hideseek_serpapi_key', 'c4_aerodatabox_key', 'c4_mapbox_token', 'c4_ors_key', 'hideseek_uber_api'].forEach(x => { try { localStorage.removeItem(x); } catch {} });
+    c4ClearApiAlert();
+    flightCache = null; _routeCache.clear(); _walkCache.clear(); d.close(); render(true);
+  };
+  $('apiClose').onclick = () => d.close();
+  if (!d.open) d.showModal();
+}
 
 function openStatePopup(s) {
   const claims = computeClaims(), cl = claims[s.code];
@@ -369,73 +635,188 @@ function canMoveNow() {
   return { ok: true, why: '' };
 }
 
+function launchGroundTrip(mode, from, toLL, label, geomSrc, distMi, driveMins, pickupMins, cost, timeSource, extraFn) {
+  if (!canMoveNow().ok) return;
+  if (MY.budget < cost) { window.alert(`Not enough budget ($${MY.budget} remaining).`); return; }
+  const t0 = c4Now();
+  const geom = (geomSrc && geomSrc.length >= 2) ? geomSrc : [from, toLL];
+  const waitM = Math.max(0, Math.round(Number(pickupMins) || 0));
+  const moveM = Math.max(1, Math.round(Number(driveMins) || 1));
+  const startMove = t0 + waitM * 60000;
+  const endMove = startMove + moveM * 60000;
+  const run = [0];
+  for (let i = 1; i < geom.length; i++) run.push(run[i - 1] + miles(geom[i - 1], geom[i]));
+  const tot = run.at(-1) || 1;
+  const path = [];
+  if (waitM > 0) path.push({ ll: roundLL(from), t: t0 });
+  for (let i = 0; i < geom.length; i++) {
+    path.push({ ll: roundLL(geom[i]), t: Math.round(startMove + (endMove - startMove) * (run[i] / tot)) });
+  }
+  const modeName = mode === 'uber' ? 'UberX' : mode === 'rental' ? 'Rental Car' : 'a walk';
+  const distTxt = Number.isFinite(distMi) ? `, ${distMi} mi` : '';
+  const waitTxt = waitM > 0 ? ` (+${waitM}m wait)` : '';
+  mutateMy(m => {
+    m.budget -= cost; m.spent += cost;
+    if (mode !== 'walk') m.drivesTaken = (m.drivesTaken || 0) + 1;
+    if (extraFn) extraFn(m, t0);
+    m.trip = { kind: mode, label: label || 'Destination', dep: startMove, arr: endMove, cost, distMi: distMi || null, timeSource: timeSource || '', path };
+  }, `${actorLabel()} took ${modeName} to ${label || 'destination'} ($${cost}${distTxt}, ${durText(moveM * 60000)}${waitTxt} · ${timeSource || 'verified'}, arr ${c4Time(endMove)}).`);
+}
+
+function openGroundBookingDialog(mode, from, toLL, label, rt, walkRt, uberQuote) {
+  const d = $('c4Dlg'); if (!d || !META || !MY) return;
+  const isUber = mode === 'uber', isRent = mode === 'rental', isWalk = mode === 'walk';
+  const hasRental = !!MY.rental;
+  const useRt = isWalk ? walkRt : rt;
+  const directMi = +miles(from, toLL).toFixed(1);
+
+  // ONLY auto-fill drive time if we have LIVE traffic (TomTom/Mapbox), live Uber duration, or real OSM footpath routing for walking!
+  // Never fabricate straight-line speed or pretend free-flow OSRM is live traffic!
+  let prefillMins = '', timeHint = '';
+  if (isWalk) {
+    if (walkRt?.ok) { prefillMins = String(walkRt.durMins); timeHint = `${walkRt.distMi} mi via ${walkRt.src}`; }
+    else timeHint = 'Walk router unavailable — check Google Maps Walking and enter exact minutes.';
+  } else if (isUber && uberQuote?.ok && uberQuote.durMins) {
+    prefillMins = String(uberQuote.durMins);
+    timeHint = `Live Uber API duration (${uberQuote.durMins}m)${rt?.ok ? ` · ${rt.distMi} mi road` : ''}`;
+  } else if (rt?.ok && rt.hasTraffic) {
+    prefillMins = String(rt.durMins);
+    timeHint = `${rt.distMi} mi · ${rt.src}${rt.trafficDelayMins ? ` (+${rt.trafficDelayMins}m traffic)` : ''}`;
+  } else if (rt?.ok) {
+    timeHint = `${rt.distMi} mi road route (${rt.src}). Check Google Maps above and enter the exact live traffic drive time.`;
+  } else {
+    timeHint = `${directMi} mi straight-line (${rt?.src || 'live traffic unavailable'}). Check Google Maps above for the exact live drive time.`;
+  }
+
+  const prefillPrice = isWalk ? '0' : (isUber && uberQuote?.ok ? String(uberQuote.price) : '');
+  const prefillWait = isWalk ? '0' : (isUber && uberQuote?.ok && uberQuote.pickupMins != null ? String(uberQuote.pickupMins) : '0');
+  const title = isUber ? '🚕 Book Verified UberX' : isRent ? (hasRental ? '🚙 Drive Rental Car (Verified Time & Fuel)' : '🚙 Rent & Drive Car (Verified Quote & Time)') : '🚶 Walk (Verified Time)';
+  const gmapsUrl = isWalk ? c4GmapsWalkUrl(from, toLL) : c4GmapsDriveUrl(from, toLL);
+
+  d.innerHTML = `<h2>${title}</h2>
+    <p class="mut" style="margin:0 0 8px">Destination: <b>${esc(label || 'Destination')}</b><br>${esc(timeHint)}</p>
+    <div class="q" style="margin:0 0 10px;font-size:12px">
+      <a href="${gmapsUrl}" target="_blank" rel="noopener">Open Google Maps (${isWalk ? 'Walking' : 'Live Traffic'}) ↗</a>
+      ${isUber ? `<a href="${c4UberDeepLink(from, toLL, label)}" target="_blank" rel="noopener">Check Live Uber App Price ↗</a>` : ''}
+    </div>
+    <div style="display:grid;grid-template-columns:1fr ${isWalk ? '' : '1fr'};gap:8px">
+      <label style="margin:4px 0">${isWalk ? 'Walk Time (mins)' : 'Real Drive Time (mins)'}
+        <input id="gbMins" class="mono" type="number" min="1" max="2400" step="1" value="${prefillMins}" placeholder="from Google Maps">
+      </label>
+      ${isWalk ? '' : `<label style="margin:4px 0">${isUber ? 'Uber Pickup ETA (mins)' : hasRental ? 'Prep / Refuel Wait (mins)' : 'Rental Counter Wait (mins)'}
+        <input id="gbWait" class="mono" type="number" min="0" max="180" step="1" value="${prefillWait}">
+      </label>`}
+    </div>
+    ${isWalk ? '' : `<label style="margin:6px 0">${isUber ? 'Real UberX Fare ($ USD from Uber app)' : hasRental ? 'Real Fuel / Toll Cost ($ USD, 0 if none)' : 'Real Rental Car + Fuel Cost ($ USD)'}
+      <input id="gbCost" class="mono" type="number" min="0" max="5000" step="1" value="${prefillPrice}" placeholder="${isUber ? 'Enter exact Uber price' : hasRental ? 'e.g. 0 or fuel $' : 'Enter real rental total $'}">
+    </label>`}
+    <p id="gbPreview" class="mut mono" style="margin:6px 0"></p>
+    <div class="dice-act">
+      <button id="gbGo" class="btn-fill-s">${isUber ? 'Confirm UberX Ride' : isRent ? 'Start Drive' : 'Start Walk'}</button>
+      <button id="gbCancel">Cancel</button>
+    </div>`;
+
+  const syncPrev = () => {
+    const mins = Math.round(Number($('gbMins')?.value) || 0);
+    const wait = Math.round(Number($('gbWait')?.value) || 0);
+    const cost = isWalk ? 0 : Math.round(Number($('gbCost')?.value));
+    if (mins > 0) {
+      const arr = c4Now() + (mins + Math.max(0, wait)) * 60000;
+      const costStr = Number.isFinite(cost) && cost >= 0 ? `$${cost}` : 'enter $';
+      $('gbPreview').textContent = `Total: ${costStr} · ${durText((mins + Math.max(0, wait)) * 60000)} → arr ${c4Time(arr)}`;
+    } else {
+      $('gbPreview').textContent = `Enter the real ${isWalk ? 'walking' : 'driving'} duration in minutes from Google Maps.`;
+    }
+  };
+  ['gbMins', 'gbWait', 'gbCost'].forEach(id => { if ($(id)) $(id).oninput = syncPrev; });
+  syncPrev();
+
+  $('gbCancel').onclick = () => d.close();
+  $('gbGo').onclick = () => {
+    const mins = Math.round(Number($('gbMins')?.value) || 0);
+    const wait = isWalk ? 0 : Math.max(0, Math.round(Number($('gbWait')?.value) || 0));
+    const rawCost = isWalk ? '0' : ($('gbCost')?.value ?? '').trim();
+    const cost = isWalk ? 0 : Math.round(Number(rawCost));
+    if (!Number.isFinite(mins) || mins < 1) { window.alert(`Enter the real ${isWalk ? 'walk' : 'drive'} time in minutes.`); return; }
+    if (!isWalk && (rawCost === '' || !Number.isFinite(cost) || cost < 0)) {
+      window.alert(isUber ? 'Enter the real UberX fare in USD from the Uber app.' : 'Enter the real rental/fuel cost in USD (0 if none).');
+      return;
+    }
+    if (isUber && cost <= 0) { window.alert('Enter a real UberX fare greater than $0.'); return; }
+    if (MY.budget < cost) { window.alert(`Not enough budget! Cost = $${cost} (you have $${MY.budget}).`); return; }
+    const timeSrc = isWalk
+      ? (walkRt?.ok && mins === walkRt.durMins ? walkRt.src : 'Verified Google Maps walk')
+      : (rt?.ok && rt.hasTraffic && mins === rt.durMins ? rt.src : 'Verified Google Maps');
+    d.close();
+    launchGroundTrip(mode, from, toLL, label, useRt?.geom, useRt?.distMi, mins, wait, cost, timeSrc, isRent ? (m, t0) => {
+      if (!m.rental) {
+        const nAp = nearestAirportTo(from);
+        m.rental = { originCode: nAp.ap.c, originName: nAp.ap.n, rentedAt: t0 };
+      }
+    } : null);
+  };
+  if (!d.open) d.showModal();
+}
+
 async function offerDriveTo(toLL, label, opts = {}) {
   if (!META || !MY) return;
   const from = teamPos(MY);
+  const directMi = +miles(from, toLL).toFixed(1);
   const box = document.createElement('div'); box.className = 'pop pop-wide';
-  box.innerHTML = `<b>🚗 ${esc(label || 'Drive Destination')}</b><span class="mut">Calculating OSRM highway route &amp; Uber / Rental pricing…</span>`;
-  const pop = L.popup({ minWidth: 300, maxWidth: 380 }).setLatLng(toLL).setContent(box).openOn(map);
+  box.innerHTML = `<b>🚗 ${esc(label || 'Drive Destination')}</b><span class="mut">Fetching real road route${c4HasTrafficApi() ? ' (live traffic)' : ''}${c4GetApiKeys().uberUrl ? ' &amp; live Uber API' : ''}…</span>`;
+  const pop = L.popup({ minWidth: 300, maxWidth: 390 }).setLatLng(toLL).setContent(box).openOn(map);
 
-  const rt = await c4RouteDrive(from, toLL);
-  const fromAp = nearestAirportTo(from).d <= 2.5;
-  const uber = c4EstimateUber(rt.distMi, rt.durMins, fromAp);
+  const [rt, walkRt, uberQuote] = await Promise.all([
+    c4RouteDrive(from, toLL),
+    directMi <= 4.0 ? c4RouteWalk(from, toLL) : Promise.resolve({ ok: false }),
+    c4FetchUberQuote(from, toLL)
+  ]);
+
   const hasRental = !!MY.rental;
-  const rent = c4EstimateRental(rt.distMi, hasRental);
   const drunkBlocked = (MY.noDriveUntil || 0) > c4Now();
-  const walkMi = rt.distMi, walkMins = Math.max(2, Math.round(walkMi / 3.0 * 60));
   const moveOk = canMoveNow();
 
+  const routeLine = rt.ok
+    ? (rt.hasTraffic
+        ? `${rt.distMi} mi · <b>${durText(rt.durMins * 60000)}</b>${rt.trafficDelayMins ? ` (+${rt.trafficDelayMins}m traffic)` : ''} · ${esc(rt.src)}`
+        : `${rt.distMi} mi road · <span style="color:var(--amber)">${esc(rt.src)}</span>`)
+    : `${directMi} mi straight-line · <span style="color:var(--amber)">${esc(rt.src)}</span>`;
+
+  const uberRight = uberQuote.ok
+    ? `$${uberQuote.price}${uberQuote.pickupMins != null ? ` · ${uberQuote.pickupMins}m ETA` : ''}`
+    : 'Check Uber ↗';
+  const rentRight = rt.ok && rt.hasTraffic
+    ? `${durText(rt.durMins * 60000)} · enter $`
+    : 'Verify time & $';
+  const showWalk = walkRt.ok ? walkRt.distMi <= 4.0 : directMi <= 3.0;
+  const walkRight = walkRt.ok ? `$0 · ${durText(walkRt.durMins * 60000)}` : '$0 · verify time';
+
   box.innerHTML = `<b>🚗 ${esc(label || 'Destination')}</b>
-    <div class="mut" style="margin-bottom:6px">${rt.distMi} mi · ${durText(rt.durMins * 60000)} (${esc(rt.src)})</div>
+    <div class="mut" style="margin-bottom:6px">${routeLine}</div>
     ${!moveOk.ok ? `<p class="mut" style="color:var(--red);margin:0 0 6px">${esc(moveOk.why)}</p>` : ''}
     ${drunkBlocked ? `<p class="mut" style="color:var(--amber);margin:0 0 6px">🍺 Get Intoxicated: driving rental cars blocked until ${c4Time(MY.noDriveUntil)} (Uber &amp; flights OK!)</p>` : ''}
     <div class="pop-list">
-      <button id="goUber" ${!moveOk.ok || !uber.maxAllowed || MY.budget < uber.price ? 'disabled' : ''}>
-        <span>🚕 UberX (${uber.pickupMins}m pickup)</span><span class="mono">$${uber.price} · ${durText((rt.durMins + uber.pickupMins) * 60000)}</span>
+      <button id="goUber" ${!moveOk.ok ? 'disabled' : ''}>
+        <span>🚕 ${uberQuote.ok ? esc(uberQuote.product || 'UberX') + ' (Live API)' : 'UberX (Enter Real Fare & ETA)'}</span><span class="mono">${esc(uberRight)}</span>
       </button>
-      <button id="goRent" ${!moveOk.ok || drunkBlocked || MY.budget < rent.price ? 'disabled' : ''}>
-        <span>🚙 ${hasRental ? 'Drive Rental Car (fuel)' : 'Rent Car ($68/d + fuel)'}</span><span class="mono">$${rent.price} · ${durText((rt.durMins + rent.pickupMins) * 60000)}</span>
+      <button id="goRent" ${!moveOk.ok || drunkBlocked ? 'disabled' : ''}>
+        <span>🚙 ${hasRental ? 'Drive Rental Car' : 'Rent &amp; Drive Car'}</span><span class="mono">${esc(rentRight)}</span>
       </button>
-      ${walkMi <= 3.5 ? `<button id="goWalk" ${!moveOk.ok ? 'disabled' : ''}><span>🚶 Walk (${walkMi} mi)</span><span class="mono">$0 · ${durText(walkMins * 60000)}</span></button>` : ''}
+      ${showWalk ? `<button id="goWalk" ${!moveOk.ok ? 'disabled' : ''}><span>🚶 Walk${walkRt.ok ? ` (${walkRt.distMi} mi · OSM)` : ''}</span><span class="mono">${esc(walkRight)}</span></button>` : ''}
     </div>
     <div class="q" style="margin:6px 0 0;font-size:11px">
-      <a href="${c4GmapsDriveUrl(from, toLL)}" target="_blank" rel="noopener">Google Maps ↗</a>
-      <a href="${c4UberDeepLink(from, toLL, label)}" target="_blank" rel="noopener">Uber Price ↗</a>
+      <a href="${c4GmapsDriveUrl(from, toLL)}" target="_blank" rel="noopener">Google Maps (Live Traffic) ↗</a>
+      <a href="${c4UberDeepLink(from, toLL, label)}" target="_blank" rel="noopener">Live Uber Price ↗</a>
+      <button id="goTrafficApi" style="padding:1px 6px;font-size:10px;width:auto">🔑 Traffic/Uber API</button>
     </div>`;
   pop.update();
 
-  const launchTrip = (mode, cost, totalMins, pickupMins, extraFn) => {
-    map.closePopup();
-    if (!canMoveNow().ok) return;
-    if (MY.budget < cost) { window.alert(`Not enough budget ($${MY.budget} remaining).`); return; }
-    const t0 = c4Now();
-    const geom = rt.geom.length >= 2 ? rt.geom : [from, toLL];
-    const startMove = t0 + pickupMins * 60000;
-    const endMove = startMove + Math.max(1, totalMins - pickupMins) * 60000;
-    const run = [0];
-    for (let i = 1; i < geom.length; i++) run.push(run[i - 1] + miles(geom[i - 1], geom[i]));
-    const tot = run.at(-1) || 1;
-    const path = [];
-    if (pickupMins > 0) path.push({ ll: roundLL(from), t: t0 });
-    for (let i = 0; i < geom.length; i++) {
-      path.push({ ll: roundLL(geom[i]), t: Math.round(startMove + (endMove - startMove) * (run[i] / tot)) });
-    }
-    mutateMy(m => {
-      m.budget -= cost; m.spent += cost;
-      if (mode !== 'walk') m.drivesTaken = (m.drivesTaken || 0) + 1;
-      if (extraFn) extraFn(m, t0);
-      m.trip = { kind: mode, label: label || 'Destination', dep: startMove, arr: endMove, cost, distMi: rt.distMi, path };
-    }, `${actorLabel()} took ${mode === 'uber' ? 'UberX' : mode === 'rental' ? 'Rental Car' : 'a walk'} to ${label || 'destination'} ($${cost}, ${rt.distMi} mi, arr ${c4Time(endMove)}).`);
-  };
-
-  box.querySelector('#goUber').onclick = () => launchTrip('uber', uber.price, rt.durMins + uber.pickupMins, uber.pickupMins);
-  box.querySelector('#goRent').onclick = () => launchTrip('rental', rent.price, rt.durMins + rent.pickupMins, rent.pickupMins, (m, t0) => {
-    if (!m.rental) {
-      const nAp = nearestAirportTo(from);
-      m.rental = { originCode: nAp.ap.c, originName: nAp.ap.n, rentedAt: t0 };
-    }
-  });
-  if (box.querySelector('#goWalk')) box.querySelector('#goWalk').onclick = () => launchTrip('walk', 0, walkMins, 0);
+  box.querySelector('#goTrafficApi').onclick = () => { map.closePopup(); openApiSettingsDialog(); };
+  box.querySelector('#goUber').onclick = () => { map.closePopup(); openGroundBookingDialog('uber', from, toLL, label, rt, walkRt, uberQuote); };
+  box.querySelector('#goRent').onclick = () => { map.closePopup(); openGroundBookingDialog('rental', from, toLL, label, rt, walkRt, uberQuote); };
+  if (box.querySelector('#goWalk')) {
+    box.querySelector('#goWalk').onclick = () => { map.closePopup(); openGroundBookingDialog('walk', from, toLL, label, rt, walkRt, uberQuote); };
+  }
 }
 
 // Book a Domestic US Flight
@@ -443,25 +824,37 @@ async function bookFlight(flt) {
   const mv = canMoveNow();
   if (!mv.ok) { window.alert(mv.why); return; }
   const myAp = nearestAirportTo(teamPos(MY));
-  if (myAp.ap.c !== flt.from || myAp.d > 2.5) {
+  if (myAp.ap.c !== flt.from || myAp.d > 3.2) {
     window.alert(`You must be at ${flt.from} (${C4_AIRPORT_MAP[flt.from]?.n}) to board this flight. Drive/Uber to ${flt.from} first!`);
+    return;
+  }
+  let usePrice = flt.price;
+  if (!Number.isFinite(usePrice) || usePrice <= 0) {
+    openManualFlightDialog({
+      from: flt.from, to: flt.to, fltNum: flt.fltNum, airline: flt.airline,
+      depMs: flt.dep, arrMs: flt.arr, price: null
+    });
     return;
   }
   const tax = MY.nextFlightTax || 0;
   let dropFee = 0;
-  if (MY.rental) {
-    dropFee = MY.rental.originCode === flt.from ? 0 : 55;
+  if (MY.rental && MY.rental.originCode !== flt.from) {
+    const rawDrop = window.prompt(`Returning your rental car from ${MY.rental.originCode} at ${flt.from}.
+Enter the real one-way rental drop-off fee ($ USD, or 0 if already included / none):`, '0');
+    if (rawDrop === null) return;
+    const nDrop = Math.round(Number(rawDrop));
+    if (Number.isFinite(nDrop) && nDrop > 0) dropFee = nDrop;
   }
-  const totalCost = flt.price + tax + dropFee;
+  const totalCost = usePrice + tax + dropFee;
   if (MY.budget < totalCost) { window.alert(`Not enough budget! Flight + fees = $${totalCost} (you have $${MY.budget}).`); return; }
 
-  // Taboo-code booking prompt when Claim Immediately, But… (+$150 flight surcharge) is active!
+  const depLocal = c4AirportTime(flt.dep, flt.from), arrLocal = c4AirportTime(flt.arr, flt.to);
   if (tax > 0) {
-    const ans = window.prompt(`Claim Immediately, But… surcharge (+$${tax})!\nType the exact 3-letter destination airport code (${flt.to}) to confirm your booking (total $${totalCost}):`);
+    const ans = window.prompt(`Claim Immediately, But… surcharge (+$${tax})!\n${flt.airline} ${flt.fltNum} (${flt.from} → ${flt.to})\n${depLocal} → ${arrLocal}\nType the exact 3-letter destination airport code (${flt.to}) to confirm (total $${totalCost}):`);
     if (!ans || ans.trim().toUpperCase() !== flt.to) { window.alert('Booking cancelled — airport code did not match.'); return; }
   } else {
     const extraNote = dropFee ? ` (includes $${dropFee} one-way rental car drop-off)` : (MY.rental ? ' (returns rental car at airport)' : '');
-    if (!window.confirm(`Book ${flt.airline} ${flt.fltNum} (${flt.from} → ${flt.to}) departing ${c4Time(flt.dep)} for $${totalCost}${extraNote}?`)) return;
+    if (!window.confirm(`Book ${flt.airline} ${flt.fltNum} (${flt.from} → ${flt.to})\nDeparts ${depLocal} → Arrives ${arrLocal}\nTotal: $${totalCost}${extraNote}?`)) return;
   }
 
   // Smooth great-circle curved flight arc with 24 waypoints
@@ -483,37 +876,103 @@ async function bookFlight(flt) {
       from: flt.from, to: flt.to, label: `${flt.to} (${flt.toName})`,
       dep: flt.dep, arr: flt.arr, cost: totalCost, distMi: flt.distMi, path: pts
     };
-  }, `${actorLabel()} booked ${flt.airline} ${flt.fltNum} (${flt.from} → ${flt.to}) for $${totalCost}${tax ? ' (incl. +$150 surcharge)' : ''} — arr ${c4Time(flt.arr)}.`);
+  }, `${actorLabel()} booked ${flt.airline} ${flt.fltNum} (${flt.from} → ${flt.to}) for $${totalCost}${tax ? ' (incl. +$150 surcharge)' : ''} · ${depLocal} → ${arrLocal}.`);
 }
 
-// Board a Western Amtrak Train
-function bookAmtrak(train, stop) {
-  const mv = canMoveNow();
-  if (!mv.ok) { window.alert(mv.why); return; }
+// Verified Western Amtrak Booking Dialog (ZERO estimated schedules or fares!)
+function openManualAmtrakDialog(prefill = {}) {
+  const d = $('c4Dlg'); if (!d || !META || !MY) return;
+  const now = c4Now();
   const mySt = nearestAmtrakTo(teamPos(MY));
-  if (mySt.st.c !== train.from || mySt.d > 3.0) {
-    window.alert(`You must be within 3 miles of ${train.fromName} to board this Amtrak train. Drive/Uber there first!`);
-    return;
-  }
-  if (MY.budget < stop.price) { window.alert(`Not enough budget! Amtrak fare = $${stop.price} (you have $${MY.budget}).`); return; }
-  if (!window.confirm(`Board ${train.route} from ${train.from} to ${stop.name} (${stop.code}) departing ${c4Time(train.dep)} for $${stop.price}?`)) return;
-  const t0 = c4Now();
+  const defFrom = prefill.from || (mySt.d <= 3 ? mySt.st.c : amtrakOrigin) || 'CHI';
+  const defTo = prefill.to || (defFrom === 'CHI' ? 'DEN' : 'SEA');
+  const defRoute = prefill.route || '';
+  const hasRealDep = Number.isFinite(prefill.depMs) && prefill.depMs > now;
+  const hasRealArr = hasRealDep && Number.isFinite(prefill.arrMs) && prefill.arrMs > prefill.depMs;
+
+  const fmtTime24CT = (ms) => {
+    try {
+      const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Chicago', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(ms));
+      return parts.find(p => p.type === 'hour').value + ':' + parts.find(p => p.type === 'minute').value;
+    } catch { return ''; }
+  };
+  const ctDate = ms => new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/Chicago' });
+  const depD = ctDate(hasRealDep ? prefill.depMs : now), depT = hasRealDep ? fmtTime24CT(prefill.depMs) : '';
+  const arrD = ctDate(hasRealArr ? prefill.arrMs : now), arrT = hasRealArr ? fmtTime24CT(prefill.arrMs) : '';
+
+  const optsHtml = (selCode) => C4_AMTRAK_STATIONS.map(s => `<option value="${s.c}"${s.c === selCode ? ' selected' : ''}>${s.c} — ${esc(s.n)} (${s.st})</option>`).join('');
+  d.innerHTML = `<h2>🚆 Book Verified Amtrak Train</h2>
+    <p class="mut" style="margin:0 0 8px">${hasRealDep ? 'Live Amtraker schedule pre-filled — enter the exact real USD fare from Amtrak.com.' : 'Enter exact real departure/arrival times (US Central) and real USD fare from <b>Amtrak.com</b> (zero estimated schedules or prices).'}</p>
+    <div class="q" style="margin:0 0 8px;font-size:12px">
+      <a href="${c4AmtrakBookingUrl(defFrom, defTo)}" target="_blank" rel="noopener">Check Real Fares &amp; Times on Amtrak.com ↗</a>
+    </div>
+    <label>Origin Station <select id="maFrom">${optsHtml(defFrom)}</select></label>
+    <label>Destination Station <select id="maTo">${optsHtml(defTo)}</select></label>
+    <label style="margin:4px 0">Train Name / # <input id="maRoute" value="${esc(defRoute)}" placeholder="e.g. California Zephyr #5"></label>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <label style="margin:4px 0">Dep Date (US Central) <input id="maDepD" type="date" value="${depD}"></label>
+      <label style="margin:4px 0">Dep Time (US Central) <input id="maDepT" type="time" value="${depT}"></label>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <label style="margin:4px 0">Arr Date (US Central) <input id="maArrD" type="date" value="${arrD}"></label>
+      <label style="margin:4px 0">Arr Time (US Central) <input id="maArrT" type="time" value="${arrT}"></label>
+    </div>
+    <label style="margin:6px 0">Real Amtrak Ticket Price ($ USD) <input id="maPrice" class="mono" type="number" min="1" max="5000" step="1" value="" placeholder="Enter exact Amtrak.com price"></label>
+    <div class="dice-act"><button id="maGo" class="btn-fill-s">Board Verified Train</button><button id="maCancel">Cancel</button></div>`;
+
+  $('maCancel').onclick = () => d.close();
+  $('maGo').onclick = () => {
+    const mv = canMoveNow();
+    if (!mv.ok) { window.alert(mv.why); return; }
+    const fc = $('maFrom').value, tc = $('maTo').value;
+    if (fc === tc) { window.alert('Origin and destination stations must be different.'); return; }
+    const orig = C4_AMTRAK_MAP[fc], dest = C4_AMTRAK_MAP[tc];
+    const curSt = nearestAmtrakTo(teamPos(MY));
+    if (curSt.st.c !== fc || curSt.d > 3.0) {
+      window.alert(`You must be within 3 miles of ${orig.n} (${fc}) to board. Drive/Uber there first!`);
+      return;
+    }
+    const dMs = c4LocalDateTimeToMs($('maDepD').value, $('maDepT').value, 'ORD');
+    const aMs = c4LocalDateTimeToMs($('maArrD').value, $('maArrT').value, 'ORD');
+    const price = Math.round(Number($('maPrice').value) || 0);
+    const route = ($('maRoute').value || '').trim() || `Amtrak ${fc}→${tc}`;
+    if (!Number.isFinite(dMs) || !Number.isFinite(aMs) || aMs <= dMs) {
+      window.alert('Enter valid real departure and arrival times (arrival must be after departure).'); return;
+    }
+    if (dMs < c4Now()) { window.alert('Departure time has already passed.'); return; }
+    if (price <= 0) { window.alert('Enter the exact real Amtrak ticket price in USD.'); return; }
+    if (MY.budget < price) { window.alert(`Not enough budget! Amtrak fare = $${price} (you have $${MY.budget}).`); return; }
+    const t0 = c4Now();
+    const path = Array.isArray(prefill.pathStops) && prefill.pathStops.length
+      ? [{ ll: roundLL(orig.ll), t: t0 }, { ll: roundLL(orig.ll), t: dMs }, ...prefill.pathStops]
+      : [{ ll: roundLL(orig.ll), t: t0 }, { ll: roundLL(orig.ll), t: dMs }, { ll: roundLL(dest.ll), t: aMs }];
+    d.close();
+    mutateMy(m => {
+      m.budget -= price; m.spent += price;
+      m.rental = null;
+      m.trainsTaken = (m.trainsTaken || 0) + 1;
+      m.trip = {
+        kind: 'amtrak', id: prefill.id || `amtk:${fc}:${tc}:${dMs}`, route,
+        from: fc, to: tc, label: `${dest.n} (${tc})`,
+        dep: dMs, arr: aMs, cost: price, path
+      };
+    }, `${actorLabel()} boarded Amtrak ${route} (${fc} → ${tc}) for $${price} — dep ${c4Time(dMs)}, arr ${c4Time(aMs)}.`);
+  };
+  if (!d.open) d.showModal();
+}
+
+function bookAmtrak(train, stop) {
   const stopIdx = train.nextStops.findIndex(x => x.code === stop.code);
-  const path = [{ ll: roundLL(train.fromLL), t: t0 }, { ll: roundLL(train.fromLL), t: train.dep }];
-  for (let i = 0; i <= stopIdx; i++) {
-    const ns = train.nextStops[i];
-    path.push({ ll: roundLL(ns.ll), t: ns.arr });
-  }
-  mutateMy(m => {
-    m.budget -= stop.price; m.spent += stop.price;
-    m.rental = null;
-    m.trainsTaken = (m.trainsTaken || 0) + 1;
-    m.trip = {
-      kind: 'amtrak', id: train.id, route: train.route,
-      from: train.from, to: stop.code, label: `${stop.name} (${stop.code})`,
-      dep: train.dep, arr: stop.arr, cost: stop.price, path
-    };
-  }, `${actorLabel()} boarded Amtrak ${train.route} (${train.from} → ${stop.code}) for $${stop.price} — arr ${c4Time(stop.arr)}.`);
+  const pathStops = train.nextStops.slice(0, stopIdx + 1).map(ns => ({ ll: roundLL(ns.ll), t: ns.arr }));
+  openManualAmtrakDialog({
+    id: train.id,
+    route: `${train.route}${train.num ? ' #' + train.num : ''}`,
+    from: train.from,
+    to: stop.code,
+    depMs: train.dep,
+    arrMs: stop.arr,
+    pathStops
+  });
 }
 
 // =========================================================================
@@ -1191,6 +1650,19 @@ function updateMapVisuals() {
     }
   }
 
+  // Draw tracked live flight # (OpenSky ADS-B position + route arc)
+  if (trackState && !trackState.loading) {
+    const sch = trackState.schedule, ad = trackState.liveAdsb;
+    if (sch?.from && sch?.to && C4_AIRPORT_MAP[sch.from] && C4_AIRPORT_MAP[sch.to]) {
+      L.polyline([C4_AIRPORT_MAP[sch.from].ll, C4_AIRPORT_MAP[sch.to].ll], { color: '#0284c7', weight: 2.5, dashArray: '6 5', interactive: false }).addTo(dynamicLayer);
+    }
+    if (ad?.ll) {
+      L.circleMarker(ad.ll, { radius: 8, color: '#fff', weight: 2.5, fillColor: '#0284c7', fillOpacity: 1 })
+        .bindTooltip(`✈️ <b>${esc(trackState.parsed.iata)} (${esc(ad.callsign)})</b>${ad.altFt ? `<br>${ad.altFt.toLocaleString()} ft · ${ad.kts} kt` : ''}`)
+        .addTo(dynamicLayer);
+    }
+  }
+
   // Draw winning Connect 4 line!
   if (META.winLine?.length === 2) {
     L.polyline(META.winLine, { color: '#fff', weight: 9, opacity: 0.85, interactive: false }).addTo(dynamicLayer);
@@ -1233,7 +1705,7 @@ function render(force) {
           <ul style="margin:6px 0 0;padding-left:18px;font-size:12px">
             <li><b>$5,000</b> travel &amp; challenge budget for each team</li>
             <li><b>18-card Capitol challenge deck</b> (same 18 cards for each team) + <b>2 Vetoes</b></li>
-            <li><b>Flights</b> (Google Flights / FlightRadar links &amp; optional APIs), <b>OSRM Driving</b> (Uber vs Rental Car), &amp; <b>Western Amtrak</b> (live GPS via amtrak.io)</li>
+            <li><b>100% Real Data Only (Zero Estimates):</b> Live Flights (Bright Data SERP + AviationStack + OpenSky ADS-B + Google Flights), Live Traffic Driving (TomTom Traffic + verified Uber/Rental entry), &amp; Live Western Amtrak (Amtraker GPS + Amtrak.com). Automatic alerts if any API reaches its request limit.</li>
             <li><b>1× Live</b> or <b>Mutual Speed-Up up to 60×</b></li>
           </ul>
         </div>
@@ -1262,6 +1734,15 @@ function render(force) {
 
   // Header banners (pause, speed, rest, threats, winner)
   h += `<p class="mut">US Central <span id="c4LocalClk" class="mono">${c4ClockSec(now)} CT</span>${c4TT() ? ` <span class="speed-badge">${c4Speed()}× TIMETABLE</span>` : ' · Live'}${resting ? ' · <b style="color:var(--amber)">REST PERIOD</b>' : ''}</p>`;
+
+  const apiAlerts = c4GetActiveApiAlerts();
+  if (apiAlerts.length) {
+    h += `<div class="c4-limit-banner">
+      <b>⚠️ API Request Limit Reached</b>
+      ${apiAlerts.map(a => `<div class="c4-limit-row"><span>${esc(a.msg)}</span><button data-do="dismisslimit" data-v="${esc(a.providerId)}" style="padding:1px 6px;font-size:11px">Dismiss</button></div>`).join('')}
+      <div class="q" style="margin:5px 0 0"><button data-do="apiconfig" style="padding:2px 8px;font-size:11px">🔑 Manage API Keys</button></div>
+    </div>`;
+  }
 
   if (META.winner) {
     h += `<div class="alert" style="border-color:${TEAM_COL(META.winner)}"><b>🏆 ${TEAM_NAME(META.winner)} Wins Connect 4!</b><br>Winning line (${esc(META.winDir)}): <b class="mono">${META.winStates.join(' → ')}</b><div class="q" style="margin:8px 0 0"><button data-do="showwin">Victory Summary</button>${TEAM === 'R' ? '<button class="btn-h" data-do="resetc4">New Race</button>' : ''}</div></div>`;
@@ -1317,9 +1798,12 @@ function render(force) {
   if (MY.trip) {
     const rem = Math.max(0, MY.trip.arr - now);
     const kindIcon = MY.trip.kind === 'flight' ? '✈️' : MY.trip.kind === 'amtrak' ? '🚆' : MY.trip.kind === 'uber' ? '🚕' : MY.trip.kind === 'rental' ? '🚙' : MY.trip.kind === 'meal' ? '🍽️' : '🚶';
-    h += `<div class="alert" style="border-color:var(--teal)"><b>${kindIcon} In Transit → ${esc(MY.trip.label)}</b><br>
-      <span class="mono">${now < MY.trip.dep ? `Boarding · Departs ${c4Time(MY.trip.dep)} · ` : ''}Arrives ${c4Time(MY.trip.arr)} (${durText(rem)} left)</span>
-      ${MY.trip.fltNum ? `<br><a href="${c4FlightRadarUrl(MY.trip.fltNum, MY.trip.from, MY.trip.to)}" target="_blank" rel="noopener">Track ${esc(MY.trip.fltNum)} on FlightRadar24 ↗</a>` : ''}
+    const isRealFlt = MY.trip.kind === 'flight' && MY.trip.fltNum && MY.trip.fltNum !== 'EST';
+    const depTxt = MY.trip.kind === 'flight' ? c4AirportTime(MY.trip.dep, MY.trip.from) : c4Time(MY.trip.dep);
+    const arrTxt = MY.trip.kind === 'flight' ? c4AirportTime(MY.trip.arr, MY.trip.to) : c4Time(MY.trip.arr);
+    h += `<div class="alert" style="border-color:var(--teal)"><b>${kindIcon} ${isRealFlt ? esc(MY.trip.fltNum) + ' · ' : ''}In Transit → ${esc(MY.trip.label)}</b><br>
+      <span class="mono">${now < MY.trip.dep ? `Boarding · Dep ${depTxt} · ` : ''}Arr ${arrTxt} (${durText(rem)} left)</span>
+      ${isRealFlt ? `<div class="q" style="margin:6px 0 0;font-size:12px"><a href="${c4FlightAwareUrl(MY.trip.fltNum, MY.trip.from, MY.trip.to)}" target="_blank" rel="noopener">FlightAware ↗</a><a href="${c4FlightRadarUrl(MY.trip.fltNum, MY.trip.from)}" target="_blank" rel="noopener">FlightRadar24 ↗</a><button data-do="tracknow" data-v="${esc(MY.trip.fltNum)}" style="padding:2px 7px;font-size:11px">Live Radar</button></div>` : ''}
     </div>`;
   }
 
@@ -1364,7 +1848,7 @@ function render(force) {
 
   if (uiTab === 'travel') {
     const nearCaps = C4_STATES.map(s => ({ s, d: miles(myPos, s.capitolLL) })).sort((a, b) => a.d - b.d).slice(0, 4);
-    h += `<p class="mut" style="margin:0 0 8px">Current spot: <b>${esc(MY.locName)}</b>. Click anywhere on the map for instant OSRM car routing (Uber vs Rental Car), or pick a quick destination below:</p>
+    h += `<p class="mut" style="margin:0 0 8px">Current spot: <b>${esc(MY.locName)}</b>. Click anywhere on the map for road routing &amp; verified Uber / Rental Car booking (no fabricated fares or traffic times), or pick a quick destination below:</p>
       <div class="pop-list" style="max-height:none">
         <button data-do="driveto" data-ll="${myAp.ap.ll.join(',')}" data-lbl="${esc(myAp.ap.n)} (${myAp.ap.c})"><span>✈️ Nearest Airport: <b>${myAp.ap.c}</b> (${esc(myAp.ap.n)})</span><span class="mono">${myAp.d.toFixed(1)} mi</span></button>
         <button data-do="driveto" data-ll="${myTr.st.ll.join(',')}" data-lbl="${esc(myTr.st.n)} (${myTr.st.c})"><span>🚆 Nearest Amtrak: <b>${myTr.st.c}</b> (${esc(myTr.st.n)})</span><span class="mono">${myTr.d.toFixed(1)} mi</span></button>
@@ -1375,54 +1859,126 @@ function render(force) {
         <button data-do="openflights">✈️ Flight Board (${myAp.ap.c})</button>
       </div>`;
   } else if (uiTab === 'flights') {
-    const atOrigin = myAp.ap.c === flightOrigin && myAp.d <= 2.5;
-    const fKey = `${flightOrigin}|${flightDestFilter}|${Math.floor(now / 120000)}|${c4TT() ? 1 : 0}`;
+    const atOrigin = myAp.ap.c === flightOrigin && myAp.d <= 3.2;
+    const fKey = `${flightOrigin}|${flightDestFilter}|${Math.floor(now / 900000)}|${c4HasLiveApi() ? 1 : 0}`;
     if (!flightCache || flightCache.key !== fKey) {
-      flightCache = { key: fKey, list: null };
-      c4FetchFlights(flightOrigin, flightDestFilter, now, c4TT()).then(list => {
-        if (flightCache?.key === fKey) { flightCache.list = list; render(); }
+      flightCache = { key: fKey, res: null };
+      c4FetchFlights(flightOrigin, flightDestFilter, now, c4TT()).then(res => {
+        if (flightCache?.key === fKey) { flightCache.res = res; render(); }
       });
     }
-    const apOpts = C4_AIRPORTS.map(a => `<option value="${a.c}"${a.c === flightOrigin ? ' selected' : ''}>${a.c} — ${a.n} (${a.st})</option>`).join('');
-    const dstOpts = '<option value="">All connected Western airports</option>' + C4_AIRPORTS.filter(a => a.c !== 'ORD' && a.c !== flightOrigin && c4RouteExists(flightOrigin, a.c)).map(a => `<option value="${a.c}"${a.c === flightDestFilter ? ' selected' : ''}>${a.c} — ${a.n} (${a.st})</option>`).join('');
-    h += `<div class="q" style="margin-bottom:6px">
-        <select id="fltFromSel" style="flex:1;min-width:140px">${apOpts}</select>
-        <select id="fltToSel" style="flex:1;min-width:140px">${dstOpts}</select>
+    const westCount = C4_AIRPORTS.filter(a => a.west).length;
+    const fromList = filteredAirportsFor(apSearchFrom, flightOrigin);
+    const toList = filteredAirportsFor(apSearchTo, flightDestFilter).filter(a => a.c !== flightOrigin);
+    const apOpts = fromList.map(a => `<option value="${a.c}"${a.c === flightOrigin ? ' selected' : ''}>${a.c} — ${esc(a.n)} (${a.st})</option>`).join('');
+    const dstOpts = `<option value="">All connected ${allUsAirportsScope ? 'US' : 'Western'} airports</option>` + toList.map(a => `<option value="${a.c}"${a.c === flightDestFilter ? ' selected' : ''}>${a.c} — ${esc(a.n)} (${a.st})</option>`).join('');
+
+    // Top action bar: Book Verified Real Flight + Refresh + API Settings + Airport Scope Toggle
+    h += `<div class="q" style="margin-bottom:8px">
+        <button class="btn-fill-s" data-do="manualflt">+ Book Real Flight</button>
+        <button data-do="refreshflt" title="Re-query live flight APIs now">↻ Refresh</button>
+        <button data-do="apiconfig" title="Configure TomTom, Bright Data SERP, AviationStack &amp; quota alerts">🔑 API Keys${c4HasLiveApi() ? ' ✓' : ''}</button>
+        <button data-do="togglescope" style="font-size:11px;padding:4px 8px">${allUsAirportsScope ? `All US (${C4_AIRPORTS.length})` : `West+CHI (${westCount})`}</button>
+      </div>`;
+
+    // Live Flight # Tracker & Verifier (e.g. UA2488)
+    h += `<div class="c4-track-box">
+        <div class="q" style="margin:0">
+          <input id="c4TrackIn" class="mono" value="${esc(trackQuery)}" maxlength="10" placeholder="Track real flight # (e.g. UA2488)" style="flex:1;min-width:140px;padding:4px 7px;font-size:12px">
+          <button data-do="trackbtn" class="btn-s" style="padding:4px 9px;font-size:12px">Track</button>
+        </div>`;
+    if (trackState) {
+      if (trackState.loading) {
+        h += `<p class="mut" style="margin:6px 0 0">Tracking <b>${esc(trackState.query)}</b> via live schedule &amp; OpenSky ADS-B…</p>`;
+      } else if (!trackState.ok) {
+        h += `<p class="mut" style="margin:6px 0 0;color:var(--red)">${esc(trackState.error)}</p>`;
+      } else {
+        const sc = trackState.schedule, ad = trackState.liveAdsb, p = trackState.parsed;
+        h += `<div style="margin-top:6px;font-size:12px">
+          <b>${esc(p.iata)}</b> <span class="mut">(${esc(p.airline || p.icao)})</span>`;
+        if (sc) {
+          h += `<br><b>${sc.from} → ${sc.to}</b> · ${Number.isFinite(sc.depMs) ? c4AirportTime(sc.depMs, sc.from) : '—'} → ${Number.isFinite(sc.arrMs) ? c4AirportTime(sc.arrMs, sc.to) : '—'}${sc.status ? ` · <b>${esc(sc.status)}</b>` : ''}${sc.gate ? ` · Gate ${esc(sc.gate)}` : ''} <span class="mut">(${esc(sc.source)})</span>`;
+        } else {
+          h += `<br><span class="mut">No live schedule API key configured for automatic route lookup — verify exact route &amp; time on FlightAware / FR24 below or add a free AirLabs key.</span>`;
+        }
+        if (ad) {
+          h += `<br><span style="color:var(--teal)">📡 Airborne now (OpenSky ADS-B): ${ad.altFt ? ad.altFt.toLocaleString() + ' ft · ' : ''}${ad.kts} kt · hdg ${ad.hdg}°</span>`;
+        }
+        h += `<div class="q" style="margin:5px 0 0;font-size:11px">
+            <a href="${trackState.faUrl}" target="_blank" rel="noopener">FlightAware (${esc(p.icao)}) ↗</a>
+            <a href="${trackState.fr24Url}" target="_blank" rel="noopener">FlightRadar24 ↗</a>
+            ${sc && C4_AIRPORT_MAP[sc.from] && C4_AIRPORT_MAP[sc.to] ? `<button data-do="loadtracked" class="btn-s" style="padding:2px 7px;font-size:11px">Book ${esc(sc.fltNum)} (${sc.from}→${sc.to})</button>` : ''}
+            <button data-do="cleartrack" style="padding:1px 6px;font-size:11px">Clear</button>
+          </div>
+        </div>`;
+      }
+    }
+    h += `</div>`;
+
+    // Searchable Origin & Destination Selectors (all 421–699 US commercial airports)
+    h += `<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px">
+        <div>
+          <input id="fltFromSearch" value="${esc(apSearchFrom)}" placeholder="Search origin (e.g. ORD, Boise)" style="width:100%;padding:4px 7px;font-size:12px;margin-bottom:3px">
+          <select id="fltFromSel" style="width:100%;font-size:12px">${apOpts}</select>
+        </div>
+        <div>
+          <input id="fltToSearch" value="${esc(apSearchTo)}" placeholder="Search dest (e.g. LAX, BOI)" style="width:100%;padding:4px 7px;font-size:12px;margin-bottom:3px">
+          <select id="fltToSel" style="width:100%;font-size:12px">${dstOpts}</select>
+        </div>
       </div>
       <div class="q" style="margin-bottom:8px;font-size:12px">
-        <a href="${c4GoogleFlightsUrl(flightOrigin, flightDestFilter || 'DEN', now)}" target="_blank" rel="noopener">Check Google Flights ↗</a>
-        <a href="${c4FlightRadarUrl('', flightOrigin, flightDestFilter)}" target="_blank" rel="noopener">FlightRadar24 Board ↗</a>
-        ${!atOrigin ? `<button data-do="driveto" data-ll="${C4_AIRPORT_MAP[flightOrigin].ll.join(',')}" data-lbl="${esc(C4_AIRPORT_MAP[flightOrigin].n)}" style="padding:2px 7px;font-size:11px">Drive/Uber to ${flightOrigin}</button>` : '<span class="mut" style="color:var(--teal)">✓ At airport</span>'}
+        <a href="${c4GoogleFlightsUrl(flightOrigin, flightDestFilter || (flightOrigin === 'ORD' ? 'LAX' : 'DEN'), now)}" target="_blank" rel="noopener">Google Flights ↗</a>
+        <a href="${c4FlightAwareUrl('', flightOrigin, flightDestFilter)}" target="_blank" rel="noopener">FlightAware ↗</a>
+        <a href="${c4FlightRadarUrl('', flightOrigin)}" target="_blank" rel="noopener">FlightRadar24 ↗</a>
+        ${!atOrigin && C4_AIRPORT_MAP[flightOrigin] ? `<button data-do="driveto" data-ll="${C4_AIRPORT_MAP[flightOrigin].ll.join(',')}" data-lbl="${esc(C4_AIRPORT_MAP[flightOrigin].n)}" style="padding:2px 7px;font-size:11px">Drive/Uber to ${flightOrigin}</button>` : '<span class="mut" style="color:var(--teal)">✓ At airport</span>'}
       </div>`;
-    if (!flightCache.list) h += '<p class="mut">Loading flights &amp; fares…</p>';
-    else if (!flightCache.list.length) h += '<p class="mut">No direct flights found for this route right now. Try flying via a Western hub (DEN, SLC, PHX, LAS, DFW, SEA, MSP).</p>';
-    else {
-      const mv = canMoveNow().ok && atOrigin;
-      const tax = MY.nextFlightTax || 0;
-      h += `<div class="board">${flightCache.list.slice(0, 20).map((f, idx) => {
-        const tot = f.price + tax;
-        return `<button data-do="bookflt" data-v="${idx}" ${!mv || MY.budget < tot ? 'disabled' : ''}>
-          <b>${c4Time(f.dep).replace(/^[A-Za-z]+,\s*/, '')}</b>
-          <span><em>${esc(f.fltNum)}</em> → <b>${f.to}</b> (${esc(C4_AIRPORT_MAP[f.to]?.st || '')})</span>
-          <span style="color:#4ade80">$${tot}</span>
-          <small>${esc(f.airline)} · arr ${c4Time(f.arr)} (${durText(f.durMins * 60000)}, ${f.distMi} mi)${f.delayMins ? ` · +${f.delayMins}m delay` : ''} · ${esc(f.source)}</small>
-        </button>`;
-      }).join('')}</div>`;
+
+    if (!flightCache.res) {
+      h += '<p class="mut">Loading flights &amp; fares…</p>';
+    } else {
+      const { flights, mode, providerLabel, warning } = flightCache.res;
+      h += `<div class="tip" style="margin:0 0 8px;border-left-color:${mode === 'live_priced' ? 'var(--teal)' : mode === 'live_sched' ? '#0284c7' : 'var(--amber)'}">
+        <b>${esc(providerLabel)}</b>${warning ? `<br><span class="mut">${esc(warning)}</span>` : ''}
+      </div>`;
+      if (!flights.length) {
+        h += '<p class="mut">No live flights returned for this search (zero estimated schedules shown). Check Google Flights above and click <b>+ Book Real Flight</b>.</p>';
+      } else {
+        const mv = canMoveNow().ok && atOrigin;
+        const tax = MY.nextFlightTax || 0;
+        h += `<div class="board">${flights.slice(0, 24).map((f, idx) => {
+          const hasPrice = Number.isFinite(f.price) && f.price > 0;
+          const tot = hasPrice ? (f.price + tax) : 0;
+          const depStr = c4AirportTime(f.dep, f.from), arrStr = c4AirportTime(f.arr, f.to);
+          const priceStr = hasPrice ? ('$' + tot) : 'Enter real $';
+          const gateStr = (f.terminal || f.gate) ? ` · ${f.terminal ? 'T' + f.terminal : ''}${f.gate ? ' Gate ' + f.gate : ''}` : '';
+          return `<button data-do="bookflt" data-v="${idx}" ${!mv || (hasPrice && MY.budget < tot) ? 'disabled' : ''}>
+            <b>${esc(depStr.replace(/\s+[A-Z]{2,4}$/, ''))}</b>
+            <span><em>${esc(f.fltNum)}</em> → <b>${f.to}</b> (${esc(C4_AIRPORT_MAP[f.to]?.st || '')})</span>
+            <span style="color:${hasPrice ? '#4ade80' : '#38bdf8'}">${priceStr}</span>
+            <small>${esc(f.airline)} · dep ${esc(depStr)} → arr ${esc(arrStr)} (${durText(f.durMins * 60000)}, ${f.distMi} mi)${f.delayMins ? ` · +${f.delayMins}m delay` : ''}${esc(gateStr)} · ${esc(f.source)}</small>
+          </button>`;
+        }).join('')}</div>`;
+      }
     }
   } else if (uiTab === 'amtrak') {
     const atSt = myTr.st.c === amtrakOrigin && myTr.d <= 3.0;
-    const trains = c4AmtrakDepartures(amtrakOrigin, now);
+    const trains = c4LiveAmtrakDeparturesAt(amtrakOrigin, liveAmtrakList, now);
     const stOpts = C4_AMTRAK_STATIONS.map(s => `<option value="${s.c}"${s.c === amtrakOrigin ? ' selected' : ''}>${s.c} — ${s.n} (${s.st})</option>`).join('');
-    h += `<div class="q" style="margin-bottom:6px"><select id="amtkFromSel" style="flex:1">${stOpts}</select>
+    h += `<div class="q" style="margin-bottom:6px">
+        <button class="btn-fill-s" data-do="manualamtk">+ Book Verified Amtrak Train</button>
+        <button data-do="refreshamtk">↻ Refresh Live Trains</button>
+        <a href="${c4AmtrakBookingUrl(amtrakOrigin)}" target="_blank" rel="noopener" style="align-self:center;font-size:12px">Amtrak.com ↗</a>
+      </div>
+      <div class="q" style="margin-bottom:6px"><select id="amtkFromSel" style="flex:1">${stOpts}</select>
         ${!atSt ? `<button data-do="driveto" data-ll="${C4_AMTRAK_MAP[amtrakOrigin].ll.join(',')}" data-lbl="${esc(C4_AMTRAK_MAP[amtrakOrigin].n)}" style="padding:4px 8px;font-size:12px">Drive/Uber to ${amtrakOrigin}</button>` : '<span class="mut" style="color:var(--teal);align-self:center">✓ At station</span>'}
       </div>
-      <p class="mut" style="margin:0 0 8px">Western US Amtrak routes only (live GPS trains tracked via <b>amtrak.io</b> / <b>Amtraker</b>: ${liveAmtrakList.length} live western trains).</p>`;
-    if (!trains.length) h += '<p class="mut">No westbound/western Amtrak departures found from this station in the next 36 hours.</p>';
+      <p class="mut" style="margin:0 0 8px">Live Western US Amtrak departures via <b>Amtraker</b> (${liveAmtrakList.length} live western trains active · zero estimated timetables or fares).</p>`;
+    if (!trains.length) h += '<p class="mut">No currently active live Amtrak trains scheduled to depart this station right now. Check <b>Amtrak.com</b> above and click <b>+ Book Verified Amtrak Train</b> to enter real times &amp; fare.</p>';
     else {
       const mv = canMoveNow().ok && atSt;
-      h += trains.slice(0, 8).map((tr, ti) => `<div class="res-card" style="border-left-color:var(--teal)">
-        <div class="res-top"><b class="mono">${c4Time(tr.dep)}</b> <span><b>${esc(tr.route)}</b> → ${esc(tr.headsign)}</span></div>
-        <div class="q" style="margin:6px 0 0">${tr.nextStops.slice(0, 6).map((st, si) => `<button data-do="bookamtk" data-v="${ti}:${si}" style="padding:3px 7px;font-size:11px" ${!mv || MY.budget < st.price ? 'disabled' : ''}>${st.code} (${st.st}) · $${st.price} · ${durText(st.durMins * 60000)}</button>`).join('')}</div>
+      h += trains.slice(0, 10).map((tr, ti) => `<div class="res-card" style="border-left-color:var(--teal)">
+        <div class="res-top"><b class="mono">${c4Time(tr.dep)}</b> <span><b>${esc(tr.route)}${tr.num ? ' #' + esc(tr.num) : ''}</b> → ${esc(tr.headsign)}${tr.status ? ` <span class="mut">(${esc(tr.status)})</span>` : ''}</span></div>
+        <div class="q" style="margin:6px 0 0">${tr.nextStops.slice(0, 6).map((st, si) => `<button data-do="bookamtk" data-v="${ti}:${si}" style="padding:3px 7px;font-size:11px" ${!mv ? 'disabled' : ''}>${st.code} (${st.st}) · ${durText(st.durMins * 60000)} · enter real $</button>`).join('')}</div>
       </div>`).join('');
     }
     window._lastAmtk = trains;
@@ -1476,7 +2032,21 @@ $('panel').onclick = e => {
   if (act === 'uitab') { uiTab = v; return render(true); }
   if (act === 'openflights') { flightOrigin = nearestAirportTo(teamPos(MY)).ap.c; uiTab = 'flights'; flightCache = null; return render(true); }
   if (act === 'driveto') { const [lat, lon] = b.dataset.ll.split(',').map(Number); return offerDriveTo([lat, lon], b.dataset.lbl); }
-  if (act === 'bookflt') { const flt = flightCache?.list?.[+v]; if (flt) bookFlight(flt); return; }
+  if (act === 'bookflt') { const flt = flightCache?.res?.flights?.[+v]; if (flt) bookFlight(flt); return; }
+  if (act === 'manualflt') return openManualFlightDialog();
+  if (act === 'refreshflt') { flightCache = null; return render(true); }
+  if (act === 'manualamtk') return openManualAmtrakDialog();
+  if (act === 'refreshamtk') { refreshLiveAmtrak().then(() => render(true)); return; }
+  if (act === 'dismisslimit') { c4ClearApiAlert(v); return render(true); }
+  if (act === 'apiconfig') return openApiSettingsDialog();
+  if (act === 'togglescope') { allUsAirportsScope = !allUsAirportsScope; renderAirportsLayer(); return render(true); }
+  if (act === 'trackbtn') return runFlightTracker($('c4TrackIn')?.value);
+  if (act === 'tracknow') { uiTab = 'flights'; return runFlightTracker(v); }
+  if (act === 'cleartrack') { trackState = null; trackQuery = ''; return render(true); }
+  if (act === 'loadtracked' && trackState?.schedule) {
+    const sc = trackState.schedule;
+    return openManualFlightDialog({ fltNum: sc.fltNum, airline: sc.airline, from: sc.from, to: sc.to, depMs: sc.depMs, arrMs: sc.arrMs });
+  }
   if (act === 'bookamtk') { const [ti, si] = v.split(':').map(Number); const tr = window._lastAmtk?.[ti]; if (tr?.nextStops?.[si]) bookAmtrak(tr, tr.nextStops[si]); return; }
   if (act === 'drawcap') return drawCapitolChallenge(v);
   if (act === 'routevenue' && MY?.challenge?.venue) return offerDriveTo(MY.challenge.venue.ll, MY.challenge.venue.name);
@@ -1497,6 +2067,34 @@ $('panel').onchange = e => {
   if (e.target.id === 'fltFromSel') { flightOrigin = e.target.value; flightDestFilter = ''; flightCache = null; render(true); }
   if (e.target.id === 'fltToSel') { flightDestFilter = e.target.value; flightCache = null; render(true); }
   if (e.target.id === 'amtkFromSel') { amtrakOrigin = e.target.value; render(true); }
+};
+$('panel').oninput = e => {
+  if (e.target.id === 'fltFromSearch') {
+    apSearchFrom = e.target.value;
+    const sel = $('fltFromSel');
+    if (sel) {
+      const list = filteredAirportsFor(apSearchFrom, flightOrigin);
+      sel.innerHTML = list.map(a => `<option value="${a.c}"${a.c === flightOrigin ? ' selected' : ''}>${a.c} — ${esc(a.n)} (${a.st})</option>`).join('');
+      if (apSearchFrom.trim().length === 3 && C4_AIRPORT_MAP[apSearchFrom.trim().toUpperCase()]) {
+        flightOrigin = apSearchFrom.trim().toUpperCase(); sel.value = flightOrigin; flightCache = null; render(true);
+      }
+    }
+  } else if (e.target.id === 'fltToSearch') {
+    apSearchTo = e.target.value;
+    const sel = $('fltToSel');
+    if (sel) {
+      const list = filteredAirportsFor(apSearchTo, flightDestFilter).filter(a => a.c !== flightOrigin);
+      sel.innerHTML = `<option value="">All connected ${allUsAirportsScope ? 'US' : 'Western'} airports</option>` + list.map(a => `<option value="${a.c}"${a.c === flightDestFilter ? ' selected' : ''}>${a.c} — ${esc(a.n)} (${a.st})</option>`).join('');
+      if (apSearchTo.trim().length === 3 && C4_AIRPORT_MAP[apSearchTo.trim().toUpperCase()] && apSearchTo.trim().toUpperCase() !== flightOrigin) {
+        flightDestFilter = apSearchTo.trim().toUpperCase(); sel.value = flightDestFilter; flightCache = null; render(true);
+      }
+    }
+  } else if (e.target.id === 'c4TrackIn') {
+    trackQuery = e.target.value;
+  }
+};
+$('panel').onkeydown = e => {
+  if (e.key === 'Enter' && e.target.id === 'c4TrackIn') runFlightTracker(e.target.value);
 };
 $('speedBtn').onclick = openSpeedDialog;
 $('pauseBtn').onclick = () => {
